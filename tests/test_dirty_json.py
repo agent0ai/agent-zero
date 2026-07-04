@@ -185,3 +185,18 @@ def test_tool_envelope_with_escaped_emoji_parses_like_json_loads(parse) -> None:
 
     assert parsed == json.loads(envelope)
     parsed["tool_args"]["code"].encode("utf-8")  # must not raise
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ("[foo, bar, baz]", ["foo", "bar", "baz"]),
+        ('[foo, "bar"]', ["foo", "bar"]),
+        ('["foo", bar]', ["foo", "bar"]),
+        ("[foo]", ["foo"]),
+    ],
+)
+def test_unquoted_array_elements_are_all_kept(payload, expected) -> None:
+    # A bareword element must not consume its own trailing delimiter, which
+    # previously truncated the array after the first unquoted value.
+    assert DirtyJson.parse_string(payload) == expected
