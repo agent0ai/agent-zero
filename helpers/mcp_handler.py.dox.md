@@ -88,6 +88,7 @@
 - `MCPTool` is a `Tool`.
 - `MCPTool` defines `execute(...)`.
 - The `mcp` log headline is `icon://extension Using MCP tool 'server.tool'` without an agent-name prefix; the tool name stays visible as a log row.
+- `MCPConfig.get_tool` builds `MCPTool` with empty args; `before_execution` adopts its call arguments so the log and console show them. They are a copy taken before `tool_execute_before` hooks, so log rows keep secret placeholders while `execute` receives the unmasked values.
 - Global MCP configuration remains backed by settings; project MCP configuration is loaded through `helpers.projects` and merged with global config when an active agent context has `context.project`.
 - Project-scoped MCP servers overlay global servers by normalized name. The resulting `MCPConfig` cache key is derived from both config strings so project instances refresh when either scope changes.
 - Server status and detail responses include `scope`, and MCP tools resolve through `MCPConfig.get_for_agent(agent)` before execution.
