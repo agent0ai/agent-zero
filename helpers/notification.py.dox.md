@@ -33,6 +33,7 @@
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Notification payloads, GUIDs, and update cursors are captured under one lock so WebUI snapshots cannot skip notifications created during snapshot assembly.
 - `copyable=False` suppresses Copy for a toast. The manager serializes it for all tabs and replaces it when a notification ID is reused.
+- Update cursors are monotonic within a GUID generation. Retention removes obsolete entries and reindexes notification numbers without renumbering update versions; polling and WebSocket clients can continue from their previous cursor after eviction. Clearing all notifications resets the version and rotates the GUID.
 - Observed side-effect areas: filesystem deletion, settings/state persistence.
 - Imported dependency areas include: `dataclasses`, `datetime`, `enum`, `helpers.localization`, `threading`, `uuid`.
 
