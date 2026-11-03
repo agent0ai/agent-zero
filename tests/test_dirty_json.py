@@ -213,6 +213,11 @@ def test_unquoted_array_elements_are_all_kept(payload, expected) -> None:
         ('{"phone": +1-555-0100}', {"phone": "+1-555-0100"}),
         ('{"sign": -, "ok": true}', {"sign": "-", "ok": True}),
         ("[1.2.3, 4]", ["1.2.3", 4]),
+        (
+            '{"date": 2024-01-01 /* note */, "n": 2}',
+            {"date": "2024-01-01", "n": 2},
+        ),
+        ('{"v": 1.2.3 // note\n}', {"v": "1.2.3"}),
     ],
 )
 def test_number_like_bare_value_is_kept_as_text(payload, expected) -> None:
