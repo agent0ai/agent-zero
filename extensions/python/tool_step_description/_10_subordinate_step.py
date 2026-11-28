@@ -10,6 +10,6 @@ class SubordinateStep(Extension):
             return
         profile = args.get("profile")
         if isinstance(profile, str) and profile.strip():
-            ctx["step"] = f"Calling subordinate {profile.strip()} agent"
+            ctx["step"] = f"Calling subordinate {profile.strip()} agent..."
         else:
-            ctx["step"] = "Calling subordinate agent"
+            ctx["step"] = "Calling subordinate agent..."

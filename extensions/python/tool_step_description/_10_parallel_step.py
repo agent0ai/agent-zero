@@ -27,6 +27,6 @@ class ParallelStep(Extension):
             return
         more = len(raw_calls) - 1
         if more > 0:
-            ctx["step"] = f"Using in parallel {head} and {more} more tools"
+            ctx["step"] = f"Using in parallel {head} and {more} more tools..."
         else:
-            ctx["step"] = f"Using in parallel {head}"
+            ctx["step"] = f"Using in parallel {head}..."

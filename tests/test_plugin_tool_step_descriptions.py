@@ -49,10 +49,12 @@ def _suffix(tool_args) -> str:
         ("browser", {"action": "keychord"}, "Using browser... (21)"),
         ("browser", {"action": "navigate", "url": "https://example.com/docs"}, "Using browser... (54)"),
         ("browser", {"action": "navigate"}, "Using browser... (21)"),
-        ("browser", {"action": "evaluate", "code": "1+1"}, "Evaluating (34)"),
+        ("browser", {"action": "evaluate", "code": "1+1"}, "Evaluating in browser... (34)"),
+        ("browser", {"action": "multi", "calls": "[]"}, "Running batch in browser... (31)"),
+        ("browser", {"action": "cdp", "cdp_method": "Browser.getVersion"}, "Using DevTools in browser... (50)"),
         ("browser", {"action": "unknown_action"}, "Using browser... (27)"),
-        ("text_editor", {"action": "write", "path": "/tmp/dir/notes.md"}, "Writing file (45)"),
-        ("text_editor", {"action": "patch"}, "Patching file (18)"),
+        ("text_editor", {"action": "write", "path": "/tmp/dir/notes.md"}, "Writing file... (45)"),
+        ("text_editor", {"action": "patch"}, "Patching file... (18)"),
         ("text_editor", {"action": "other"}, "Using text editor... (18)"),
         ("computer_use_remote", {"action": "click"}, "Using computer use remote... (18)"),
         ("computer_use_remote", {"action": "unknown_action"}, "Using computer use remote... (27)"),
@@ -95,8 +97,8 @@ async def test_plugin_tools_tolerate_odd_argument_shapes(tool_name, tool_args):
 @pytest.mark.parametrize(
     ("tool_args", "expected"),
     [
-        ({"message": "go look", "profile": "developer"}, "Calling subordinate developer agent (43)"),
-        ({"message": "go look"}, "Calling subordinate agent (21)"),
+        ({"message": "go look", "profile": "developer"}, "Calling subordinate developer agent... (43)"),
+        ({"message": "go look"}, "Calling subordinate agent... (21)"),
     ],
 )
 async def test_subordinate_step_names_the_profile(tool_args, expected):
@@ -106,19 +108,19 @@ async def test_subordinate_step_names_the_profile(tool_args, expected):
 @pytest.mark.asyncio
 async def test_parallel_step_labels_first_call_and_remaining_count():
     args = {"tool_calls": [{"tool_name": "browser", "action": "click"}, {"tool_name": "text_editor", "action": "write", "path": "/tmp/a.md"}]}
-    assert await _step("parallel", args) == "Using in parallel browser and 1 more tools (121)"
+    assert await _step("parallel", args) == "Using in parallel browser and 1 more tools... (121)"
 
 
 @pytest.mark.asyncio
 async def test_parallel_step_labels_single_call_without_count():
     args = {"tool_calls": [{"tool_name": "browser", "action": "click"}]}
-    assert await _step("parallel", args) == "Using in parallel browser (57)"
+    assert await _step("parallel", args) == "Using in parallel browser... (57)"
 
 
 @pytest.mark.asyncio
 async def test_parallel_step_labels_string_calls_with_alias_names():
     args = {"calls": json.dumps([{"tool": "code_execution_tool"}, {"tool": "wait"}, {"tool": "memory"}])}
-    assert await _step("parallel", args) == "Using in parallel code execution tool and 2 more tools (95)"
+    assert await _step("parallel", args) == "Using in parallel code execution tool and 2 more tools... (95)"
 
 
 @pytest.mark.asyncio

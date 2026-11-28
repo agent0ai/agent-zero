@@ -13,4 +13,4 @@ class TextEditorStep(Extension):
         verb = ACTION_VERBS.get(action)
         if not verb:
             return
-        ctx["step"] = f"{verb} file"
+        ctx["step"] = f"{verb} file..."

@@ -11,6 +11,6 @@ class BrowserStep(Extension):
             return
         action = str(args.get("action") or "").strip().lower()
         action = Browser._HEADING_ALIASES.get(action, action)
-        if action != "evaluate":
+        if action not in {"evaluate", "multi", "cdp"}:
             return
-        ctx["step"] = Browser._HEADING_VERBS.get(action)
+        ctx["step"] = f"{Browser._HEADING_VERBS.get(action)} in browser..."
