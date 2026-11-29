@@ -848,10 +848,11 @@ class Agent:
     @extension.extensible
     async def call_utility_model(
         self,
-        system: str,
-        message: str,
+        system: str = "",
+        message: str = "",
         callback: Callable[[str], Awaitable[None]] | None = None,
         background: bool = False,
+        messages: list[BaseMessage] | None = None,
     ):
         model = self.get_utility_model()
 
@@ -860,6 +861,7 @@ class Agent:
             "model": model,
             "system": system,
             "message": message,
+            "messages": messages,
             "callback": callback,
             "background": background,
         }
@@ -872,14 +874,23 @@ class Agent:
             if call_data["callback"]:
                 await call_data["callback"](chunk)
 
-        response, _reasoning = await call_data["model"].unified_call(
-            system_message=call_data["system"],
-            user_message=call_data["message"],
-            response_callback=stream_callback if call_data["callback"] else None,
-            rate_limiter_callback=(
-                self.rate_limiter_callback if not call_data["background"] else None
-            ),
-        )
+        if call_data["messages"] is not None:
+            response, _reasoning = await call_data["model"].unified_call(
+                messages=call_data["messages"],
+                response_callback=stream_callback if call_data["callback"] else None,
+                rate_limiter_callback=(
+                    self.rate_limiter_callback if not call_data["background"] else None
+                ),
+            )
+        else:
+            response, _reasoning = await call_data["model"].unified_call(
+                system_message=call_data["system"],
+                user_message=call_data["message"],
+                response_callback=stream_callback if call_data["callback"] else None,
+                rate_limiter_callback=(
+                    self.rate_limiter_callback if not call_data["background"] else None
+                ),
+            )
 
         await extension.call_extensions_async(
             "util_model_call_after", self, call_data=call_data, response=response
