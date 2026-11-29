@@ -2,6 +2,12 @@
 
 OpenCode has a non-interactive run mode suitable for this skill.
 
+## Non-Interactive Rules
+
+- `opencode run` has no `--dir` flag (verified through v2.4.2). `cd` into the target workdir instead; only `$WORKDIR` scoping is supported this way.
+- In non-interactive shells, always close stdin with `</dev/null`; otherwise `run` can block forever before creating a session.
+- Prefer `--archived` for scripted or CI runs so they stay out of session lists, and `--format json` when the caller needs machine-readable output.
+
 ## Install And Probe
 
 ```bash
@@ -12,7 +18,8 @@ opencode --version || opencode --help
 ## Smoke Prompt
 
 ```bash
-opencode run --dir "$WORKDIR" --auto "Respond exactly: TERMINAL_AGENT_SMOKE_OK"
+cd "$WORKDIR"
+opencode run --auto --archived "Respond exactly: TERMINAL_AGENT_SMOKE_OK" </dev/null
 ```
 
 ## Login
@@ -21,4 +28,9 @@ If OpenCode needs auth, run `opencode auth login`, relay the provider/browser/ke
 
 ## Real Task
 
-Replace the smoke prompt with `$TASK`. Add `--model` or `--agent` only when the user or settings provide them.
+```bash
+cd "$WORKDIR"
+opencode run --auto --archived "$TASK" </dev/null
+```
+
+Add `--model` or `--agent` only when the user or settings provide them.
