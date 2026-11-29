@@ -497,6 +497,39 @@ def test_skill_search_does_not_score_description_terms_alone(monkeypatch):
     assert runtime.search_skills("Open a browser screenshot?", limit=1) == [browser_automation]
 
 
+def test_skill_search_is_accent_insensitive_on_both_sides(monkeypatch):
+    ascii_skill = runtime.Skill(
+        name="legal-citation-finder",
+        description="Verificacion de citas y parrafos de sentencias",
+        path=Path("/skills/legal-citation-finder"),
+        skill_md_path=Path("/skills/legal-citation-finder/SKILL.md"),
+    )
+    accented_skill = runtime.Skill(
+        name="legal-pack",
+        description="Herramientas legales",
+        path=Path("/skills/legal-pack"),
+        skill_md_path=Path("/skills/legal-pack/SKILL.md"),
+        triggers=["citación"],
+    )
+    monkeypatch.setattr(runtime, "list_skills", lambda *args, **kwargs: [ascii_skill, accented_skill])
+
+    assert ascii_skill in runtime.search_skills("verificación de citas")
+    assert accented_skill in runtime.search_skills("citacion")
+    assert runtime._search_tokens(runtime._search_fold("revisión")) == ["revision"]
+
+
+def test_skill_search_preserves_non_latin_combining_marks(monkeypatch):
+    hindi_skill = runtime.Skill(
+        name="language-help",
+        description="हिन्दी लेखन सहायता",
+        path=Path("/skills/language-help"),
+        skill_md_path=Path("/skills/language-help/SKILL.md"),
+    )
+    monkeypatch.setattr(runtime, "list_skills", lambda *args, **kwargs: [hindi_skill])
+
+    assert runtime.search_skills("हिन्दी") == [hindi_skill]
+
+
 def test_host_computer_use_ranks_before_linux_desktop_for_host_screen_queries(monkeypatch):
     host_skill = runtime.skill_from_markdown(
         PROJECT_ROOT / "plugins" / "_a0_connector" / "skills" / "host-computer-use" / "SKILL.md"
