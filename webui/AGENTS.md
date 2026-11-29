@@ -30,7 +30,7 @@
 - `index.js` rechecks the selected context after asynchronous snapshot hooks and message rendering; an older snapshot must not replace selection or sidebar state after a chat switch or creation.
 - A changed log GUID clears the context's model setup gate, message render cache, and log/speech cursors before requesting a full snapshot; cleared setup prompts must never be merged or dispatched again.
 - Snapshot and chat-selection consumers import the always-enabled scheduler's tasks store before synchronization starts; sidebar mounting must not determine whether the first task collection is retained.
-- `index.js`'s `sendMessage` reports accepted dispatch or queue insertion with `true`; busy, rejected, or failed sends must not consume a setup-gate prompt. Release its send latch before resuming a deferred gate retry.
+- `index.js`'s `sendMessage` waits for pending composer files before taking its attachment snapshot. A setup-gate retry uses its supplied attachments directly. Accepted dispatch or queue insertion returns `true`. Keep the setup-gate prompt on a busy, rejected, or failed send. Release the send latch before resuming a deferred gate retry.
 - Context selection already clears message history. Its first snapshot must retain any optimistic first send rendered since selection; later full snapshots and log GUID resets still clear stale history normally.
 - Avoid editing vendored files unless intentionally updating the vendor asset.
 - Startup scripts in `index.html` must be local and non-parser-blocking: use ES modules, `defer`, or `async` for every script with `src`.

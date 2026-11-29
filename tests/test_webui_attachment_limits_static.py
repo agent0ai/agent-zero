@@ -8,12 +8,14 @@ def read(*parts: str) -> str:
     return (PROJECT_ROOT / Path(*parts)).read_text(encoding="utf-8")
 
 
-def test_drop_and_picker_paths_route_through_the_shared_gate():
+def test_drop_picker_and_paste_route_through_the_shared_gate():
     store_js = read("webui", "components", "chat", "attachments", "attachmentsStore.js")
 
     assert "async handleFiles(files)" in store_js
-    assert "const acceptedFiles = await this.filterOversizedFiles(fileList);" in store_js
-    assert store_js.count("this.handleFiles(files);") >= 2
+    assert "await this.filterOversizedFiles(files)" in store_js
+    assert "this.handleFiles(this.getDroppedFiles(dataTransfer)" in store_js
+    assert "this.handleFiles(files);" in store_js
+    assert "this.handleFiles([new File([blob]" in store_js
 
 
 def test_attachment_size_gate_uses_the_shared_limits_helper():

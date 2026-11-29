@@ -4,9 +4,16 @@ import { fetchWorkDirFileLimits } from "/js/workdir-file-limits.js";
 import { toastFrontendError } from "/components/notifications/notification-store.js";
 import { store as imageViewerStore } from "../../modals/image-viewer/image-viewer-store.js";
 
+const previewUrls = new Set();
+
+function releasePreview(attachment) {
+  if (previewUrls.delete(attachment.url)) URL.revokeObjectURL(attachment.url);
+}
+
 const model = {
   // State properties
   attachments: [],
+  pendingFiles: null,
   hasAttachments: false,
   dragDropOverlayVisible: false,
 
@@ -26,6 +33,10 @@ const model = {
   addAttachment(attachment) {
     // Validate for duplicates
     if (this.validateDuplicates(attachment)) {
+      if (attachment.type === "image" && !attachment.url) {
+        attachment.url = URL.createObjectURL(attachment.file);
+        previewUrls.add(attachment.url);
+      }
       this.attachments.push(attachment);
       this.updateAttachmentState();
     }
@@ -33,12 +44,20 @@ const model = {
 
   removeAttachment(index) {
     if (index >= 0 && index < this.attachments.length) {
-      this.attachments.splice(index, 1);
+      const [removed] = this.attachments.splice(index, 1);
+      releasePreview(removed);
       this.updateAttachmentState();
     }
   },
 
+  cancelPendingFiles() {
+    this.pendingFiles?.finish(false);
+    this.pendingFiles = null;
+  },
+
   clearAttachments() {
+    this.cancelPendingFiles();
+    this.attachments.forEach(releasePreview);
     this.attachments = [];
     this.updateAttachmentState();
   },
@@ -152,14 +171,7 @@ const model = {
         const dataTransfer = e.dataTransfer;
         console.log("Drop detected with files:", dataTransfer?.files?.length || 0);
 
-        let files = [];
-        try {
-          files = await this.getDroppedFiles(dataTransfer);
-        } catch (error) {
-          console.error("Failed to read dropped files:", error);
-          files = Array.from(dataTransfer?.files || []);
-        }
-        this.handleFiles(files);
+        await this.handleFiles(this.getDroppedFiles(dataTransfer));
       },
       false
     );
@@ -213,37 +225,9 @@ const model = {
   },
 
   // Handle clipboard image pasting
-  async handleClipboardImage(blob) {
-    try {
-      // Generate unique filename
-      const guid = this.generateGUID();
-      const filename = `clipboard-${guid}.png`;
-
-      // Create file object from blob
-      const file = new File([blob], filename, { type: "image/png" });
-
-      // Create attachment object
-      const attachment = {
-        file: file,
-        type: "image",
-        name: filename,
-        extension: "png",
-        displayInfo: this.getAttachmentDisplayInfo(file),
-      };
-
-      // Read as data URL for preview
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        attachment.url = e.target.result;
-        this.addAttachment(attachment);
-      };
-      reader.readAsDataURL(file);
-
-      // Show success feedback
-      console.log("Clipboard image pasted successfully:", filename);
-    } catch (error) {
-      console.error("Failed to handle clipboard image:", error);
-    }
+  handleClipboardImage(blob) {
+    const name = `clipboard-${this.generateGUID()}.png`;
+    return this.handleFiles([new File([blob], name, { type: "image/png" })]);
   },
 
   // Update handleFileUpload to use the attachments store
@@ -254,24 +238,17 @@ const model = {
   },
 
   async getDroppedFiles(dataTransfer) {
-    const items = Array.from(dataTransfer?.items || []);
-    const entries = items
-      .map((item) =>
-        typeof item.webkitGetAsEntry === "function"
-          ? item.webkitGetAsEntry()
-          : null
-      )
-      .filter(Boolean);
-
-    if (!entries.length) {
-      return Array.from(dataTransfer?.files || []);
+    const files = Array.from(dataTransfer?.files || []);
+    try {
+      const entries = Array.from(dataTransfer?.items || [], item => item.webkitGetAsEntry?.()).filter(Boolean);
+      if (!entries.length) return files;
+      const nested = await Promise.all(entries.map(entry => this.readEntryFiles(entry)));
+      const dropped = nested.flat();
+      if (dropped.length) return dropped;
+    } catch (error) {
+      console.error("Failed to read dropped files:", error);
     }
-
-    const nested = await Promise.all(
-      entries.map((entry) => this.readEntryFiles(entry))
-    );
-    const files = nested.flat();
-    return files.length ? files : Array.from(dataTransfer?.files || []);
+    return files;
   },
 
   async readEntryFiles(entry) {
@@ -318,49 +295,51 @@ const model = {
 
   // File handling logic (moved from index.js)
   async handleFiles(files) {
-    const fileList = Array.from(files || []);
-    console.log("handleFiles called with", fileList.length, "files");
-    const acceptedFiles = await this.filterOversizedFiles(fileList);
-    acceptedFiles.forEach((file) => {
-      if (!file?.name) return;
+    if (!this.pendingFiles) {
+      let finish;
+      const ready = new Promise(resolve => { finish = resolve; });
+      this.pendingFiles = { count: 0, ready, finish };
+    }
+    const pending = this.pendingFiles;
+    pending.count++;
+    try {
+      const acceptedFiles = await this.filterOversizedFiles(files);
+      if (this.pendingFiles !== pending) return;
+      for (const file of acceptedFiles) {
+        if (!file?.name) continue;
 
-      console.log("Processing file:", file.name, file.type);
-      const ext = file.name.split(".").pop().toLowerCase();
-      const isImage = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "svg"].includes(
-        ext
-      );
-
-      const attachment = {
-        file: file,
-        type: isImage ? "image" : "file",
-        name: file.name,
-        extension: ext,
-        displayInfo: this.getAttachmentDisplayInfo(file),
-      };
-
-      if (isImage) {
-        // Read image as data URL for preview
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          attachment.url = e.target.result;
-          this.addAttachment(attachment);
-        };
-        reader.readAsDataURL(file);
-      } else {
-        // For non-image files, add directly
-        this.addAttachment(attachment);
+        this.addAttachment({
+          file,
+          type: this.isImageFile(file.name) ? "image" : "file",
+          name: file.name,
+          extension: file.name.split(".").pop().toLowerCase(),
+          displayInfo: this.getAttachmentDisplayInfo(file),
+        });
       }
-    });
+    } catch (error) {
+      pending.finish(false);
+      if (this.pendingFiles === pending) toastFrontendError(String(error), "Attachment failed");
+    } finally {
+      pending.count--;
+      if (!pending.count && this.pendingFiles === pending) {
+        this.pendingFiles = null;
+        pending.finish(true);
+      }
+    }
   },
 
   async filterOversizedFiles(files) {
-    let limitBytes = null;
+    const pending = this.pendingFiles;
+    if (typeof files?.then === "function") files = await files;
+    files = Array.from(files || []);
+    let limitBytes;
     try {
       limitBytes = await this.getAttachmentLimitBytes();
     } catch (error) {
       console.error("Attachment size limits are unavailable, skipping the size check:", error);
       return files;
     }
+    if (this.pendingFiles !== pending) return [];
     return files.filter((file) => {
       if (!file?.name || file.size <= limitBytes) return true;
       toastFrontendError(

@@ -91,6 +91,9 @@ export async function sendMessage(options = {}) {
   try {
     const hasProvidedMessage = Object.prototype.hasOwnProperty.call(options, "message");
     let message = String(hasProvidedMessage ? options.message : inputStore.message).trim();
+    if (!options.attachments && attachmentsStore.pendingFiles) {
+      if (!(await inputStore.waitForPendingFiles(message))) return false;
+    }
     let attachmentsWithUrls = options.attachments || attachmentsStore.getAttachmentsForSending();
     let hasAttachments = attachmentsWithUrls.length > 0;
 

@@ -82,7 +82,7 @@ const model = {
   },
 
   _getSendState() {
-    const hasInput = this.message.trim() || attachmentsStore?.attachments?.length > 0;
+    const hasInput = this.message.trim() || attachmentsStore.attachments.length > 0 || attachmentsStore.pendingFiles;
     const hasQueue = !!messageQueueStore?.hasQueue;
     const running = !!chatsStore.selectedContext?.running;
 
@@ -154,12 +154,19 @@ const model = {
     // Event listeners are now handled via Alpine directives in the component
   },
 
+  async waitForPendingFiles(message) {
+    const draft = this.message;
+    const ready = await attachmentsStore.pendingFiles.ready;
+    return ready && this.message === draft && (!!message.trim() || attachmentsStore.hasAttachments);
+  },
+
   async sendMessage() {
     if (this._sending) return;
     this._sending = true;
     try {
       this._syncMessageFromEditor();
       const pendingMessage = this.message;
+      if (attachmentsStore.pendingFiles && !(await this.waitForPendingFiles(pendingMessage))) return;
 
       if (!chatsStore.selected && (this.message.trim() || attachmentsStore?.attachments?.length > 0)) {
         const ctxid = await chatsStore.newChat();
@@ -439,7 +446,10 @@ const model = {
   setDraftContext(ctxid) {
     const nextCtxid = String(ctxid || "");
     if (nextCtxid === this._draftCtxid) return;
-    if (this._draftCtxid !== null) this._syncMessageFromEditor();
+    if (this._draftCtxid !== null) {
+      this._syncMessageFromEditor();
+      attachmentsStore.cancelPendingFiles();
+    }
 
     this._draftCtxid = nextCtxid;
     this._historyIndex = null;

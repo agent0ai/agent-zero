@@ -59,6 +59,7 @@ const shortcuts = {
 const fileBrowserStore = {};
 const messageQueueStore = { hasQueue: false };
 const attachmentsStore = {
+  cancelPendingFiles() {},
   attachments: [],
   clearAttachments() { this.attachments = []; },
 };
@@ -153,7 +154,12 @@ globalThis.sendMessage = () => {
   return new Promise(resolve => { finishSend = resolve; });
 };
 store.stopAgent = async () => { stops++; };
+let finishFiles;
+attachmentsStore.pendingFiles = {ready: new Promise(resolve => { finishFiles = resolve; })};
 const first = store.sendMessage();
+assert.equal(creates, 0, 'Welcome must finish checking its files before creating the chat');
+finishFiles(true);
+attachmentsStore.pendingFiles = null;
 await Promise.all([store.sendMessage(), store.activateSendButton(), store.sendMessage()]);
 assert.equal(creates, 1, 'repeated sends created multiple Welcome chats');
 assert.equal(sends, 0);
