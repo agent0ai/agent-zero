@@ -11,6 +11,8 @@ function setup() {
   const listing = path => ({ ok: true, json: async () => ({ limits, data: {
     current_path: path, parent_path: '/', entries: [{ name: 'note.txt', path: `${path}/note.txt`, size: 1, type: 'text' }],
   } }) });
+  const limitsHelper = readFileSync(new URL('../webui/js/workdir-file-limits.js', import.meta.url), 'utf8')
+    .replace(/^import .*;$/gm, '').replace('export async function', 'async function');
   let fetcher = async url => url.includes('limits=1')
     ? { ok: true, json: async () => ({ limits }) }
     : listing(new URL(url, 'http://local').searchParams.get('path'));
@@ -64,7 +66,7 @@ function setup() {
     },
     close() { this.isDetached = false; context.closeModal(); },
   };
-  vm.runInContext('const window = globalThis;\n' + source + '\nglobalThis.api = { store, createFileBrowserView };', context);
+  vm.runInContext('const window = globalThis;\n' + limitsHelper + '\n' + source + '\nglobalThis.api = { store, createFileBrowserView };', context);
   return { ...context.api, chats, storage, calls, context, listing,
     fetch: fn => { fetcher = fn; }, setModal: value => { modal = value; } };
 }
