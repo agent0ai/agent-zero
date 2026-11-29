@@ -1,6 +1,8 @@
 // Text clipboard gestures adapted from Tuxee's display-clipboard (MIT).
 import { isMac, isIOS } from './vendor/novnc/core/util/browser.js';
 
+const layoutChords = { KeyA: 'a', KeyY: 'y', KeyZ: 'z', Period: '.' };
+
 export function connectClipboard(screen, rfb) {
   const events = new AbortController();
   const options = { capture: true, signal: events.signal };
@@ -36,11 +38,11 @@ export function connectClipboard(screen, rfb) {
     pending = undefined;
   }
 
-  function shortcut(letter, shift) {
+  function shortcut(letter, shift, keyCode = 'Key' + letter.toUpperCase()) {
     for (const [code, sym] of modifiers) rfb.sendKey(sym, code, false);
     rfb.sendKey(0xffe3, 'ControlLeft', true);
     if (shift) rfb.sendKey(0xffe1, 'ShiftLeft', true);
-    rfb.sendKey((shift ? letter.toUpperCase() : letter).charCodeAt(0), 'Key' + letter.toUpperCase());
+    rfb.sendKey((shift ? letter.toUpperCase() : letter).charCodeAt(0), keyCode);
     if (shift) rfb.sendKey(0xffe1, 'ShiftLeft', false);
     rfb.sendKey(0xffe3, 'ControlLeft', false);
     for (const [code, sym] of modifiers) rfb.sendKey(sym, code, true);
@@ -68,6 +70,14 @@ export function connectClipboard(screen, rfb) {
     if (!(event.target instanceof HTMLCanvasElement)) return;
     interacted = true;
     if (keys[event.code]) modifiers.set(event.code, keys[event.code]);
+    const letter = layoutChords[event.code];
+    if (letter && !event.altKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() !== letter) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.metaKey && !apple) rfb.sendKey(letter.charCodeAt(0), 'Unidentified');
+      else shortcut(letter, event.shiftKey, 'Unidentified');
+      return;
+    }
     const paste = event.shiftKey && event.code === 'Insert';
     if (!paste && (event.altKey || !(apple ? event.metaKey : event.ctrlKey) || !['KeyC','KeyX','KeyV'].includes(event.code))) return;
     event.stopImmediatePropagation();

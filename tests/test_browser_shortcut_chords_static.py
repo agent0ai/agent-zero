@@ -13,14 +13,9 @@ class TestBrowserShortcutChordsStatic(unittest.TestCase):
         self.assertIn('matchesChordKey(event, ".")', store)
         self.assertIn("BROWSER_VISUAL_SHORTCUT_CODES.has(event?.code)", store)
 
-    def test_viewer_iframe_translates_layout_mismatched_chords(self):
+    def test_viewer_iframe_leaves_keyboard_ownership_with_the_canvas(self):
         vnc = Path("plugins/_browser/webui/vnc.js").read_text()
-        self.assertIn("function viewerChordKey", vnc)
-        self.assertIn("if (event.altKey) return null;", vnc)
-        self.assertIn('"SuperLeft"', vnc)
-        self.assertIn("KeyA: ", vnc)
-        self.assertIn("keysymLookup.lookup(expected.codePointAt(0))", vnc)
-        self.assertIn("stopImmediatePropagation", vnc)
+        self.assertNotIn('window.addEventListener("keydown"', vnc)
         self.assertNotIn("browser-viewer-key", vnc)
         store = Path("plugins/_browser/webui/browser-store.js").read_text()
         panel = Path("plugins/_browser/webui/browser-panel.html").read_text()
