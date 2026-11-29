@@ -724,13 +724,13 @@ const oldSteps = [
   makeStep("fresh", {{ expanded: true }}),
 ];
 const state = captureMessageExpansionState(mkHistory(oldSteps));
-assert.equal(state.get("deadline:halfway") <= 1000, true);
+assert.equal(state.get("deadline:halfway"), String(before + 1000));
 assert.equal(state.has("deadline:plain"), false);
 
 const newSteps = [makeStep("halfway"), makeStep("plain"), makeStep("fresh")];
 const history = mkHistory(newSteps);
 await restoreMessageExpansionState(history, state);
-assert.equal(newSteps[0].dataset.collapseDeadline >= before + 900, true);
+assert.equal(Number(newSteps[0].dataset.collapseDeadline), before + 1000);
 assert.equal(newSteps[1].dataset.collapseDeadline, undefined);
 
 resumeCurrentDetailCollapse(history);
@@ -868,8 +868,13 @@ resumeCurrentDetailCollapse(mkHistory(newSteps, {{ complete: true }}));
 assert.deepEqual(
   scheduled,
   [],
-  "a completed group has no current step and arms nothing",
+  "completed history without a pending deadline stays untouched",
 );
+
+newSteps[0].dataset.collapseDeadline = String(Date.now() - 10);
+newSteps[1].dataset.collapseDeadline = String(Date.now() - 10);
+resumeCurrentDetailCollapse(mkHistory(newSteps, {{ complete: true }}));
+assert.deepEqual(scheduled, [["old-expanded", 0]], "resume the final response timer, preserving manually opened steps");
 
 scheduled.length = 0;
 preferencesStore.detailMode = "expanded";

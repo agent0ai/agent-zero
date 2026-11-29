@@ -1176,10 +1176,7 @@ function captureMessageExpansionState(history) {
         state.set(`clicked:${element.id}`, true);
       }
       if (kind === "step" && element.dataset.collapseDeadline) {
-        state.set(
-          `deadline:${element.id}`,
-          Number(element.dataset.collapseDeadline) - Date.now(),
-        );
+        state.set(`deadline:${element.id}`, element.dataset.collapseDeadline);
       }
     });
   history
@@ -1195,12 +1192,6 @@ function captureMessageExpansionState(history) {
 
 async function restoreMessageExpansionState(history, state) {
   const pending = [];
-  const clicked = new Set();
-  const deadlines = new Map();
-  for (const key of state.keys()) {
-    if (key.startsWith("clicked:")) clicked.add(key.slice(8));
-    if (key.startsWith("deadline:")) deadlines.set(key.slice(9), state.get(key));
-  }
   for (const [key, expanded] of state) {
     let element = null;
     if (key.startsWith("clicked:") || key.startsWith("deadline:")) continue;
@@ -1220,10 +1211,9 @@ async function restoreMessageExpansionState(history, state) {
       element = container?.querySelector(":scope > .message") || null;
     }
     if (!element || !history.contains(element)) continue;
-    if (clicked.has(element.id)) element.dataset.clicked = "true";
-    if (deadlines.has(element.id)) {
-      element.dataset.collapseDeadline = String(Date.now() + deadlines.get(element.id));
-    }
+    if (state.get(`clicked:${element.id}`)) element.dataset.clicked = "true";
+    const deadline = state.get(`deadline:${element.id}`);
+    if (deadline) element.dataset.collapseDeadline = deadline;
     if (typeof element.__setExpanded === "function") {
       pending.push(Promise.resolve(element.__setExpanded(expanded)));
     } else {
@@ -1242,10 +1232,12 @@ function resumeCurrentDetailCollapse(history) {
   if (!history || preferencesStore.detailMode !== "current") return;
   if (!isAtLiveTail(history)) return;
   const group = liveProcessGroup(history);
-  if (!group || isGroupComplete(group)) return;
+  if (!group) return;
+  const complete = isGroupComplete(group);
   const currentStep = getCurrentStep(history);
   history.querySelectorAll(".process-step.expanded").forEach((step) => {
     if (step === currentStep || step.dataset.clicked === "true") return;
+    if (complete && !step.dataset.collapseDeadline) return;
     const delay =
       STEP_COLLAPSE_DELAY[step.getAttribute("data-log-type")] ||
       STEP_COLLAPSE_DELAY.other;
