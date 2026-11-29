@@ -21,6 +21,7 @@
 - Text Editor `write`/`patch` read the canonical UI-intent arg `open_in_canvas`; legacy aliases `open_canvas` and `open_document` still work. Document only the canonical arg in model-facing prompts.
 - Fallback editor log rows without an action or path render `icon://construction Using tool 'text_editor'` without an agent-name prefix.
 - `tools/text_editor.py` logs `type="text_editor"` through a `get_log_object()` override so the WebUI `get_message_handler` hook routes messages to `_text_editor/extensions/webui/get_message_handler/_10_text_editor_handler.js` instead of the default `drawMessageTool` handler.
+- The editor handler keeps the original heading and action fields, and displays counts from the completed result or confirmed write or patch inputs. Text and patch arguments stay in View details.
 - Plugin activation controls editor discovery for every destination.
 - Repository search runs in the terminal. Keep the editor's follow-up range reads on the same destination.
 - Preserve stale-read protection before patch operations.

@@ -2259,6 +2259,7 @@ export async function drawMessageTool({
 
 /**
  * @param {MessageHandlerArgs & Record<string, any>} param0
+ * @param {string} [displayContent]
  * @returns {MessageHandlerResult}
  */
 export function drawMessageToolSimple({
@@ -2272,7 +2273,7 @@ export function drawMessageToolSimple({
   code,
   displayKvps,
   ...additional
-}) {
+}, displayContent = content) {
   const title = cleanStepTitle(heading);
   displayKvps = displayKvps || { ...kvps };
   const headerLabels = [
@@ -2297,7 +2298,7 @@ export function drawMessageToolSimple({
     code: code || "USE",
     classes: undefined,
     kvps: displayKvps,
-    content,
+    content: displayContent,
     // contentClasses: [],
     actionButtons,
     log: arguments[0],
@@ -2318,13 +2319,21 @@ export function drawMessageMcp({
   agentno = 0,
   ...additional
 }) {
-  const title = cleanStepTitle(heading);
-  let displayKvps = { ...kvps };
-  const headerLabels = [
-    kvps?.tool_name && { label: kvps.tool_name, class: "tool-name-badge" },
-  ].filter(Boolean);
+  const { tool_name, ...fields } = kvps || {};
   const contentText = String(content ?? "");
-  const actionButtons = contentText.trim()
+  const text = contentText.trim();
+  const missingTool = tool_name && /^Tool [^\r\n]+ not found\. Available tools:/.test(text);
+  const title = missingTool ? `Tool not found - '${tool_name}'` : cleanStepTitle(heading);
+  const firstLines = text.split("\n", 4).join("\n");
+  const excerpt = truncateText(
+    firstLines.length < text.length ? firstLines.trimEnd() + "\n…" : firstLines,
+    320,
+  );
+  const truncation = /^<< \d+ Characters hidden >>$/m.test(text) ? "\nLog truncated" : "";
+  const headerLabels = [
+    tool_name && { label: tool_name, class: "tool-name-badge" },
+  ].filter(Boolean);
+  const actionButtons = text
     ? [
         createActionButton("detail", "", () =>
           stepDetailStore.showStepDetail(
@@ -2341,8 +2350,8 @@ export function drawMessageMcp({
     title,
     code: "MCP",
     classes: undefined,
-    kvps: displayKvps,
-    content,
+    kvps: tool_name && title.includes(`'${tool_name}'`) ? fields : kvps,
+    content: missingTool ? "" : excerpt + truncation,
     // contentClasses: [],
     actionButtons,
     log: arguments[0],

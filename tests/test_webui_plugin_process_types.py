@@ -88,6 +88,84 @@ def test_sandbox_step_shows_only_action_and_name(page):
     }""")
 
 
+def test_editor_line_count_updates_with_result_without_changing_heading(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const path = '/workspace/sample.txt';
+      const heading = 'Writing ' + path;
+      const kvps = {action:'write', path, destination:'demo', content:'first\nsecond\nthird\n'};
+      const log = row(0, 'text_editor', {heading, kvps, content:''});
+      await msgs.setMessages([log]);
+      const step = () => historyEl.querySelector('.process-step.TXT');
+      check(!step().textContent.includes('lines written'), 'count before completion');
+      await msgs.setMessages([{...log, content:path + ' written in demo'}]);
+      check(step().querySelector('.step-title').textContent === heading, 'write heading changed');
+      check(step().querySelector('.kvps-key').textContent === 'Action', 'Action field missing');
+      check(step().querySelector('.process-step-detail-content').textContent === '3 lines written', 'wrong count');
+      check(!step().textContent.includes('first'), 'file body shown inline');
+      const detailStore = (await import('/components/modals/process-step-detail/step-detail-store.js')).store;
+      const show = detailStore.showStepDetail;
+      let detail;
+      detailStore.showStepDetail = data => detail = data;
+      try {
+        step().querySelector('.action-detail').click();
+        check(detail?.kvps.content === kvps.content, 'file body lost from details');
+      } finally {
+        detailStore.showStepDetail = show;
+      }
+    }""")
+
+
+def test_missing_mcp_step_keeps_canonical_tool_name_and_action(page):
+    page.evaluate("""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      await msgs.setMessages([row(0, 'mcp', {
+        heading:"Using MCP tool 'docs.read_page'",
+        kvps:{tool_name:'docs.read_page', action:'read'},
+        content:'Tool docs_read_page_abc not found. Available tools: catalog'
+      })]);
+      const step = historyEl.querySelector('.process-step.MCP');
+      check(step.querySelector('.step-title').textContent === "Tool not found - 'docs.read_page'", 'canonical title missing');
+      check(step.querySelector('.kvps-key').textContent === 'Action', 'Action field missing');
+      check(!step.textContent.includes('catalog'), 'diagnostic catalog shown inline');
+      check(!!step.querySelector('.action-detail'), 'View details missing');
+    }""")
+
+
+def test_mcp_result_excerpt_preserves_details(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const tool = 'docs.list_pages';
+      const heading = "Using MCP tool '" + tool + "'";
+      const kvps = {tool_name: tool, action: 'list'};
+      const content = 'Pages\nOne\nTwo\nThree\nFour\n\n<< 100 Characters hidden >>\n\nLast page';
+      await msgs.setMessages([
+        row(0, 'mcp', {heading, kvps, content}),
+        row(1, 'mcp', {heading, kvps, content:'No pages found.'}),
+        row(2, 'mcp', {heading, kvps, content:'Long result '.repeat(40)}),
+      ]);
+      const steps = historyEl.querySelectorAll('.process-step.MCP');
+      const output = step => step.querySelector('.process-step-detail-content').textContent;
+      check(output(steps[0]).startsWith('Pages\nOne'), 'opening excerpt missing');
+      check(output(steps[0]).includes('Log truncated') && !output(steps[0]).includes('Four'), 'long result shown inline');
+      check(output(steps[1]) === 'No pages found.', 'short result changed');
+      check(output(steps[2]).length <= 320 && output(steps[2]).endsWith('...'), 'long line was not clipped');
+      const detailStore = (await import('/components/modals/process-step-detail/step-detail-store.js')).store;
+      const show = detailStore.showStepDetail;
+      let detail;
+      detailStore.showStepDetail = data => detail = data;
+      try {
+        steps[0].querySelector('.action-detail').click();
+        check(detail?.content === content && detail?.kvps.tool_name === tool, 'original MCP result or name lost');
+      } finally {
+        detailStore.showStepDetail = show;
+      }
+    }""")
+
+
 def test_speak_button_acknowledges_click_before_playback_finishes(page):
     page.evaluate("""async () => {
       const {createActionButton} = await import('/components/messages/action-buttons/simple-action-buttons.js');
