@@ -59,6 +59,7 @@ const shortcuts = {
 const fileBrowserStore = {};
 const messageQueueStore = { hasQueue: false };
 const attachmentsStore = {
+  cancelPendingFiles() {},
   attachments: [],
   clearAttachments() { this.attachments = []; },
 };
@@ -116,13 +117,11 @@ assert(sessionStorage.getItem("a0:chat-draft:chat-new") === "welcome prompt", "f
 
 const editor = {{
   style: {{ height: "240px" }},
-  get scrollHeight() {{ throw new Error("composer sizing must not freeze a transient layout"); }},
+  scrollHeight: 96,
 }};
 model._editorEl = editor;
 model.adjustTextareaHeight();
-assert(editor.style.height === "auto", "composer retained its measured height");
-model.adjustTextareaHeight();
-assert(editor.style.height === "auto", "repeated sizing froze the composer height");
+assert(editor.style.height === "96px", "composer must grow with its content");
 model.unmountEditor(editor);
 """
 
@@ -155,7 +154,12 @@ globalThis.sendMessage = () => {
   return new Promise(resolve => { finishSend = resolve; });
 };
 store.stopAgent = async () => { stops++; };
+let finishFiles;
+attachmentsStore.pendingFiles = {ready: new Promise(resolve => { finishFiles = resolve; })};
 const first = store.sendMessage();
+assert.equal(creates, 0, 'Welcome must finish checking its files before creating the chat');
+finishFiles(true);
+attachmentsStore.pendingFiles = null;
 await Promise.all([store.sendMessage(), store.activateSendButton(), store.sendMessage()]);
 assert.equal(creates, 1, 'repeated sends created multiple Welcome chats');
 assert.equal(sends, 0);

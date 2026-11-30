@@ -26,6 +26,9 @@ def page():
         '/plugins/_text_editor/extensions/webui/get_process_step_types/text-editor-types.js',
         '/plugins/_code_execution/extensions/webui/get_process_step_types/code-exe-types.js'
       ],
+      get_tool_message_handler: [
+        '/plugins/_sandboxing/extensions/webui/get_tool_message_handler/sandbox-handler.js'
+      ],
       get_message_handler: [
         '/plugins/_text_editor/extensions/webui/get_message_handler/_10_text_editor_handler.js',
         '/plugins/_code_execution/extensions/webui/get_message_handler/code-exe-handler.js'
@@ -66,6 +69,118 @@ def page():
         }""")
         yield page
         browser.close()
+
+
+def test_sandbox_step_shows_only_action_and_name(page):
+    page.evaluate("""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      await msgs.setMessages([row(0, 'tool', {
+        kvps: {_tool_name: 'sandbox', action: 'create', name: 'eth-python', network: 'host'},
+        content: '{"status":"running"}'
+      }), row(1, 'tool', {kvps: {_tool_name: 'sandbox'}})]);
+      const steps = historyEl.querySelectorAll('.process-step.SBX');
+      const values = step => [...step.querySelectorAll('.kvps-val')].map(el => el.textContent);
+      check(steps.length === 2 && steps[0].querySelector('.step-badge').textContent === 'SBX', 'badge');
+      check(JSON.stringify(values(steps[0])) === '["create","eth-python"]', 'create fields');
+      check(JSON.stringify(values(steps[1])) === '["list"]', 'default action');
+      check(!steps[0].textContent.includes('running'), 'raw response rendered');
+    }""")
+
+
+def test_editor_line_count_updates_with_result_without_changing_heading(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const path = '/workspace/sample.txt';
+      const heading = 'Writing ' + path;
+      const kvps = {action:'write', path, destination:'demo', content:'first\nsecond\nthird\n'};
+      const log = row(0, 'text_editor', {heading, kvps, content:''});
+      await msgs.setMessages([log]);
+      const step = () => historyEl.querySelector('.process-step.TXT');
+      check(!step().textContent.includes('lines written'), 'count before completion');
+      await msgs.setMessages([{...log, content:path + ' written in demo'}]);
+      check(step().querySelector('.step-title').textContent === heading, 'write heading changed');
+      check(step().querySelector('.kvps-key').textContent === 'Action', 'Action field missing');
+      check(step().querySelector('.process-step-detail-content').textContent === '3 lines written', 'wrong count');
+      check(!step().textContent.includes('first'), 'file body shown inline');
+      const detailStore = (await import('/components/modals/process-step-detail/step-detail-store.js')).store;
+      const show = detailStore.showStepDetail;
+      let detail;
+      detailStore.showStepDetail = data => detail = data;
+      try {
+        step().querySelector('.action-detail').click();
+        check(detail?.kvps.content === kvps.content, 'file body lost from details');
+      } finally {
+        detailStore.showStepDetail = show;
+      }
+    }""")
+
+
+def test_missing_mcp_step_keeps_canonical_tool_name_and_action(page):
+    page.evaluate("""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      await msgs.setMessages([row(0, 'mcp', {
+        heading:"Using MCP tool 'docs.read_page'",
+        kvps:{tool_name:'docs.read_page', action:'read'},
+        content:'Tool docs_read_page_abc not found. Available tools: catalog'
+      })]);
+      const step = historyEl.querySelector('.process-step.MCP');
+      check(step.querySelector('.step-title').textContent === "Tool not found - 'docs.read_page'", 'canonical title missing');
+      check(step.querySelector('.kvps-key').textContent === 'Action', 'Action field missing');
+      check(!step.textContent.includes('catalog'), 'diagnostic catalog shown inline');
+      check(!!step.querySelector('.action-detail'), 'View details missing');
+    }""")
+
+
+def test_mcp_result_excerpt_preserves_details(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const tool = 'docs.list_pages';
+      const heading = "Using MCP tool '" + tool + "'";
+      const kvps = {tool_name: tool, action: 'list'};
+      const content = 'Pages\nOne\nTwo\nThree\nFour\n\n<< 100 Characters hidden >>\n\nLast page';
+      await msgs.setMessages([
+        row(0, 'mcp', {heading, kvps, content}),
+        row(1, 'mcp', {heading, kvps, content:'No pages found.'}),
+        row(2, 'mcp', {heading, kvps, content:'Long result '.repeat(40)}),
+      ]);
+      const steps = historyEl.querySelectorAll('.process-step.MCP');
+      const output = step => step.querySelector('.process-step-detail-content').textContent;
+      check(output(steps[0]).startsWith('Pages\nOne'), 'opening excerpt missing');
+      check(output(steps[0]).includes('Log truncated') && !output(steps[0]).includes('Four'), 'long result shown inline');
+      check(output(steps[1]) === 'No pages found.', 'short result changed');
+      check(output(steps[2]).length <= 320 && output(steps[2]).endsWith('...'), 'long line was not clipped');
+      const detailStore = (await import('/components/modals/process-step-detail/step-detail-store.js')).store;
+      const show = detailStore.showStepDetail;
+      let detail;
+      detailStore.showStepDetail = data => detail = data;
+      try {
+        steps[0].querySelector('.action-detail').click();
+        check(detail?.content === content && detail?.kvps.tool_name === tool, 'original MCP result or name lost');
+      } finally {
+        detailStore.showStepDetail = show;
+      }
+    }""")
+
+
+def test_speak_button_acknowledges_click_before_playback_finishes(page):
+    page.evaluate("""async () => {
+      const {createActionButton} = await import('/components/messages/action-buttons/simple-action-buttons.js');
+      let finish;
+      const pending = new Promise(resolve => { finish = resolve; });
+      const speak = createActionButton('speak', '', () => pending);
+      const copy = createActionButton('copy', '', () => pending);
+      speak.click();
+      copy.click();
+      if (speak.querySelector('x-icon').name !== 'check') throw Error('Speak click was silent');
+      if (copy.querySelector('x-icon').name !== 'content_copy') throw Error('Premature copy confirmation');
+      finish();
+      await pending;
+      if (copy.querySelector('x-icon').name !== 'check') throw Error('Missing copy confirmation');
+    }""")
 
 
 def test_action_buttons_keep_order_and_mounted_nodes_during_updates(page):
@@ -177,6 +292,27 @@ def test_code_execution_malformed_code_does_not_block_following_response(page, c
     }""", {"code": code, "replay": replay})
 
 
+def test_code_execution_detail_shows_destination_and_session(page):
+    page.evaluate("""async () => {
+      msgs.resetMessageRenderState();
+      prefs.detailMode = 'expanded';
+      window.originalOpenModal = window.openModal;
+      window.openModal = () => {};
+      await msgs.setMessages([row(1, 'code_exe', {
+        kvps: {runtime: 'terminal', execution_destination: 'Sandbox work', session: 0},
+      })]);
+    }""")
+    try:
+        page.get_by_role("button", name="View details", exact=True).click()
+        labels = page.evaluate("""async () => {
+          const {store} = await import('/components/modals/process-step-detail/step-detail-store.js');
+          return store.selectedStepForDetail.headerLabels.map(item => item.label);
+        }""")
+        assert labels == ["terminal", "Sandbox work", "Session 0"]
+    finally:
+        page.evaluate("() => { window.openModal = window.originalOpenModal; }")
+
+
 def test_code_execution_copy_preserves_output_without_a_matching_preview(page):
     page.evaluate("""async () => {
       const original = document.execCommand;
@@ -265,9 +401,8 @@ def test_preset_switch_preserves_composer_and_saved_chat_draft(page):
       const {switcherState, switcherMethods} = await import('/plugins/_model_config/webui/switcher-mixin.js');
       const previousFetch = window.fetch, previousAlpine = window.Alpine, previousChat = chats.selected;
       const requests = [];
-      const editor = document.createElement('div');
+      const editor = document.createElement('textarea');
       editor.id = 'chat-input';
-      editor.contentEditable = 'true';
       document.body.append(editor);
       try {
         chats.selected = 'draft-chat';
@@ -287,7 +422,7 @@ def test_preset_switch_preserves_composer_and_saved_chat_draft(page):
         await switcher.refreshSwitcher('draft-chat');
         check(switcher.switcherEffectivePreset === 'Fast', 'preset selection did not change');
         check(requests[0].context_id === 'draft-chat', 'preset switch targeted another chat');
-        check(input.message === draft && editor.textContent === draft, 'preset switch cleared the composer');
+        check(input.message === draft && editor.value === draft, 'preset switch cleared the composer');
         check(sessionStorage.getItem('a0:chat-draft:draft-chat') === draft, 'preset switch erased session recovery');
       } finally {
         window.fetch = previousFetch;

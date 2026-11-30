@@ -7,8 +7,6 @@ import { store as attachmentsStore } from "/components/chat/attachments/attachme
 import { store as chatsStore } from "/components/sidebar/chats/chats-store.js";
 
 const ICON_MARKER_RE = /icon:\/\/([a-zA-Z0-9_]+)(\[(?:\\.|[^\]])*\])?/g;
-const FENCE_LINE_RE = /^```([A-Za-z0-9_-]*)?$/;
-const BLOCK_TAGS = new Set(["DIV", "P", "LI"]);
 const DRAFT_STORAGE_PREFIX = "a0:chat-draft:";
 
 function escapeHTML(value) {
@@ -84,7 +82,7 @@ const model = {
   },
 
   _getSendState() {
-    const hasInput = this.message.trim() || attachmentsStore?.attachments?.length > 0;
+    const hasInput = this.message.trim() || attachmentsStore.attachments.length > 0 || attachmentsStore.pendingFiles;
     const hasQueue = !!messageQueueStore?.hasQueue;
     const running = !!chatsStore.selectedContext?.running;
 
@@ -156,12 +154,19 @@ const model = {
     // Event listeners are now handled via Alpine directives in the component
   },
 
+  async waitForPendingFiles(message) {
+    const draft = this.message;
+    const ready = await attachmentsStore.pendingFiles.ready;
+    return ready && this.message === draft && (!!message.trim() || attachmentsStore.hasAttachments);
+  },
+
   async sendMessage() {
     if (this._sending) return;
     this._sending = true;
     try {
       this._syncMessageFromEditor();
       const pendingMessage = this.message;
+      if (attachmentsStore.pendingFiles && !(await this.waitForPendingFiles(pendingMessage))) return;
 
       if (!chatsStore.selected && (this.message.trim() || attachmentsStore?.attachments?.length > 0)) {
         const ctxid = await chatsStore.newChat();
@@ -202,11 +207,6 @@ const model = {
     if (this._editorEl === editor) this._editorEl = null;
   },
 
-  _composerTextareas(target = null) {
-    const editor = target?.closest?.("#chat-input") || this._editorEl || document.getElementById("chat-input");
-    return editor ? [editor] : [];
-  },
-
   _activeTextarea() {
     const active = document.activeElement;
     const activeEditor = active?.closest?.("#chat-input");
@@ -219,183 +219,29 @@ const model = {
   _renderEditorFromText(text) {
     const editor = this._editorEl;
     if (!editor) return;
-    if (editor.textContent !== text || editor.querySelector("[data-code-block]")) {
-      editor.textContent = text;
-    }
-    this._setEditorEmptyState();
-  },
-
-  _setEditorEmptyState() {
-    const editor = this._editorEl;
-    if (editor) editor.classList.toggle("is-empty", !this._message);
-  },
-
-  _createCodeBlock(lang = "") {
-    const block = document.createElement("div");
-    block.className = "composer-code-block";
-    block.dataset.codeBlock = "true";
-    block.dataset.lang = lang;
-    block.contentEditable = "false";
-
-    const code = document.createElement("pre");
-    code.className = "composer-code-content";
-    code.dataset.codeContent = "true";
-    code.contentEditable = "true";
-    code.spellcheck = false;
-    code.setAttribute("aria-label", "Code block");
-    block.append(code);
-
-    return block;
-  },
-
-  _plainText(node) {
-    if (!node) return "";
-    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || "";
-    if (node.nodeType !== Node.ELEMENT_NODE) return "";
-    if (node.matches?.("[data-code-block]")) {
-      const lang = node.dataset.lang || "";
-      const code = this._plainText(node.querySelector("[data-code-content]")).replace(/\n$/, "");
-      return "```" + lang + "\n" + code + "\n```";
-    }
-    if (node.tagName === "BR") return "\n";
-
-    let text = "";
-    for (const child of node.childNodes) text += this._plainText(child);
-    if (node !== this._editorEl && BLOCK_TAGS.has(node.tagName) && text && !text.endsWith("\n")) {
-      text += "\n";
-    }
-    return text;
-  },
-
-  _editorToMarkdown() {
-    return this._plainText(this._editorEl).replace(/\n$/, "");
+    if (editor.value !== text) editor.value = text;
+    this.adjustTextareaHeight();
   },
 
   _syncMessageFromEditor() {
-    if (!this._editorEl) return;
-    this._message = this._editorToMarkdown();
-    this._setEditorEmptyState();
+    const editor = this._editorEl;
+    if (!editor) return;
+    this._message = editor.value ?? "";
     this._saveDraft();
   },
 
-  _isInCodeBlock(target) {
-    return Boolean(target?.closest?.("[data-code-content]"));
-  },
-
   _selectionOffsets(editor) {
-    const selection = document.getSelection?.();
-    if (!selection || selection.rangeCount === 0 || !editor) {
-      return { start: this._message.length, end: this._message.length };
-    }
-    const range = selection.getRangeAt(0);
-    if (!editor.contains(range.startContainer) || !editor.contains(range.endContainer)) {
-      return { start: this._message.length, end: this._message.length };
-    }
-
-    const before = range.cloneRange();
-    before.selectNodeContents(editor);
-    before.setEnd(range.startContainer, range.startOffset);
-
-    const selected = range.cloneRange();
-    return {
-      start: before.toString().length,
-      end: before.toString().length + selected.toString().length,
-    };
+    if (!editor) return { start: this._message.length, end: this._message.length };
+    return { start: editor.selectionStart ?? this._message.length, end: editor.selectionEnd ?? this._message.length };
   },
 
   _setEditorCaret(offset) {
     const editor = this._activeTextarea();
-    const selection = document.getSelection?.();
-    if (!editor || !selection) return;
+    if (!editor) return;
 
     editor.focus();
-    const range = document.createRange();
-    let remaining = Math.max(0, Number(offset) || 0);
-    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode();
-
-    while (node) {
-      const length = node.nodeValue.length;
-      if (remaining <= length) {
-        range.setStart(node, remaining);
-        range.collapse(true);
-        selection.removeAllRanges();
-        selection.addRange(range);
-        return;
-      }
-      remaining -= length;
-      node = walker.nextNode();
-    }
-
-    range.selectNodeContents(editor);
-    range.collapse(false);
-    selection.removeAllRanges();
-    selection.addRange(range);
-  },
-
-  _focusCodeBlock(block) {
-    queueMicrotask(() => {
-      const code = block.querySelector("[data-code-content]");
-      const selection = document.getSelection?.();
-      if (!code || !selection) return;
-      code.focus();
-      const range = document.createRange();
-      range.selectNodeContents(code);
-      range.collapse(false);
-      selection.removeAllRanges();
-      selection.addRange(range);
-    });
-  },
-
-  _insertPlainText(text) {
-    const selection = document.getSelection?.();
-    if (!selection || selection.rangeCount === 0) return false;
-    const range = selection.getRangeAt(0);
-    range.deleteContents();
-    const node = document.createTextNode(text);
-    range.insertNode(node);
-    range.setStart(node, node.nodeValue.length);
-    range.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    return true;
-  },
-
-  _tryCreateCodeBlock($event) {
-    const editor = this._activeTextarea();
-    const selection = document.getSelection?.();
-    if (!editor || !selection || selection.rangeCount === 0) return false;
-
-    const range = selection.getRangeAt(0);
-    if (!range.collapsed || !editor.contains(range.startContainer)) return false;
-    if (this._isInCodeBlock(range.startContainer.parentElement)) return false;
-
-    const before = range.cloneRange();
-    before.selectNodeContents(editor);
-    before.setEnd(range.startContainer, range.startOffset);
-
-    const after = range.cloneRange();
-    after.selectNodeContents(editor);
-    after.setStart(range.startContainer, range.startOffset);
-
-    const lineBefore = before.toString().split("\n").pop() || "";
-    const lineAfter = (after.toString().split("\n")[0] || "");
-    const match = (lineBefore + lineAfter).match(FENCE_LINE_RE);
-    if (!match || lineAfter) return false;
-    if (range.startContainer.nodeType !== Node.TEXT_NODE || range.startOffset < lineBefore.length) return false;
-
-    $event.preventDefault();
-    const editRange = range.cloneRange();
-    editRange.setStart(range.startContainer, range.startOffset - lineBefore.length);
-    editRange.deleteContents();
-
-    const block = this._createCodeBlock(match[1] || "");
-    editRange.insertNode(block);
-    block.after(document.createTextNode("\n"));
-    this._focusCodeBlock(block);
-    this._syncMessageFromEditor();
-    this.adjustTextareaHeight({ target: editor });
-    return true;
+    const position = Math.max(0, Math.min(Number(offset) || 0, editor.value.length));
+    editor.setSelectionRange(position, position);
   },
 
   handleInput($event) {
@@ -403,21 +249,11 @@ const model = {
     this.adjustTextareaHeight($event);
   },
 
-  handlePaste($event) {
-    const text = $event.clipboardData?.getData("text/plain");
-    if (text === undefined) return;
-    $event.preventDefault();
-    this._insertPlainText(text);
-    this.handleInput($event);
-  },
-
   handleKeydown($event) {
     if ($event.isComposing || $event.keyCode === 229) return;
 
     if ($event.key === "Enter") {
-      if (this._isInCodeBlock($event.target)) return;
       if (!$event.shiftKey) {
-        if (this._tryCreateCodeBlock($event)) return;
         $event.preventDefault();
         this.sendMessage();
       }
@@ -429,11 +265,10 @@ const model = {
   },
 
   adjustTextareaHeight($event = null) {
-    const target = $event?.target || null;
-    for (const chatInput of this._composerTextareas(target)) {
-      // Contenteditable grows naturally; freezing scrollHeight can retain a transient layout.
-      chatInput.style.height = "auto";
-    }
+    const target = $event?.target || this._editorEl;
+    if (!target) return;
+    target.style.height = "auto";
+    target.style.height = `${target.scrollHeight}px`;
   },
 
   applyPausedSnapshot(paused) {
@@ -529,6 +364,7 @@ const model = {
         displayTime: 5,
         group: "knowledge_load",
         frontendOnly: true,
+        copyable: false,
       });
     }
   },
@@ -610,7 +446,10 @@ const model = {
   setDraftContext(ctxid) {
     const nextCtxid = String(ctxid || "");
     if (nextCtxid === this._draftCtxid) return;
-    if (this._draftCtxid !== null) this._syncMessageFromEditor();
+    if (this._draftCtxid !== null) {
+      this._syncMessageFromEditor();
+      attachmentsStore.cancelPendingFiles();
+    }
 
     this._draftCtxid = nextCtxid;
     this._historyIndex = null;
@@ -736,7 +575,7 @@ const model = {
     queueMicrotask(() => {
       const editor = this._activeTextarea();
       if (editor) {
-        this._setEditorCaret(editor.innerText.length);
+        this._setEditorCaret(editor.value.length);
         try { editor.scrollTop = editor.scrollHeight; } catch (_e) { /* ignore */ }
       }
       this.adjustTextareaHeight();
@@ -745,7 +584,6 @@ const model = {
 
   historyPrev($event) {
     if ($event && ($event.isComposing || $event.keyCode === 229)) return;
-    if (this._isInCodeBlock($event?.target)) return;
     const editor = this._activeTextarea();
     if (!editor) return;
     const { start, end } = this._selectionOffsets(editor);
@@ -767,11 +605,10 @@ const model = {
 
   historyNext($event) {
     if ($event && ($event.isComposing || $event.keyCode === 229)) return;
-    if (this._isInCodeBlock($event?.target)) return;
     const editor = this._activeTextarea();
     if (!editor) return;
     const { start, end } = this._selectionOffsets(editor);
-    const valueLength = editor.innerText.length;
+    const valueLength = editor.value.length;
     if (start !== valueLength || end !== valueLength) return;
     $event.preventDefault();
     if (this._historyIndex === null) return;

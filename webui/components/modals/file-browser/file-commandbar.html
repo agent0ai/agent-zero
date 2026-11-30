@@ -1,0 +1,75 @@
+<html>
+<body>
+  <div class="file-commandbar surface-toolbar" role="toolbar" aria-label="File actions" x-overflow
+    x-data="{ editor: xAttrs($el)['data-commandbar-owner'] === 'editor' ? $store.editor : null }">
+    <template x-if="editor">
+      <button type="button" class="surface-control" title="Open file" aria-label="Open file"
+        @click="editor.openFileBrowser()" :disabled="editor.loading || editor.saving"><x-icon name="folder_open"></x-icon></button>
+    </template>
+    <template x-if="!editor">
+      <div class="file-commandbar-group">
+        <button type="button" class="surface-control" title="Parent folder" aria-label="Parent folder"
+          @click="fb.navigateUp()" :disabled="!fb.browser.parentPath || fb.isLoading"
+          :data-file-drop="fb.browser.parentPath"><x-icon name="arrow_upward"></x-icon></button>
+        <button type="button" class="surface-control" title="Home folder" aria-label="Home folder"
+          @click="fb.navigateToFolder('$WORK_DIR')" :disabled="fb.isLoading"><x-icon name="home"></x-icon></button>
+        <button type="button" class="surface-control" title="Trash" aria-label="Open Trash" :hidden="fb.isPickerMode() || fb.isRemote()" @click="showDialog('Trash')"><x-icon name="restore_from_trash"></x-icon></button>
+        <button type="button" class="surface-control" title="Refresh files" aria-label="Refresh files"
+          @click="fb.fetchFiles(fb.browser.currentPath, { preserveOnError: true })" :disabled="fb.isLoading || fb.isBulkBusy"><x-icon name="refresh"></x-icon></button>
+        <button type="button" class="surface-control" title="New folder" aria-label="New folder"
+          @click="fb.beginNewFolder()" :hidden="fb.isTextOpenPicker() || !fb.remoteAllowed('upload')"><x-icon name="create_new_folder"></x-icon></button>
+      </div>
+    </template>
+    <button type="button" class="surface-control" title="New file" aria-label="New file"
+      @click="editor ? $store.fileBrowser.openNewFile(editor.fileTreeDirectory()) : fb.openNewFile()"
+      :hidden="!editor && (fb.isPickerMode() || !fb.remoteAllowed('upload') || !fb.remoteAllowed('edit'))"
+      :disabled="editor && (editor.loading || editor.saving)"><x-icon name="note_add"></x-icon></button>
+    <template x-if="!editor">
+      <button type="button" class="surface-control" title="Upload files" aria-label="Upload files"
+        @click="$refs.upload.click()" :hidden="fb.isPickerMode() || !fb.remoteAllowed('upload')"><x-icon name="upload"></x-icon></button>
+    </template>
+    <button type="button" class="surface-control" :title="editor ? 'Download file' : 'Download selected'" :aria-label="editor ? 'Download file' : 'Download selected'"
+      @click="editor ? editor.downloadActiveFile() : fb.bulkDownloadFiles()"
+      :hidden="!editor && fb.isPickerMode()" :disabled="editor ? !editor.session || editor.loading || editor.saving : !fb.selectionAllows('download')"><x-icon name="download"></x-icon></button>
+    <template x-if="!editor">
+      <div class="file-commandbar-group">
+        <button type="button" class="surface-control" title="Cut" aria-label="Cut" @click="fb.copySelection(true)"
+          :hidden="fb.isPickerMode()" :disabled="!fb.selectionAllows('rename')"><x-icon name="content_cut"></x-icon></button>
+        <button type="button" class="surface-control" title="Copy" aria-label="Copy" @click="fb.copySelection(false)"
+          :hidden="fb.isPickerMode()" :disabled="!fb.selectionAllows('download') || fb.isRemote()"><x-icon name="content_copy"></x-icon></button>
+        <button type="button" class="surface-control" title="Paste" aria-label="Paste" @click="fb.pasteSelection()"
+          :hidden="fb.isPickerMode()" :disabled="fb.isBulkBusy || !(fb.remoteAllowed('upload') || fb.remoteAllowed('rename'))"><x-icon name="content_paste"></x-icon></button>
+        <button type="button" class="surface-control" :title="fb.isRemote() ? 'Delete permanently' : 'Move to Trash'" :aria-label="fb.isRemote() ? 'Delete permanently' : 'Move to Trash'"
+          @click="fb.isRemote() ? showDialog('Delete permanently') : fb.trashSelected()" :hidden="fb.isPickerMode()" :disabled="!fb.selectionAllows('delete')"><x-icon name="delete"></x-icon></button>
+      </div>
+    </template>
+    <button type="button" class="surface-control" title="Toggle file tree" aria-label="Toggle file tree"
+      @click="editor ? editor.toggleFileTree() : fb.fileTree.toggle(fb.browser.currentPath)"
+      :aria-pressed="String(editor ? editor.fileTree.shown : fb.fileTree.shown)"><x-icon name="account_tree"></x-icon></button>
+    <template x-if="!editor">
+      <div class="file-commandbar-group">
+        <button type="button" class="surface-control" title="Icon view" aria-label="Icon view" :aria-pressed="fb.preferences.view === 'icons'"
+          @click="fb.preferences.view = fb.preferences.view === 'icons' ? 'list' : 'icons'; fb.savePreferences()"><x-icon name="grid_view"></x-icon></button>
+        <button type="button" class="surface-control" title="Properties" aria-label="Properties" :hidden="fb.isPickerMode()" @click="showDialog('Properties')"><x-icon name="info"></x-icon></button>
+      </div>
+    </template>
+    <button type="button" class="surface-control" title="File Browser Settings" aria-label="File Browser Settings"
+      @click="editor ? $store.fileBrowser.openSettings() : fb.openSettings()" :hidden="!editor && fb.isPickerMode()"><x-icon name="settings"></x-icon></button>
+  </div>
+
+  <style>
+    .file-commandbar {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 3px;
+      padding: 3px 6px;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .file-commandbar [aria-label="Refresh files"], .file-commandbar [aria-label="Toggle file tree"] { margin-inline-start: 5px; border-inline-start: 1px solid var(--color-border); }
+    .file-commandbar [aria-label="Parent folder"], .file-commandbar [aria-label="Home folder"], .file-commandbar [aria-label="Open Trash"] { color: var(--color-primary); }
+    .file-commandbar [hidden] { display: none !important; }
+    .file-commandbar-group { display: contents; }
+  </style>
+</body>
+</html>

@@ -17,6 +17,7 @@
 - JavaScript extension modules must export a default function.
 - `get_tool_message_handler` reuses the skills and vision renderers for saved `type="tool"` logs with `_tool_name`; dedicated new log types use `get_message_handler`.
 - Extension code must not assume a plugin is installed unless it guards that dependency.
+- `open_modal_before/surface.js` redirects registered legacy surface paths to the shared canvas modal and waits for workspace dismissal; ordinary workflow paths, including Save As, remain separate.
 - Keep extension point names synchronized with `x-extension` IDs and `callJsExtensions()` callers.
 
 ## Work Guidance
@@ -36,6 +37,7 @@ Direct child DOX files:
 
 | Child | Scope |
 | --- | --- |
+| [chat-input-more-menu/AGENTS.md](chat-input-more-menu/AGENTS.md) | Chat composer "+" More actions menu item contributions. |
 | [fetch_api_call_after/AGENTS.md](fetch_api_call_after/AGENTS.md) | Frontend hooks after raw `fetchApi()` calls. |
 | [fetch_api_call_before/AGENTS.md](fetch_api_call_before/AGENTS.md) | Frontend hooks before raw `fetchApi()` calls. |
 | [get_message_handler/AGENTS.md](get_message_handler/AGENTS.md) | Message rendering handler extensions. |

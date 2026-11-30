@@ -2,10 +2,10 @@ import { createStore } from "/js/AlpineStore.js";
 import { store as chatsStore } from "/components/sidebar/chats/chats-store.js";
 import { store as preferencesStore } from "/components/sidebar/bottom/preferences/preferences-store.js";
 import { callJsExtensions } from "/js/extensions.js";
+import { createSurfaceKeyboard, isMobileUserAgent } from "/js/surface-keyboard.js";
 import {
   SURFACE_MODE_DOCKED,
   SURFACE_MODE_FLOATING,
-  closeSurfaceGroupModals,
   getRegisteredSurfaces,
   migratePersistedSurfaceState,
   normalizeSurfaceId,
@@ -13,6 +13,7 @@ import {
   registerSurface as registerSurfaceDefinition,
 } from "/js/surfaces.js";
 
+const MODAL_PATH = "canvas/canvas-modal.html";
 const STORAGE_KEY = "a0.rightCanvas";
 const SESSION_STORAGE_KEY = "a0.rightCanvas.session";
 const DEFAULT_WIDTH = 720;
@@ -47,6 +48,14 @@ const model = {
   surfaceModes: {},
   mountedSurfaces: {},
   isOpen: false,
+  isDetached: false,
+  _shellElement: null,
+  _shellParent: null,
+  _modalOpening: null,
+  _resolveModalMount: null,
+  _reattaching: false,
+  _closedPromise: null,
+  _resolveClosed: null,
   width: DEFAULT_WIDTH,
   railPosition: null,
   railHeight: 0,
@@ -58,10 +67,13 @@ const model = {
   _registering: false,
   _rootElement: null,
   _resizeCleanup: null,
+  _surfaceKeyboard: null,
+  _surfaceKeyboardSurfaceId: "",
   _lastPayloadBySurface: {},
   _restoreOpenRequested: false,
   _restoreOpenTimer: null,
   _restoringSurface: false,
+  _restoreMode: null,
 
   async init(element = null) {
     if (element) this._rootElement = element;
@@ -136,7 +148,7 @@ const model = {
     }
   },
 
-  async open(surfaceId = "", payload = {}) {
+  async open(surfaceId = "", payload = {}, mode = null) {
     const targetId = normalizeSurfaceId(surfaceId || this.activeSurfaceId || this.panelSurfaces[0]?.id || "");
     const surface = this.getSurface(targetId);
     if (!surface) {
@@ -158,28 +170,39 @@ const model = {
       return true;
     }
 
-    if (!this.shouldRender() || !this.isSurfaceEnabled(targetId)) {
-      return await this.openModalSurface(targetId, payload);
+    const wasOpen = this.isOpen || this.isDetached || Boolean(this._modalOpening);
+    let detached = this.isDetached || Boolean(this._modalOpening);
+    if (!this.isOpen && !detached) detached = true;
+    if (mode) detached = mode === SURFACE_MODE_FLOATING;
+    if (this.isMobileMode || !this.shouldRender() || !this.isSurfaceEnabled(targetId)) detached = true;
+    if (detached) {
+      if (!await this.showModal()) return false;
+    } else if (this.isDetached) {
+      this._reattaching = true;
+      try {
+        if (await globalThis.closeModal(MODAL_PATH) === false) return false;
+      } finally {
+        this._reattaching = false;
+      }
     }
 
-    if (this.isMobileMode) {
-      this.activeSurfaceId = targetId;
-      this.isOpen = false;
-      return await this.openModalSurface(targetId, payload);
-    }
-
+    const mounted = this.isSurfaceMounted(targetId);
     this.activeSurfaceId = targetId;
     this.markSurfaceMounted(targetId);
-    this.isOpen = true;
-    this.recordSurfaceMode(targetId, SURFACE_MODE_DOCKED, { persist: false });
+    this.isOpen = !detached;
+    this.recordSurfaceMode(targetId, detached ? SURFACE_MODE_FLOATING : SURFACE_MODE_DOCKED, { persist: false });
     this._lastPayloadBySurface[targetId] = payload || {};
     this.persist();
     this.applyLayoutState();
 
+    // Plain tab switches reuse the live panel; explicit payloads still navigate it.
+    if (mounted && wasOpen && Object.keys(payload).length === 0) return true;
     try {
       await surface.open?.(payload || {});
     } catch (error) {
+      this.markSurfaceUnmounted(targetId);
       console.error(`Canvas surface ${targetId} failed to open`, error);
+      return false;
     }
     return true;
   },
@@ -212,12 +235,12 @@ const model = {
   },
 
   isSurfaceRendered(id) {
-    return Boolean(this.isOpen && this.isSurfaceMounted(id));
+    return Boolean((this.isOpen || this.isDetached) && this.isSurfaceMounted(id));
   },
 
   isSurfaceVisible(id) {
     const targetId = normalizeSurfaceId(id);
-    return Boolean(this.isOpen && this.activeSurfaceId === targetId && this.isSurfaceMounted(targetId));
+    return Boolean((this.isOpen || this.isDetached) && this.activeSurfaceId === targetId && this.isSurfaceMounted(targetId));
   },
 
   recordSurfaceMode(surfaceId, mode = SURFACE_MODE_DOCKED, options = {}) {
@@ -236,124 +259,162 @@ const model = {
   },
 
   async openLatest(surfaceId = "", payload = {}) {
-    const targetId = normalizeSurfaceId(surfaceId || this.activeSurfaceId || this.panelSurfaces[0]?.id || "");
-    if (!targetId) return false;
-    if (this.isMobileMode) {
-      return await this.open(targetId, payload);
+    return await this.openModalSurface(surfaceId, payload);
+  },
+
+  async openFromRail(surfaceId) {
+    const mode = surfaceId === "desktop" && !this.isOpen ? SURFACE_MODE_FLOATING : SURFACE_MODE_DOCKED;
+    return await this.open(surfaceId, {}, mode);
+  },
+
+  whenClosed() {
+    if (!this.isOpen && !this.isDetached && !this._modalOpening) return Promise.resolve();
+    if (!this._closedPromise) {
+      this._closedPromise = new Promise(resolve => { this._resolveClosed = resolve; });
     }
-    if (this.latestSurfaceMode(targetId) === SURFACE_MODE_FLOATING) {
-      return await this.openModalSurface(targetId, payload);
+    return this._closedPromise;
+  },
+
+  finishClose() {
+    this._resolveClosed?.();
+    this._resolveClosed = null;
+    this._closedPromise = null;
+  },
+
+  canClose() {
+    return this.mountedSurfaceIds().every(id => this.getSurface(id)?.canClose?.() !== false);
+  },
+
+  mountShell(element) {
+    this._shellElement = element;
+    this._shellParent = element.parentElement;
+  },
+
+  shouldShowSurfaceKeyboard() {
+    return isMobileUserAgent() && ["browser", "desktop"].includes(this.activeSurfaceId) &&
+      this.isSurfaceVisible(this.activeSurfaceId);
+  },
+
+  mountSurfaceKeyboard(button) {
+    if (!isMobileUserAgent()) return;
+    this.unmountSurfaceKeyboard();
+    this._surfaceKeyboard = createSurfaceKeyboard(button, {
+      onFocusTarget: () => {
+        this._surfaceKeyboardSurfaceId = this.activeSurfaceId;
+        return false;
+      },
+      onBlurTarget: () => {
+        const surface = this.getSurface(this._surfaceKeyboardSurfaceId);
+        this._surfaceKeyboardSurfaceId = "";
+        surface?.blurKeyboardTarget?.();
+      },
+      onText: (text) => this.sendSurfaceKeyboardInput({ text }, this._surfaceKeyboardSurfaceId),
+      onKey: (key) => this.sendSurfaceKeyboardInput({ key }, this._surfaceKeyboardSurfaceId),
+    });
+  },
+
+  syncSurfaceKeyboard() {
+    if (!this.shouldShowSurfaceKeyboard()) {
+      this._surfaceKeyboard?.close?.();
+      return;
     }
-    return await this.open(targetId, payload);
+    if (this._surfaceKeyboardSurfaceId && this._surfaceKeyboardSurfaceId !== this.activeSurfaceId) {
+      this._surfaceKeyboard?.close?.();
+    }
+  },
+
+  unmountSurfaceKeyboard() {
+    this._surfaceKeyboard?.destroy?.();
+    this._surfaceKeyboard = null;
+    this._surfaceKeyboardSurfaceId = "";
+  },
+
+  sendSurfaceKeyboardInput(input, surfaceId = this.activeSurfaceId) {
+    return this.getSurface(surfaceId)?.sendKeyboardInput?.(input) || false;
+  },
+
+  moveShell(parent) {
+    const shell = this._shellElement;
+    if (!parent || !shell || shell.parentElement === parent) return;
+    // Suppress Alpine teardown; moveBefore also preserves iframe browsing contexts.
+    Alpine.mutateDom(() => {
+      if (parent.moveBefore) parent.moveBefore(shell, null);
+      // shortcut: legacy browsers may reload iframes; retire this fallback when moveBefore is universal.
+      else parent.appendChild(shell);
+    });
+  },
+
+  mountModal(host) {
+    this.moveShell(host);
+    this.isDetached = true;
+    this.isOpen = false;
+    this._resizeCleanup?.();
+    this.applyLayoutState();
+    this._resolveModalMount?.(true);
+    this._resolveModalMount = null;
+  },
+
+  async showModal() {
+    if (this.isDetached) {
+      void globalThis.ensureModalOpen?.(MODAL_PATH);
+      return true;
+    }
+    if (this._modalOpening) return await this._modalOpening;
+    if (!this._shellElement) return false;
+    let resolveMounted;
+    this._modalOpening = new Promise(resolve => { resolveMounted = resolve; });
+    this._resolveModalMount = resolveMounted;
+    void globalThis.openModal(MODAL_PATH, () => {
+      if (!this._reattaching && !this.canClose()) return false;
+      this.moveShell(this._shellParent);
+      this.isDetached = false;
+      this.isOpen = this._reattaching;
+      this.persist();
+      this.applyLayoutState();
+      if (!this._reattaching) this.finishClose();
+      return true;
+    }).finally(() => {
+      resolveMounted(false);
+      if (this._resolveModalMount === resolveMounted) this._resolveModalMount = null;
+    });
+    try {
+      return await this._modalOpening;
+    } finally {
+      this._modalOpening = null;
+    }
   },
 
   async close() {
+    if (!this.canClose()) return false;
+    this._resizeCleanup?.();
     this._restoreOpenRequested = false;
     this.cancelRestoreOpenSurface();
+    if (this.isDetached || this._modalOpening) {
+      return await globalThis.closeModal(MODAL_PATH);
+    }
     this.isOpen = false;
     this.persist();
     this.applyLayoutState();
+    this.finishClose();
     return true;
   },
 
-  async dockSurface(surfaceId, payload = {}) {
-    surfaceId = normalizeSurfaceId(surfaceId);
-    if (this.isMobileMode) {
-      return false;
-    }
-    const surface = this.getSurface(surfaceId);
-    if (!surface) {
-      return false;
-    }
-    const modalPath = payload.modalPath || surface.modalPath || "";
-    let handoffStarted = false;
-    try {
-      await surface.beginDockHandoff?.(payload);
-      handoffStarted = true;
-
-      const closed = await this.closeDockSourceModal(payload, modalPath);
-      if (closed === false) {
-        await surface.cancelDockHandoff?.(payload);
-        return false;
-      }
-
-      const openPayload = { ...payload, source: "modal" };
-      delete openPayload.closeSourceModal;
-      const opened = await this.open(surfaceId, openPayload);
-      await surface.finishDockHandoff?.({ ...openPayload, opened });
-      return opened;
-    } catch (error) {
-      if (handoffStarted) {
-        await surface.cancelDockHandoff?.(payload);
-      }
-      console.error(`Canvas surface ${surfaceId} failed to dock`, error);
-      return false;
-    }
-  },
-
-  async closeDockSourceModal(payload = {}, modalPath = "") {
-    if (typeof payload.closeSourceModal === "function") {
-      return (await payload.closeSourceModal()) !== false;
-    }
-
-    const sourceModalPath = payload.sourceModalPath || modalPath;
-    if (sourceModalPath || modalPath) {
-      const closed = await closeSurfaceGroupModals();
-      if (closed === false) return false;
-      if (!sourceModalPath || !globalThis.isModalOpen?.(sourceModalPath)) return true;
-    }
-    if (sourceModalPath && globalThis.isModalOpen?.(sourceModalPath)) {
-      return (await globalThis.closeModal?.(sourceModalPath)) !== false;
-    }
-    if (modalPath && modalPath !== sourceModalPath && globalThis.isModalOpen?.(modalPath)) {
-      return (await globalThis.closeModal?.(modalPath)) !== false;
-    }
-    return true;
+  async dockSurface(surfaceId = "", payload = {}) {
+    if (this.isMobileMode || !this.shouldRender()) return false;
+    if (payload.closeSourceModal && await payload.closeSourceModal() === false) return false;
+    return await this.open(surfaceId || this.activeSurfaceId, payload, SURFACE_MODE_DOCKED);
   },
 
   async undockSurface(surfaceId = "", payload = {}) {
-    const targetId = normalizeSurfaceId(surfaceId || this.activeSurfaceId);
-    const surface = this.getSurface(targetId);
-    const modalPath = payload.modalPath || surface?.modalPath || "";
-    if (!surface || !modalPath) return false;
-    const openModal = globalThis.ensureModalOpen || globalThis.openModal;
-    if (!openModal) return false;
-    if (this.activeSurfaceId === targetId) {
-      this.isOpen = false;
-      this.persist();
-      this.applyLayoutState();
-    }
-    this.recordSurfaceMode(targetId, SURFACE_MODE_FLOATING);
-    const modalPromise = openModal(modalPath);
-    if (modalPromise?.catch) {
-      modalPromise.catch((error) => console.error(`Canvas surface ${targetId} failed to undock`, error));
-    }
-    return true;
+    return await this.open(surfaceId || this.activeSurfaceId, payload, SURFACE_MODE_FLOATING);
   },
 
   async openModalSurface(surfaceId = "", payload = {}) {
-    const targetId = normalizeSurfaceId(surfaceId || this.activeSurfaceId);
-    const surface = this.getSurface(targetId);
-    const modalPath = payload.modalPath || surface?.modalPath || "";
-    if (!surface || !modalPath) return false;
-    const openModal = globalThis.ensureModalOpen || globalThis.openModal;
-    if (!openModal) return false;
+    return await this.undockSurface(surfaceId, payload);
+  },
 
-    this._restoreOpenRequested = false;
-    this.cancelRestoreOpenSurface();
-
-    if (this.isOpen && this.activeSurfaceId === targetId) {
-      this.isOpen = false;
-      this.persist();
-      this.applyLayoutState();
-    }
-
-    this.recordSurfaceMode(targetId, SURFACE_MODE_FLOATING);
-    const modalPromise = openModal(modalPath);
-    if (modalPromise?.catch) {
-      modalPromise.catch((error) => console.error(`Canvas surface ${targetId} failed to open as modal`, error));
-    }
-    return true;
+  async toggleMode() {
+    return this.isDetached ? await this.dockSurface() : await this.undockActiveSurface();
   },
 
   async undockActiveSurface() {
@@ -366,7 +427,7 @@ const model = {
 
   async toggle(surfaceId = "", payload = {}) {
     const targetId = normalizeSurfaceId(surfaceId || this.activeSurfaceId || this.panelSurfaces[0]?.id || "");
-    if (this.isOpen && targetId === this.activeSurfaceId) {
+    if ((this.isOpen || this.isDetached) && targetId === this.activeSurfaceId) {
       await this.close();
       return false;
     }
@@ -379,7 +440,7 @@ const model = {
     if (this.isMobileMode) {
       return await this.open(this.activeSurfaceId || this.panelSurfaces[0]?.id || "", { source: "mobile-toggle" });
     }
-    if (this.isOpen) {
+    if (this.isOpen || this.isDetached) {
       await this.close();
       return false;
     }
@@ -480,27 +541,65 @@ const model = {
 
   startResize(event) {
     if (this.isOverlayMode || this.isMobileMode || !this.isOpen) return;
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.isPrimary === false) return;
+    this._resizeCleanup?.();
     event.preventDefault();
-    this.dispatchResizeEvent("right-canvas-resize-start");
-
-    const onPointerMove = (moveEvent) => {
-      const nextWidth = viewportWidth() - moveEvent.clientX;
-      this.setWidth(nextWidth);
+    const handle = event.currentTarget;
+    const bounds = this._rootElement.getBoundingClientRect();
+    const startWidth = this.width;
+    const maxWidth = this.maxWidth();
+    const panels = this._rootElement.querySelector(".right-canvas-panels");
+    const panelsWidth = panels?.getBoundingClientRect().width;
+    let nextWidth = startWidth;
+    if (Number.isFinite(panelsWidth) && panelsWidth > 0) {
+      panels.style.setProperty("--right-canvas-resize-content-width", `${panelsWidth}px`);
+    }
+    const preview = document.createElement("div");
+    preview.className = "right-canvas-resize-preview";
+    preview.setAttribute("aria-hidden", "true");
+    preview.style.setProperty("--resize-top", `${bounds.top}px`);
+    preview.style.setProperty("--resize-height", `${bounds.height}px`);
+    const update = (x) => {
+      nextWidth = clamp(normalizeWidth(startWidth + event.clientX - x), MIN_WIDTH, maxWidth);
+      this._rootElement.style.setProperty("width", `${nextWidth}px`);
+      preview.style.setProperty("--resize-left", `${bounds.right - nextWidth}px`);
     };
-    const onPointerUp = () => {
-      globalThis.removeEventListener("pointermove", onPointerMove);
-      globalThis.removeEventListener("pointerup", onPointerUp);
-      globalThis.removeEventListener("pointercancel", onPointerUp);
+    update(event.clientX);
+    document.body.appendChild(preview);
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal, capture: true };
+    const end = (e) => {
+      if (e?.pointerId !== undefined && e.pointerId !== event.pointerId) return;
+      if (e?.type === "pointerup") update(e.clientX);
+      listeners.abort();
+      this._resizeCleanup = null;
+      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+      preview.remove();
       document.body.classList.remove("right-canvas-resizing");
-      this.persist();
+      const released = e?.type === "pointerup" || e?.type === "pointermove";
+      if (!released) this._rootElement.style.setProperty("width", `${startWidth}px`);
+      panels?.style.removeProperty("--right-canvas-resize-content-width");
+      if (released && nextWidth !== this.width) this.setWidth(nextWidth);
       this.dispatchResizeEvent("right-canvas-resize-end");
     };
-
+    const move = (e) => {
+      if (e.pointerId !== event.pointerId) return;
+      if (e.buttons === 0) { end(e); return; }
+      update(e.clientX);
+    };
+    this._resizeCleanup = end;
     document.body.classList.add("right-canvas-resizing");
-    globalThis.addEventListener("pointermove", onPointerMove);
-    globalThis.addEventListener("pointerup", onPointerUp);
-    globalThis.addEventListener("pointercancel", onPointerUp);
+    globalThis.addEventListener("pointermove", move, options);
+    globalThis.addEventListener("pointerup", end, options);
+    globalThis.addEventListener("pointercancel", end, options);
+    globalThis.addEventListener("blur", end, options);
+    globalThis.addEventListener("resize", end, options);
+    globalThis.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); end(); }
+    }, options);
+    handle.addEventListener("lostpointercapture", end, options);
+    try { handle.setPointerCapture(event.pointerId); } catch { /* The preview also shields iframe input. */ }
+    this.dispatchResizeEvent("right-canvas-resize-start");
   },
 
   dispatchResizeEvent(name) {
@@ -524,7 +623,7 @@ const model = {
 
   scheduleRestoreOpenSurface() {
     if (!this._restoreOpenRequested || this._restoreOpenTimer) return;
-    if (!this.shouldRender() || this.isMobileMode) return;
+    if (!this.shouldRender() && this._restoreMode !== SURFACE_MODE_FLOATING) return;
     this._restoreOpenTimer = globalThis.setTimeout?.(() => {
       this._restoreOpenTimer = null;
       this.restoreOpenSurface();
@@ -533,9 +632,7 @@ const model = {
 
   async restoreOpenSurface() {
     if (!this._restoreOpenRequested || this._restoringSurface) return false;
-    if (!this.shouldRender() || this.isMobileMode) {
-      return false;
-    }
+    if (!this.shouldRender() && this._restoreMode !== SURFACE_MODE_FLOATING) return false;
 
     const targetId = normalizeSurfaceId(this.activeSurfaceId || this.panelSurfaces[0]?.id || "");
     if (!targetId || !this.getSurface(targetId)) {
@@ -545,7 +642,7 @@ const model = {
     this._restoreOpenRequested = false;
     this._restoringSurface = true;
     try {
-      return await this.open(targetId, { source: "reload-restore" });
+      return await this.open(targetId, { source: "reload-restore" }, this._restoreMode);
     } finally {
       this._restoringSurface = false;
     }
@@ -553,7 +650,8 @@ const model = {
 
   persist() {
     const state = {
-      isOpen: this.isOpen,
+      isOpen: this.isOpen || this.isDetached,
+      mode: this.isDetached ? SURFACE_MODE_FLOATING : SURFACE_MODE_DOCKED,
       activeSurfaceId: this.activeSurfaceId,
       surfaceModes: this.surfaceModes,
       width: this.width,
@@ -606,6 +704,7 @@ const model = {
           );
         }
         if (Number.isFinite(Number(savedSession?.width))) this.width = Number(savedSession.width);
+        this._restoreMode = normalizeSurfaceMode(savedSession?.mode);
         this._restoreOpenRequested = Boolean(savedSession?.isOpen && savedSession?.activeSurfaceId);
       } catch (error) {
         console.warn("Could not restore right canvas session state", error);
@@ -623,22 +722,8 @@ const model = {
     const wasMobileMode = this.isMobileMode;
     this.isOverlayMode = width < DESKTOP_BREAKPOINT;
     this.isMobileMode = width <= MOBILE_BREAKPOINT;
-    if (this.isMobileMode) {
-      const wasOpen = this.isOpen;
-      const mountedIds = this.mountedSurfaceIds();
-      this.isOpen = false;
-      this.mountedSurfaces = {};
-      if ((wasOpen || mountedIds.length > 0) && mountedIds.length > 0) {
-        globalThis.setTimeout?.(() => {
-          for (const surfaceId of mountedIds) {
-            const surface = this.getSurface(surfaceId);
-            const payload = this._lastPayloadBySurface[surfaceId] || {};
-            surface?.close?.({ ...payload, reason: "mobile" });
-          }
-        }, 0);
-      }
-    } else if (wasMobileMode && this.width < MIN_WIDTH) {
-      this.width = this.defaultWidth();
+    if (this.isMobileMode && !wasMobileMode && this.isOpen) {
+      void this.undockActiveSurface();
     }
   },
 
