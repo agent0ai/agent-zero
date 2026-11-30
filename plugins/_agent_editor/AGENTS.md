@@ -14,6 +14,8 @@
 - `extensions/webui/` owns lifecycle registration on the shared modal stack and
   the global entry points used by existing WebUI surfaces.
 
+- `socket/agent_editor.py` exposes the existing JSON editor operation with the same scope validation, planning and explicit apply requirements.
+
 ## Local Contracts
 
 - Plugin profile metadata layers merge bundled roots before user roots using
@@ -116,6 +118,7 @@
 - Save & test activates the saved profile in a fresh chat using that same scope.
 - The WebUI uses the shared modal stack, labeled prompt scroll regions, and
   24px-or-larger policy and text-action targets.
+- The Easy editor instructions textarea keeps its vertical grip instant: the shared settings stylesheet animates every textarea property, so the editor's own rule disables that transition.
 
 ## Verification
 

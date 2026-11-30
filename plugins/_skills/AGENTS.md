@@ -10,6 +10,7 @@
 - `hooks.py` owns skill config normalization.
 - `api/skills_catalog.py` owns skill catalog access and loading selected skills into chat history.
 - `webui/` owns skill settings UI and store.
+- `extensions/webui/chat-input-more-menu/` owns the declarative Skills entry in the composer "+" More actions menu.
 - `default_config.yaml`, `plugin.yaml`, `README.md`, and `LICENSE` own defaults, metadata, docs, and license.
 
 ## Local Contracts
@@ -23,6 +24,7 @@
   instructions.
 - Chat visibility overrides may reverse legacy `hidden_skills`, but cannot
   re-enable a skill blocked by profile policy.
+- Catalog activation checks effective visibility before updating loaded state, including when the chat already contains the skill instructions.
 
 ## Work Guidance
 

@@ -939,6 +939,10 @@ const model = {
     const tab = this.tabs.find(tab => (payload.file_id && tab.file_id === payload.file_id)
       || (payload.path && tab.path === payload.path));
     if (tab && this.isTabDirty(tab)) {
+      if (payload.action === "create") {
+        this.error = "This file is already open with unsaved changes.";
+        return null;
+      }
       this.selectTab(tab.tab_id);
       return tab;
     }
@@ -1321,6 +1325,7 @@ const model = {
 
   async downloadActiveFile() {
     if (!this.session || this.saving || !this.isTextDocument()) return;
+    this.applyPreviewEdit({ silent: true });
     if (this.dirty) await this.save();
     if (this.dirty) return;
     const path = this.session.path || this.session.document?.path;
