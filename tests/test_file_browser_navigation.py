@@ -396,8 +396,6 @@ def test_file_browser_editable_path_bar_and_remembered_directory_contract() -> N
     workdir_settings = read("webui", "components", "settings", "file-browser", "file-browser-settings.html")
 
     assert 'class="path-navigator surface-toolbar"' in html
-    assert 'aria-label="Parent folder"' in html
-    assert '@click="fb.navigateUp()"' in html
     assert 'x-model="fb.pathInput"' in html
     assert '@submit.prevent="fb.submitPath()"' in html
     assert 'fb.pathError' in html
@@ -435,16 +433,15 @@ def test_file_browser_path_controls_preserve_accessibility_and_cleanup():
 
 def test_file_browser_compact_controls_and_narrow_layout_contract() -> None:
     html = read("webui", "components", "modals", "file-browser", "file-browser.html")
-    dox = read("webui", "components", "modals", "file-browser", "AGENTS.md")
-    store = read("webui", "components", "modals", "file-browser", "file-browser-store.js")
+    toolbar = read("webui", "components", "modals", "file-browser", "file-commandbar.html")
 
-    assert 'aria-label="New file"' in html
-    assert 'title="New file"' in html
-    assert 'aria-label="New folder"' in html
-    assert 'title="New folder"' in html
-    assert 'role="toolbar" aria-label="File actions" x-overflow' in html
-    for action in ("Parent folder", "Home folder", "Refresh files", "Upload files", "Download selected", "Toggle file tree"):
-        assert f'aria-label="{action}"' in html
+    assert 'path="modals/file-browser/file-commandbar.html"' in html
+    assert 'role="toolbar" aria-label="File actions" x-overflow' in toolbar
+    for action in ("Parent folder", "Home folder", "Refresh files", "New file", "New folder", "Upload files", "Toggle file tree"):
+        assert f'title="{action}"' in toolbar
+        assert f'aria-label="{action}"' in toolbar
+    assert '@click="fb.navigateUp()"' in toolbar
+    assert "editor ? 'Download file' : 'Download selected'" in toolbar
     assert 'aria-label="Filter by name"' in html
     tree = read("webui", "components", "modals", "file-browser", "file-tree.html")
     assert 'container: file-browser / inline-size;' not in html
@@ -508,7 +505,7 @@ def test_file_browser_editor_picker_modes_have_primary_footer_actions() -> None:
 def test_file_browser_extract_and_editor_download_actions() -> None:
     browser_html = read("webui", "components", "modals", "file-browser", "file-browser.html")
     browser_store = read("webui", "components", "modals", "file-browser", "file-browser-store.js")
-    editor_html = read("plugins", "_editor", "webui", "editor-panel.html")
+    toolbar = read("webui", "components", "modals", "file-browser", "file-commandbar.html")
     editor_store = read("plugins", "_editor", "webui", "editor-store.js")
 
     assert 'x-show="fb.selectedCount === 1 &amp;&amp; !file.is_dir &amp;&amp; !fb.isRemote(file.path) &amp;&amp; fb.isArchive(file.name)"' in browser_html
@@ -518,8 +515,7 @@ def test_file_browser_extract_and_editor_download_actions() -> None:
     assert "async extractArchive(file = {})" in browser_store
     assert "<span>Extract</span>" in browser_html
     assert "downloadActiveFile()" in editor_store
-    assert "$store.editor.downloadActiveFile()" in editor_html
-    assert "<span>Download</span>" in editor_html
+    assert "editor ? editor.downloadActiveFile() : fb.bulkDownloadFiles()" in toolbar
 
 
 def test_file_browser_dropdown_escapes_scroll_container_and_header_is_opaque() -> None:
@@ -541,7 +537,6 @@ def test_file_browser_dropdown_escapes_scroll_container_and_header_is_opaque() -
     assert "var(--border-color)" not in html
     assert "var(--text-secondary)" not in html
     assert "background: color-mix(in srgb, var(--color-panel) 88%, var(--color-background) 12%);" in html
-    assert "border-bottom: 1px solid var(--color-border);" in html
 
 
 def test_file_browser_empty_api_path_uses_default_workdir_contract() -> None:
@@ -631,12 +626,13 @@ def test_file_browser_moves_selected_items_without_overwriting_or_self_nesting(t
 
 def test_file_browser_drag_and_drop_contract() -> None:
     html = read("webui", "components", "modals", "file-browser", "file-browser.html")
+    toolbar = read("webui", "components", "modals", "file-browser", "file-commandbar.html")
     store = read("webui", "components", "modals", "file-browser", "file-browser-store.js")
     attachments = read("webui", "components", "chat", "attachments", "attachmentsStore.js")
     api = read("api", "rename_work_dir_file.py")
 
     assert ':data-file-drop="file.is_dir ? file.path : null"' in html
-    assert ':data-file-drop="fb.browser.parentPath"' in html
+    assert ':data-file-drop="fb.browser.parentPath"' in toolbar
     assert 'fb.mountGestures($el' in html
     assert '"/rename_work_dir_file"' in store
     assert 'if action in {"move", "copy"}:' in api

@@ -1,4 +1,5 @@
 import { toastFrontendNotice } from "/components/notifications/notification-store.js";
+import { disposeBootstrapTooltip } from "/components/tooltips/tooltip-store.js";
 import { createStore, getStore } from "/js/AlpineStore.js";
 import { callJsonApi, fetchApi } from "/js/api.js";
 import { fetchWorkDirFileLimits } from "/js/workdir-file-limits.js";
@@ -14,6 +15,7 @@ import {
 } from "/js/surfaces.js";
 
 const SAVE_AS_MODAL_PATH = "modals/file-browser/save-as-modal.html";
+const NEW_FILE_MODAL_PATH = "modals/file-browser/new-file-modal.html";
 const FILE_BROWSER_LAST_DIRECTORY_STORAGE_KEY = "fileBrowser.lastDirectory";
 const DEFAULT_REMEMBER_LAST_DIRECTORY = true;
 const PICKER_MODE_NONE = "";
@@ -502,20 +504,21 @@ export function createFileBrowserView(name, { embedded = false, rememberKey = FI
   },
 
   async openSaveAsPicker(path = "", options = {}) {
-    const picker = createFileBrowserView("fileBrowserSaveAs");
+    const modalPath = options.create ? NEW_FILE_MODAL_PATH : SAVE_AS_MODAL_PATH;
+    const picker = createFileBrowserView(options.create ? "fileBrowserNewFile" : "fileBrowserSaveAs");
     if (picker._finishPicker) {
-      void window.ensureModalOpen?.(SAVE_AS_MODAL_PATH);
+      void window.ensureModalOpen?.(modalPath);
       return;
     }
     picker.resetOpenState({
       pickerMode: PICKER_MODE_SAVE_AS,
-      confirmLabel: "Save Here",
+      confirmLabel: options.confirmLabel || "Save Here",
       filename: options.filename || "Untitled.md",
       defaultExtension: options.defaultExtension || "",
       onConfirm: options.onConfirm,
     });
-    picker._finishPicker = () => window.closeModal(SAVE_AS_MODAL_PATH);
-    const closed = window.openModal(SAVE_AS_MODAL_PATH, () => !picker.isBulkBusy && !picker.isRenaming);
+    picker._finishPicker = () => window.closeModal(modalPath);
+    const closed = window.openModal(modalPath, () => !picker.isBulkBusy && !picker.isRenaming);
     try {
       await picker.loadOpeningPath(path);
       await closed;
@@ -1137,16 +1140,7 @@ export function createFileBrowserView(name, { embedded = false, rememberKey = FI
   },
 
   disposeScopedTooltips() {
-    const root = this._mountedElement;
-    const tooltipApi = globalThis.bootstrap?.Tooltip;
-    if (!root || !tooltipApi) return;
-
-    root.querySelectorAll("[data-bs-tooltip-initialized]").forEach((element) => {
-      const instance = tooltipApi.getInstance(element);
-      try {
-        instance?.dispose();
-      } catch {}
-    });
+    this._mountedElement?.querySelectorAll("[data-bs-tooltip-initialized]").forEach(disposeBootstrapTooltip);
   },
 
   // --- Modal helpers -------------------------------------------------------
@@ -2102,21 +2096,24 @@ export function createFileBrowserView(name, { embedded = false, rememberKey = FI
     return this.openInSurface(file, "editor");
   },
 
-  async openNewFile() {
-    if (this.isLoading || this.isRenaming || this.isBulkBusy) return;
-    this.resetRenameState();
-    this.configurePicker({
+  async openNewFile(directory = "") {
+    if (!directory && (this.isLoading || this.isRenaming || this.isBulkBusy)) return;
+    const options = {
       pickerMode: PICKER_MODE_SAVE_AS,
+      confirmLabel: "Create File",
       filename: "Untitled.txt",
       defaultExtension: "",
       onConfirm: async ({ path }) => {
         const { store: editorStore } = await import("/plugins/_editor/webui/editor-store.js");
         const session = await editorStore.openSession({ action: "create", path, source: "file-browser" });
         if (!session) throw new Error(editorStore.error || "Could not create file.");
-        await (this.embedded ? openSurface : selectSurface)("editor", {});
+        if (!directory) await (this.embedded ? openSurface : selectSurface)("editor", {});
         return true;
       },
-    });
+    };
+    if (directory) return await this.openSaveAsPicker(directory, { ...options, create: true });
+    this.resetRenameState();
+    this.configurePicker(options);
   },
 
   // --- File actions --------------------------------------------------------

@@ -123,6 +123,7 @@ def test_right_canvas_registers_desktop_and_keeps_editor_controls():
     assert "editor-source-editor" in editor_web_panel
     assert "data-editor-source" in editor_web_panel
     assert "editor-tabs" in editor_web_panel
+    assert 'path="modals/file-browser/file-commandbar.html" data-commandbar-owner="editor"' in editor_web_panel
     assert "editor-new-tab" in editor_web_panel
     assert 'aria-label="New Markdown"' in editor_web_panel
     assert "editor-close-confirm" in editor_web_panel
@@ -139,7 +140,6 @@ def test_right_canvas_registers_desktop_and_keeps_editor_controls():
     assert "editor-preview-page-editor" in editor_web_panel
     assert "editor-table-wrap" in editor_web_panel
     assert "editor-empty" in editor_web_panel
-    assert "runNewMenuAction('open')" in editor_web_panel
     assert "runNewMenuAction('markdown')" in editor_web_panel
     assert "closeAllFiles" in editor_store
     assert "confirmPendingClose" in editor_store

@@ -63,7 +63,7 @@ function initBootstrapTooltips(root = document) {
   tooltipTargets.forEach((element) => ensureBootstrapTooltip(element));
 }
 
-function disposeBootstrapTooltip(element) {
+export function disposeBootstrapTooltip(element) {
   const instance = globalThis.bootstrap?.Tooltip?.getInstance(element);
   if (!instance) return;
   try {

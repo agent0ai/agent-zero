@@ -251,7 +251,12 @@ test('public surface APIs and legacy modal paths use shared modal routing; workf
     await t.store.close();
     await pending;
   }
-  for (const modalPath of ['settings/settings.html', 'modals/file-browser/rename-modal.html', 'modals/file-browser/save-as-modal.html']) {
+  for (const modalPath of [
+    'settings/settings.html',
+    'modals/file-browser/rename-modal.html',
+    'modals/file-browser/save-as-modal.html',
+    'modals/file-browser/new-file-modal.html',
+  ]) {
     const context = { modalPath, cancel: false };
     await api.routeSurfaceModal(context);
     assert.equal(context.cancel, false);

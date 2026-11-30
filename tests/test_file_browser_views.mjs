@@ -73,6 +73,33 @@ function setup() {
 
 const settle = () => new Promise(setImmediate);
 
+test('Editor New file keeps the Files listing and creates in the chosen folder', async () => {
+  const t = setup();
+  const opened = [];
+  t.context.editor.openSession = async payload => { opened.push(payload); return payload; };
+  await t.store.navigateToFolder('/files');
+  t.context.canvas.activeSurfaceId = 'editor';
+
+  const request = t.store.openNewFile('/target');
+  await settle();
+  const picker = t.createFileBrowserView('fileBrowserNewFile');
+  assert.equal(picker.browser.currentPath, '/target');
+  assert.equal(picker.pickerConfirmLabel, 'Create File');
+
+  picker.pickerFilename = 'note.txt';
+  await picker.confirmPicker();
+  assert.match(picker.pickerFilenameError, /already exists/);
+  assert.equal(opened.length, 0);
+
+  picker.pickerFilename = 'script.py';
+  await picker.confirmPicker();
+  await request;
+  assert.deepEqual(opened.map(({ action, path }) => [action, path]), [['create', '/target/script.py']]);
+  assert.equal(t.store.browser.currentPath, '/files');
+  assert.equal(t.context.canvas.activeSurfaceId, 'editor');
+  assert.deepEqual(t.calls, ['close']);
+});
+
 test('chat views keep navigation, selection and pending requests independent; shared mode is reversible', async () => {
   const t = setup();
   assert.equal(t.store.preferences.independent, true);
