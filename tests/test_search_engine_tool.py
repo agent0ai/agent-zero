@@ -94,6 +94,21 @@ async def test_execute_returns_formatted_results(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_execute_reports_empty_results(monkeypatch):
+    async def empty_search(query: str):
+        return {"results": []}
+
+    monkeypatch.setattr(search_engine_module, "searxng", empty_search)
+    tool = _make_tool()
+
+    response = await tool.execute(query="test")
+
+    assert response.break_loop is False
+    assert response.message == "Search Engine returned no results."
+    assert tool.agent.interventions == 1
+
+
+@pytest.mark.anyio
 async def test_execute_survives_search_failure(monkeypatch):
     async def failing_search(query: str):
         raise RuntimeError("searxng down")

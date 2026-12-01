@@ -1,7 +1,7 @@
 ### search_engine
 find live news, prices, and other real-time web data
 arg: `query` (keyword-based text search query)
-returns urls, titles, and descriptions
+returns urls, titles, and descriptions, or an explicit message when no results are found
 
 query rules:
 - use keywords, names, exact phrases, model/version numbers, dates, and domains

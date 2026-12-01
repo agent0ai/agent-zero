@@ -12,7 +12,7 @@ class SearchEngine(Tool):
     async def execute(self, query="", **kwargs):
 
 
-        searxng_result = await self.searxng_search(query)
+        searxng_result = await self.searxng_search(query) or "Search Engine returned no results."
 
         await self.agent.handle_intervention(
             searxng_result
