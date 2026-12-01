@@ -24,7 +24,7 @@
 - Tool modules must define `helpers.tool.Tool` subclasses and return `helpers.tool.Response` from `execute(...)`.
 - Update this file whenever tool arguments, output shape, `break_loop` behavior, intervention handling, prompt instructions, or side effects change.
 - `SearchEngine` is a `Tool`.
-- `SearchEngine` defines `execute(...)`.
+- `execute(...)` reports an explicit no-results message when the search returns no entries. Backend failures keep their existing error response.
 - Imported dependency areas include: `helpers.errors`, `helpers.searxng`, `helpers.strings`, `helpers.tool`, `uuid`.
 
 ## Key Concepts
