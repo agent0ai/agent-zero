@@ -3,8 +3,10 @@ from types import SimpleNamespace
 import json
 import multiprocessing
 
+import httpx
 import pytest
 
+from plugins._search_engine import hooks as search_hooks, search as web_search
 from plugins._searxng import search as cli
 
 
@@ -153,9 +155,13 @@ def test_killed_installer_releases_lock_and_reports_interrupted(tmp_path):
         owner.join()
 
 
-def test_cli_status_never_starts_a_sandbox(monkeypatch, tmp_path, capsys):
+def test_default_cli_status_never_starts_a_sandbox(monkeypatch, tmp_path, capsys):
     manager = Manager(tmp_path)
     monkeypatch.setattr(cli, 'get_manager', lambda: manager)
+    monkeypatch.setattr(web_search.dotenv, 'load_dotenv', lambda: None)
+    monkeypatch.setattr(web_search.plugins, 'get_plugin_config', lambda _: {})
+    monkeypatch.setenv('BRAVE_SEARCH_API_KEY', 'available-key')
+    monkeypatch.setenv('DEEPSEEK_SEARCH_API_KEY', 'available-key')
     assert cli.main(['--status']) == 0
     assert json.loads(capsys.readouterr().out) == {'state': 'idle', 'busy': False}
     assert manager.events == []
@@ -173,3 +179,131 @@ def test_hooks_are_lazy_and_share_the_cli_lock(monkeypatch, tmp_path):
     manager.delete = lambda name, **kwargs: manager.events.append(('delete', name, kwargs))
     hooks.uninstall()
     assert manager.events[-1] == ('delete', cli.NAME, {'missing_ok': True})
+
+
+@pytest.fixture
+def select_hosted(monkeypatch):
+    def select(provider):
+        monkeypatch.setattr(web_search.dotenv, 'load_dotenv', lambda: None)
+        monkeypatch.setattr(web_search.plugins, 'get_plugin_config', lambda _: {'provider': provider})
+        monkeypatch.setattr(cli, 'get_manager', lambda: pytest.fail('hosted search started SearXNG'))
+        for name in (search_hooks.KEY_NAMES[provider], f'API_KEY_{provider.upper()}', f'{provider.upper()}_API_KEY'):
+            monkeypatch.delenv(name, raising=False)
+    return select
+
+
+@pytest.mark.parametrize(
+    'provider,method,url,header,snippet_field',
+    [
+        ('brave', 'GET', 'https://api.search.brave.com/res/v1/web/search', 'X-Subscription-Token', 'description'),
+        ('perplexity', 'POST', 'https://api.perplexity.ai/search', 'Authorization', 'snippet'),
+        ('deepseek', 'POST', 'https://api.deepseek.com/v1/tools/search', 'Authorization', 'snippet'),
+    ],
+)
+def test_hosted_cli_request_and_legacy_result_shape(
+    provider, method, url, header, snippet_field, select_hosted, monkeypatch, capsys,
+):
+    select_hosted(provider)
+    monkeypatch.setenv(search_hooks.KEY_NAMES[provider], 'search-key')
+    query = 'news in São Paulo'
+    expected = [{'title': f'Result {i}', 'url': f'https://example.com/{i}', 'content': 'Excerpt'} for i in range(12)]
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        assert request.method == method
+        assert str(request.url.copy_with(query=None)) == url
+        results = [{'title': item['title'], 'url': item['url'], snippet_field: item['content']} for item in expected]
+        results[0][snippet_field] = 'x' * 1500
+        if provider == 'brave':
+            assert request.headers[header] == 'search-key'
+            assert request.url.params['q'] == query
+            assert request.url.params['count'] == '10'
+            return httpx.Response(200, json={'web': {'results': results}})
+        assert request.headers[header] == 'Bearer search-key'
+        if provider == 'deepseek':
+            assert json.loads(request.content) == {'query': query, 'count': 10}
+        else:
+            assert json.loads(request.content) == {'query': query, 'search_type': 'fast', 'max_results': 10}
+        return httpx.Response(200, json={'results': results})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr(web_search.httpx, method.lower(), getattr(client, method.lower()))
+        assert web_search.main([query]) == 0
+        expected[0]['content'] = 'x' * 1200
+        assert json.loads(capsys.readouterr().out) == {
+            'query': query, 'results': expected[:10], 'unresponsive_engines': [],
+        }
+        assert web_search.main(['--status']) == 0
+        assert json.loads(capsys.readouterr().out) == {'state': 'idle', 'busy': False}
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    'response,message',
+    [
+        (httpx.Response(200, json={'type': 'search'}), None),
+        (httpx.Response(200, content=b'secret body'), 'invalid search response'),
+        (httpx.Response(401, text='secret body'), 'denied access'),
+        (httpx.Response(429, text='secret body'), 'rate limit'),
+        (httpx.ReadTimeout('secret body'), 'timed out'),
+    ],
+)
+def test_hosted_errors_are_json_and_keep_upstream_details_private(
+    response, message, select_hosted, monkeypatch, capsys,
+):
+    select_hosted('brave')
+    monkeypatch.setenv('BRAVE_SEARCH_API_KEY', 'search-key')
+
+    def reply(*args, **kwargs):
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(web_search.httpx, 'get', reply)
+    code = web_search.main(['private query'])
+    output = capsys.readouterr().out
+    if message is None:
+        assert code == 0 and json.loads(output)['results'] == []
+    else:
+        assert code == 1 and message in json.loads(output)['error']
+        assert not any(value in output for value in ('secret body', 'private query', 'search-key'))
+
+
+def test_hosted_missing_key_fails_before_network(select_hosted, monkeypatch, capsys):
+    select_hosted('perplexity')
+    monkeypatch.setattr(web_search.httpx, 'post', lambda *args, **kwargs: pytest.fail('query sent without a key'))
+    assert web_search.main(['query']) == 1
+    assert 'Search Engine settings' in json.loads(capsys.readouterr().out)['error']
+
+
+def test_deepseek_query_limit_and_standard_api_key(select_hosted, monkeypatch, capsys):
+    select_hosted('deepseek')
+    monkeypatch.setenv('DEEPSEEK_API_KEY', 'existing-key')
+    calls = []
+
+    def reply(url, **kwargs):
+        assert kwargs['headers']['Authorization'] == 'Bearer existing-key'
+        calls.append(kwargs['json']['query'])
+        return httpx.Response(200, json={'results': []})
+
+    monkeypatch.setattr(web_search.httpx, 'post', reply)
+    assert web_search.main(['é' * 129]) == 1
+    assert '128 characters' in json.loads(capsys.readouterr().out)['error']
+    assert not calls
+    assert web_search.main(['é' * 128]) == 0
+    assert json.loads(capsys.readouterr().out) == {'query': 'é' * 128, 'results': [], 'unresponsive_engines': []}
+    assert calls == ['é' * 128]
+
+
+def test_save_search_settings_keeps_keys_out_of_plugin_config(monkeypatch):
+    writes = []
+    monkeypatch.setattr(search_hooks.dotenv, 'save_dotenv_value', lambda name, key: writes.append((name, key)))
+    assert search_hooks.save_plugin_config({'provider': 'brave', 'brave_api_key': ' brave-key '}) == {'provider': 'brave'}
+    assert search_hooks.save_plugin_config({'provider': 'perplexity', 'perplexity_api_key': ' '}) == {'provider': 'perplexity'}
+    assert search_hooks.save_plugin_config({'provider': 'deepseek', 'deepseek_api_key': 'deepseek-key'}) == {'provider': 'deepseek'}
+    with pytest.raises(ValueError, match='Invalid Perplexity'):
+        search_hooks.save_plugin_config({'provider': 'perplexity', 'perplexity_api_key': 'key\nOTHER=1'})
+    with pytest.raises(ValueError, match='Unsupported'):
+        search_hooks.save_plugin_config({'provider': 'unknown', 'brave_api_key': 'new-key'})
+    assert writes == [('BRAVE_SEARCH_API_KEY', 'brave-key'), ('DEEPSEEK_SEARCH_API_KEY', 'deepseek-key')]

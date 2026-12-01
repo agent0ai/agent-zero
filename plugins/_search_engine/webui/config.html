@@ -1,0 +1,48 @@
+<html>
+<head><title>Search Engine</title></head>
+<body>
+  <div x-data>
+    <label class="field">
+      <span class="field-label">
+        <span class="field-title" id="search-engine-provider-label">Provider</span>
+        <span class="field-description" id="search-engine-provider-help">Hosted providers receive search queries and may charge your account.</span>
+      </span>
+      <span class="field-control">
+        <select x-model="config.provider" aria-labelledby="search-engine-provider-label" aria-describedby="search-engine-provider-help">
+          <option value="searxng">SearXNG (default)</option>
+          <option value="brave">Brave Search</option>
+          <option value="perplexity">Perplexity Search</option>
+          <option value="deepseek">DeepSeek Search</option>
+        </select>
+      </span>
+    </label>
+    <label class="field" x-show="config.provider === 'brave'">
+      <span class="field-label">
+        <span class="field-title" id="search-engine-brave-label">Brave Search API key</span>
+        <span class="field-description" id="search-engine-brave-help">Leave blank to keep using an existing key.</span>
+      </span>
+      <span class="field-control">
+        <input type="password" x-model="config.brave_api_key" autocomplete="new-password" aria-labelledby="search-engine-brave-label" aria-describedby="search-engine-brave-help" />
+      </span>
+    </label>
+    <label class="field" x-show="config.provider === 'perplexity'">
+      <span class="field-label">
+        <span class="field-title" id="search-engine-perplexity-label">Perplexity Search API key</span>
+        <span class="field-description" id="search-engine-perplexity-help">Leave blank to keep using an existing key.</span>
+      </span>
+      <span class="field-control">
+        <input type="password" x-model="config.perplexity_api_key" autocomplete="new-password" aria-labelledby="search-engine-perplexity-label" aria-describedby="search-engine-perplexity-help" />
+      </span>
+    </label>
+    <label class="field" x-show="config.provider === 'deepseek'">
+      <span class="field-label">
+        <span class="field-title" id="search-engine-deepseek-label">DeepSeek Search API key</span>
+        <span class="field-description" id="search-engine-deepseek-help">Leave blank to keep using an existing key.</span>
+      </span>
+      <span class="field-control">
+        <input type="password" x-model="config.deepseek_api_key" autocomplete="new-password" aria-labelledby="search-engine-deepseek-label" aria-describedby="search-engine-deepseek-help" />
+      </span>
+    </label>
+  </div>
+</body>
+</html>

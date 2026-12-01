@@ -65,4 +65,5 @@ def test_web_search_skill_is_discoverable_and_links_to_cli(monkeypatch):
     assert skill and skill.name == 'web-search'
     monkeypatch.setattr(skills, 'list_skills', lambda *args, **kwargs: [skill])
     assert skills.search_skills('search the web', limit=1)[0].name == 'web-search'
-    assert (path.parent / '../../../_searxng/search.py').resolve().is_file()
+    assert '[search CLI](../../search.py)' in path.read_text()
+    assert (path.parent / '../../search.py').resolve().is_file()
