@@ -34,16 +34,13 @@
                     </x-component>
 
                     <div class="settings-advanced-section project-advanced-section" x-data="{ advOpen: false }">
-                        <button type="button" class="settings-advanced-toggle" @click="advOpen = !advOpen">
+                        <button type="button" class="settings-advanced-toggle" :aria-expanded="advOpen" @click="advOpen = !advOpen">
                             <x-icon class="settings-advanced-toggle-icon"
                                 :style="advOpen ? 'transform:rotate(90deg)' : ''" name="chevron_right"></x-icon>
                             <span>Advanced Settings</span>
                         </button>
 
-                        <div class="settings-advanced-body" x-show="advOpen" x-transition.opacity style="display: none;">
-                            <x-component path="projects/project-edit-llm.html">
-                            </x-component>
-                        </div>
+                        <div class="settings-advanced-body" x-show="advOpen" x-transition.opacity style="display: none;"></div>
                     </div>
                 </div>
 

@@ -1,14 +1,19 @@
 from git import Git, Repo
+from git.exc import GitCommandError, InvalidGitRepositoryError, NoSuchPathError
 from giturlparse import parse
 from datetime import datetime, timezone
 from dataclasses import dataclass
 import os
+from pathlib import Path
 import subprocess
 import base64
+from configparser import Error as ConfigError
 import re
 import time
-from urllib.parse import urlparse, urlunparse
+from tempfile import TemporaryDirectory
+from urllib.parse import urlparse, urlsplit, urlunparse
 from helpers import files
+from helpers.file_transfers import rename_no_replace
 from helpers.localization import Localization
 
 
@@ -19,7 +24,7 @@ def strip_auth_from_url(url: str) -> str:
     parsed = urlparse(url)
     if not parsed.hostname:
         return url
-    clean_netloc = parsed.hostname
+    clean_netloc = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
     if parsed.port:
         clean_netloc += f":{parsed.port}"
     return urlunparse((parsed.scheme, clean_netloc, parsed.path, '', '', ''))
@@ -454,6 +459,74 @@ def clone_repo(url: str, dest: str, token: str | None = None):
     return Repo(dest)
 
 
+def _validate_remote_url(value: str) -> str:
+    message = "Enter an HTTP(S) or SSH Git URL without embedded credentials."
+    url = value.strip() if isinstance(value, str) else ""
+    if not url or re.search(r"[\s\x00-\x1f\x7f\\?#]", url):
+        raise ValueError(message)
+
+    if re.fullmatch(r"[\w.-]+@(?:[\w.-]+|\[[0-9a-fA-F:]+\]):(?!:).+", url):
+        return url
+
+    try:
+        parsed = urlsplit(url)
+        if (
+            parsed.scheme in {"http", "https", "ssh"}
+            and parsed.hostname
+            and parsed.path.strip("/")
+            and parsed.password is None
+            and (parsed.scheme == "ssh" or parsed.username is None)
+            and parsed.port != 0
+        ):
+            return url
+    except ValueError:
+        pass
+    raise ValueError(message)
+
+
+def connect_repo_origin(path: Path, url: str, *, exclude: str) -> None:
+    """Set origin locally, initializing Git metadata when needed."""
+    url = _validate_remote_url(url)
+    git_dir = path / ".git"
+    if not os.path.lexists(git_dir):
+        try:
+            with Repo(path, expand_vars=False) as repo:
+                if repo.bare:
+                    raise ValueError("Git metadata must be inside the project folder.")
+        except InvalidGitRepositoryError:
+            pass
+        with TemporaryDirectory(prefix=".git-init-", dir=path) as staging:
+            with Repo.init(staging, template="", expand_vars=False) as repo:
+                info = Path(repo.git_dir) / "info"
+                info.mkdir(exist_ok=True)
+                (info / "exclude").write_text(f"/{exclude}/\n", encoding="utf-8")
+                repo.create_remote("origin", url)
+            try:
+                rename_no_replace(Path(staging) / ".git", git_dir)
+                return
+            except FileExistsError:
+                pass  # Another operation initialized the repository.
+
+    if git_dir.is_symlink() or not git_dir.is_dir() or (git_dir / "config").is_symlink():
+        raise ValueError("Git metadata must be inside the project folder.")
+
+    try:
+        with Repo(path, expand_vars=False) as repo:
+            if repo.bare or Path(repo.common_dir).resolve() != git_dir.resolve():
+                raise ValueError("Git metadata must be inside the project folder.")
+            try:
+                repo.create_remote("origin", url)
+            except GitCommandError:
+                with repo.config_reader("repository") as config:
+                    section = 'remote "origin"'
+                    if not config.has_section(section):
+                        raise
+                    if config.get_values(section, "url", "") != [url]:
+                        raise ValueError("This project already has a Git origin.") from None
+    except InvalidGitRepositoryError:
+        raise ValueError("The project's Git metadata is invalid.") from None
+
+
 class DirtyTreeConflictError(Exception):
     """Raised when a plugin update conflicts with local commits or edits."""
 
@@ -538,24 +611,31 @@ def update_repo(repo_path: str, auto_stash: bool = True) -> Repo:
     return repo
 
 
-# Files to ignore when checking dirty status (A0 project metadata)
-A0_IGNORE_PATTERNS = {".a0proj", ".a0proj/"}
+def _repo_origin_url(repo: Repo) -> str:
+    try:
+        return strip_auth_from_url(repo.remotes.origin.url)
+    except (AttributeError, ConfigError, ValueError):
+        return ""
+
+
+def get_repo_origin_url(repo_path: str) -> str:
+    """Read the origin URL for the repository rooted here, with credentials removed."""
+    try:
+        with Repo(repo_path, expand_vars=False) as repo:
+            return _repo_origin_url(repo)
+    except (InvalidGitRepositoryError, NoSuchPathError, OSError):
+        return ""
 
 
 def get_repo_status(repo_path: str) -> dict:
     """Get Git repository status, ignoring A0 project metadata files."""
     try:
-        repo = Repo(repo_path)
+        repo = Repo(repo_path, expand_vars=False)
         if repo.bare:
             return {"is_git_repo": False, "error": "Repository is bare"}
         
         # Remote URL (always strip auth info for security)
-        remote_url = ""
-        try:
-            if repo.remotes:
-                remote_url = strip_auth_from_url(repo.remotes.origin.url)
-        except Exception:
-            pass
+        remote_url = _repo_origin_url(repo)
         
         # Current branch
         try:
@@ -565,10 +645,15 @@ def get_repo_status(repo_path: str) -> dict:
         
         # Check dirty status, excluding A0 metadata
         def is_a0_file(path: str) -> bool:
-            return path.startswith(".a0proj") or path == ".a0proj"
+            return path.split("/", 1)[0] == ".a0proj"
         
         # Filter out A0 files from diff and untracked
-        changed_files = [d.a_path for d in repo.index.diff(None)] + [d.a_path for d in repo.index.diff("HEAD")]
+        head = repo.head.commit if repo.head.is_valid() else None
+        staged = (
+            [d.a_path or d.b_path for d in repo.index.diff(head)]
+            if head else [path for path, _stage in repo.index.entries]
+        )
+        changed_files = [d.a_path or d.b_path for d in repo.index.diff(None)] + staged
         untracked = repo.untracked_files
         
         real_changes = [f for f in changed_files if not is_a0_file(f)]
@@ -579,16 +664,16 @@ def get_repo_status(repo_path: str) -> dict:
         
         last_commit = None
         try:
-            commit = repo.head.commit
-            last_commit = {
-                "hash": commit.hexsha[:7],
-                "message": str(commit.message).split("\n")[0][:80],
-                "author": str(commit.author),
-                "date": datetime.fromtimestamp(
-                    commit.committed_date,
-                    tz=Localization.get().get_tzinfo(),
-                ).strftime('%Y-%m-%d %H:%M %Z')
-            }
+            if head:
+                last_commit = {
+                    "hash": head.hexsha[:7],
+                    "message": str(head.message).split("\n")[0][:80],
+                    "author": str(head.author),
+                    "date": datetime.fromtimestamp(
+                        head.committed_date,
+                        tz=Localization.get().get_tzinfo(),
+                    ).strftime('%Y-%m-%d %H:%M %Z')
+                }
         except Exception:
             pass
         

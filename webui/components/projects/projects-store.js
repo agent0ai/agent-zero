@@ -206,6 +206,17 @@ const model = {
     await modals.closeModal(editModal);
   },
 
+  async connectGitRemote(gitUrl) {
+    const project = this.selectedProject;
+    const response = await api.callJsonApi("projects", {
+      action: "connect_git",
+      name: project.name,
+      git_url: gitUrl.trim(),
+    });
+    if (!response.ok) throw new Error(response.error || "Could not connect repository.");
+    project.git_status = response.data;
+  },
+
   async activateProject(name) {
     try {
       const response = await api.callJsonApi("projects", {

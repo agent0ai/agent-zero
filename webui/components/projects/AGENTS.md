@@ -14,14 +14,16 @@
 ## Local Contracts
 
 - Keep project API payloads synchronized with backend project handlers.
+- The Git Repository section in Basic info connects projects that have no origin. The Clone button saves the remote immediately and replaces only the editor's Git status, so other unsaved settings stay in the form.
 - `loadProjectsList()` retains the current list when response values are unchanged, avoiding sidebar regrouping on window focus. Changed project values and ordering still replace the list.
 - Do not expose project secrets in logs, URLs, or long-lived frontend state unnecessarily.
 - Preserve scoped settings interactions with plugins, models, skills, and MCP servers.
-- Project model settings select a global `_model_config` preset; they do not own copied model dictionaries or project-local preset definitions.
+- Basic info shows Model preset and its Presets button above Git Repository. Model preset selects a global `_model_config` preset; project settings do not own copied model dictionaries or project-local preset definitions.
 - Agent Editor owns profile-scoped availability mutations. Project edit payloads
   do not include that state, so unrelated project saves cannot restore stale
   toggle values.
 - Project form textareas keep their vertical resize grip; the shared settings stylesheet forces `resize: none` on every textarea, so the shared `.projects-form-textarea` rule re-enables it for description, instructions, file-structure, and secrets fields. The same rule disables the shared all-properties transition so dragging the grip stays instant.
+- Project switches use the shared form-group spacing to stack the title, description, and switch. Each checkbox references its title and description.
 - `project-selector.html` caps its dropdown with `--project-dropdown-available-height`, recomputed from the trigger's viewport position on open and on window resize, so the menu never extends past the window bottom and its rows stay scrollable in short windows. The cap floors at zero like the model switcher, so a trigger near the bottom edge yields a collapsed menu instead of a menu outside the viewport; the shared `.dropdown-menu` `overflow-y: auto` provides the scrolling.
 - `#time-date-container` stacks above the composer `#input-section`, so the open project dropdown paints over the chat input; the mobile sidebar overlay stays one layer above the container. Do not lower the container below the composer again.
 

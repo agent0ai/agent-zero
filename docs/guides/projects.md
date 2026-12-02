@@ -116,6 +116,8 @@ When a project is active, Agent Zero can use:
 - project variables and secrets,
 - project-specific model settings when configured.
 
+Choose **Model preset** under **Basic info** in the project editor.
+
 Try prompts like:
 
 ```text
@@ -142,6 +144,15 @@ right local files, branch state, and project instructions.
 
 For private repositories, use a token when the UI asks for one. Do not paste
 tokens into chat messages.
+
+To back an existing project with Git, open its settings and go to **Basic info →
+Git Repository**. Enter the remote URL and click **Clone**. Use an
+HTTP(S) or SSH URL without a password or token.
+
+Agent Zero initializes Git if needed and sets `origin` in the same project
+folder. It preserves your current files and settings. Fetching remote history,
+committing local files, and pushing are separate Git steps. When Agent Zero
+initializes Git here, it adds `.a0proj` to the repository's local exclude list.
 
 ## Variables And Secrets
 

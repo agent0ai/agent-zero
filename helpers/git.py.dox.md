@@ -30,15 +30,18 @@
 - `get_version()`
 - `is_official_agent_zero_repo() -> bool`: Return True when origin points to agent0ai/agent-zero.
 - `clone_repo(url: str, dest: str, token: str | None=...)`: Clone a git repository. Uses http.extraHeader for token auth (never stored in URL/config).
+- `connect_repo_origin(path: Path, url: str, *, exclude: str)`: Add an origin locally and initialize Git when the project has no repository.
+- `get_repo_origin_url(repo_path: str) -> str`: Read the origin URL for the repo rooted at that path with credentials removed.
 - `DirtyTreeConflictError`: Reports the conflicting files when a plugin update is rolled back because local commits or edits conflict with upstream.
 - `update_repo(repo_path: str, auto_stash: bool = True) -> Repo`: Fetches the configured tracking branch and rebases local commits, temporarily stashing tracked edits. Aborts its own failed rebase and restores original commits and edits before reporting conflicts; refuses pre-existing Git operations.
 - `get_repo_status(repo_path: str) -> dict`: Get Git repository status, ignoring A0 project metadata files.
-- Notable constants/configuration names: `A0_IGNORE_PATTERNS`.
 
 ## Runtime Contracts
 
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Git commit and release timestamp strings produced by `_format_git_timestamp` use UTC and omit a timezone suffix.
+- Connecting a repo accepts credential-free HTTP(S) and SSH URLs and performs no network or worktree operations. Fresh Git metadata is published atomically with the specified local exclude. Existing origin and existing exclude rules are preserved. Repositories with Git metadata stored outside the project folder must be configured from Git directly.
+- Project status reports the branch and staged or untracked changes in repositories with no commits.
 - Update rollback restores staged edits with the stash index and preserves existing stash entries. Tracked A0 metadata participates in stashing so rollback cannot discard it. Rebase disables Git autostash and updates to other branch refs.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem writes, filesystem deletion, network calls, subprocess/runtime control, plugin state, settings/state persistence, secret handling.

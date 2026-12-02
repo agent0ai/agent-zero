@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from typing import NotRequired, TypedDict, TYPE_CHECKING, cast
 
 from helpers import files, dirty_json, persist_chat, file_tree, extension
@@ -171,6 +172,18 @@ def load_project_header(name: str):
     header: dict = dirty_json.parse(files.read_file(abs_path))  # type: ignore
     header["name"] = name
     return header
+
+
+def connect_project_git(name: str, url: str) -> GitStatusData:
+    from helpers import git
+
+    name = validate_project_name(name)
+    path = Path(get_project_folder(name))
+    if path.is_symlink() or not (path / PROJECT_META_DIR / PROJECT_HEADER_FILE).is_file():
+        raise ValueError("Project folder not found.")
+
+    git.connect_repo_origin(path, url, exclude=PROJECT_META_DIR)
+    return cast(GitStatusData, git.get_repo_status(str(path)))
 
 
 def _default_file_structure_settings():
@@ -514,7 +527,10 @@ def deactivate_project_in_chats(name: str):
 
 
 def build_system_prompt_vars(name: str):
+    from helpers import git
+
     project_data = load_basic_project_data(name)
+    project_path = get_project_folder(name)
     main_instructions = project_data.get("instructions", "") or ""
     include_agents_md = project_data.get("include_agents_md", True)
     instruction_files = get_project_instruction_files(
@@ -533,8 +549,8 @@ def build_system_prompt_vars(name: str):
         "project_description": project_data.get("description", ""),
         "project_instructions": complete_instructions or "",
         "include_agents_md": include_agents_md,
-        "project_path": files.normalize_a0_path(get_project_folder(name)),
-        "project_git_url": project_data.get("git_url", ""),
+        "project_path": files.normalize_a0_path(project_path),
+        "project_git_url": git.get_repo_origin_url(project_path) or project_data.get("git_url", ""),
     }
 
 
