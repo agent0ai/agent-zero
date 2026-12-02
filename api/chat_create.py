@@ -21,8 +21,8 @@ class CreateChat(ApiHandler):
         current_ctxid = input.get("current_context", "") # current context id
         new_ctxid = input.get("new_context", guids.generate_id()) # given or new guid
 
-        # context instance - get or create
-        current_context = AgentContext.get(current_ctxid)
+        # context instance - get or create with authorization check
+        current_context = self.use_context(current_ctxid, create_if_not_exists=False) if current_ctxid else None
 
         # get/create new context
         new_context = self.use_context(new_ctxid)
@@ -34,12 +34,14 @@ class CreateChat(ApiHandler):
             else:
                 projects.deactivate_project(new_context.id, mark_dirty=False)
         elif current_context and settings.get_settings().get("chat_inherit_project", True):
-            current_data_1 = current_context.get_data(projects.CONTEXT_DATA_KEY_PROJECT)
-            if current_data_1:
-                new_context.set_data(projects.CONTEXT_DATA_KEY_PROJECT, current_data_1)
-            current_data_2 = current_context.get_output_data(projects.CONTEXT_DATA_KEY_PROJECT)
-            if current_data_2:
-                new_context.set_output_data(projects.CONTEXT_DATA_KEY_PROJECT, current_data_2)
+            # Preserve structured project metadata when present so project-shared
+            # chats continue to group correctly after a new chat is spawned.
+            current_project_name = current_context.get_data(projects.CONTEXT_DATA_KEY_PROJECT) or ""
+            if current_project_name:
+                new_context.set_data(projects.CONTEXT_DATA_KEY_PROJECT, current_project_name)
+            current_project_output = current_context.get_output_data(projects.CONTEXT_DATA_KEY_PROJECT) or ""
+            if current_project_output:
+                new_context.set_output_data(projects.CONTEXT_DATA_KEY_PROJECT, current_project_output)
 
         projects.reconcile_agent_profile(
             new_context, projects.get_context_project_name(new_context)

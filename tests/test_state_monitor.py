@@ -123,7 +123,7 @@ async def test_collection_delta_tracks_full_and_stream_dirty_waves(monkeypatch) 
     include_calls: list[bool] = []
     emitted: list[dict] = []
 
-    async def fake_snapshot(*, request, include_collections=True):
+    async def fake_snapshot(*, request, user_id=None, include_collections=True):
         include_calls.append(include_collections)
         return {
             "deselect_chat": False,

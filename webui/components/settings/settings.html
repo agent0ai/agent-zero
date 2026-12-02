@@ -136,6 +136,9 @@
           <div class="settings-tab-panel" data-settings-tab="backup" x-show="$store.settings.activeTab === 'backup'">
             <x-component path="settings/backup/backup-settings.html"></x-component>
           </div>
+          <div class="settings-tab-panel" data-settings-tab="users" x-show="$store.settings.activeTab === 'users'">
+            <x-component path="settings/admin/admin-users.html"></x-component>
+          </div>
           <div class="settings-tab-panel" data-settings-tab="file-browser" x-show="$store.settings.activeTab === 'file-browser'">
             <template x-if="$store.settings.activeTab === 'file-browser' && $store.settings.settings">
               <x-component path="settings/file-browser/file-browser-settings.html"></x-component>
