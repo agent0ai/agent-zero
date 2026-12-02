@@ -527,10 +527,7 @@ def deactivate_project_in_chats(name: str):
 
 
 def build_system_prompt_vars(name: str):
-    from helpers import git
-
     project_data = load_basic_project_data(name)
-    project_path = get_project_folder(name)
     main_instructions = project_data.get("instructions", "") or ""
     include_agents_md = project_data.get("include_agents_md", True)
     instruction_files = get_project_instruction_files(
@@ -549,8 +546,8 @@ def build_system_prompt_vars(name: str):
         "project_description": project_data.get("description", ""),
         "project_instructions": complete_instructions or "",
         "include_agents_md": include_agents_md,
-        "project_path": files.normalize_a0_path(project_path),
-        "project_git_url": git.get_repo_origin_url(project_path) or project_data.get("git_url", ""),
+        "project_path": files.normalize_a0_path(get_project_folder(name)),
+        "project_git_url": project_data.get("git_url", ""),
     }
 
 

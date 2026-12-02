@@ -14,7 +14,7 @@
 ## Local Contracts
 
 - Keep project API payloads synchronized with backend project handlers.
-- The Git Repository section in Basic info connects projects that have no origin. The Clone button saves the remote immediately and replaces only the editor's Git status, so other unsaved settings stay in the form.
+- The Git Repository section in Basic info connects projects that have no origin. The Clone button saves the remote immediately and replaces only the editor's Git status, so other unsaved settings stay in the form. When worktree status is unavailable, the status row shows the error and the configured origin stays visible.
 - `loadProjectsList()` retains the current list when response values are unchanged, avoiding sidebar regrouping on window focus. Changed project values and ordering still replace the list.
 - Do not expose project secrets in logs, URLs, or long-lived frontend state unnecessarily.
 - Preserve scoped settings interactions with plugins, models, skills, and MCP servers.

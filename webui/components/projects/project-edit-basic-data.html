@@ -63,6 +63,7 @@
                     <x-component path="projects/project-edit-llm.html"></x-component>
                 </template>
 
+                <!-- Git Status Section -->
                 <template x-if="!$store.projects.selectedProject._meta.creating">
                     <div class="projects-form-group git-status-section">
                         <div class="projects-form-label">
@@ -89,82 +90,84 @@
                                 <p class="projects-form-description" role="alert" x-show="gitError" x-text="gitError"></p>
                             </form>
                         </template>
-                        <template x-if="$store.projects.selectedProject.git_status?.is_git_repo">
-                            <div class="git-status-card">
-                                <!-- Repository URL -->
-                                <template x-if="$store.projects.selectedProject.git_status.remote_url">
-                                    <div class="git-status-row">
-                                        <span class="git-status-label">
-                                            <x-icon name="link"></x-icon>
-                                            Repository
-                                        </span>
-                                        <div class="git-status-value-with-action">
-                                            <span class="git-status-value git-url" x-text="$store.projects.selectedProject.git_status.remote_url"></span>
-                                            <template x-if="/^https?:\/\//i.test($store.projects.selectedProject.git_status.remote_url)">
-                                                <a class="git-action-link" :href="$store.projects.selectedProject.git_status.remote_url" target="_blank" rel="noopener noreferrer" aria-label="Open repository in browser" title="Open in browser">
-                                                    <x-icon name="open_in_new"></x-icon>
-                                                </a>
-                                            </template>
-                                        </div>
-                                    </div>
-                                </template>
-
-                                <!-- Branch -->
+                        <div class="git-status-card" x-cloak x-show="$store.projects.selectedProject.git_status?.is_git_repo">
+                            <!-- Repository URL -->
+                            <template x-if="$store.projects.selectedProject.git_status.remote_url">
                                 <div class="git-status-row">
                                     <span class="git-status-label">
-                                        <x-icon name="fork_right"></x-icon>
-                                        Branch
+                                        <x-icon name="link"></x-icon>
+                                        Repository
                                     </span>
-                                    <span class="git-status-value git-branch" x-text="$store.projects.selectedProject.git_status.current_branch"></span>
-                                </div>
-
-                                <!-- Status -->
-                                <div class="git-status-row">
-                                    <span class="git-status-label">
-                                        <x-icon name="info"></x-icon>
-                                        Status
-                                    </span>
-                                    <span class="git-status-value"
-                                        :class="$store.projects.selectedProject.git_status.is_dirty ? 'git-dirty' : 'git-clean'">
-                                        <template x-if="!$store.projects.selectedProject.git_status.is_dirty">
-                                            <span>✓ Clean</span>
+                                    <div class="git-status-value-with-action">
+                                        <span class="git-status-value git-url" x-text="$store.projects.selectedProject.git_status.remote_url"></span>
+                                        <template x-if="/^https?:\/\//i.test($store.projects.selectedProject.git_status.remote_url)">
+                                            <a class="git-action-link" :href="$store.projects.selectedProject.git_status.remote_url" target="_blank" rel="noopener noreferrer" aria-label="Open repository in browser" title="Open in browser">
+                                                <x-icon name="open_in_new"></x-icon>
+                                            </a>
                                         </template>
-                                        <template x-if="$store.projects.selectedProject.git_status.is_dirty">
-                                            <span>
-                                                ● Has uncommitted changes
-                                                <template x-if="$store.projects.selectedProject.git_status.untracked_count > 0">
-                                                    <span x-text="'(' + $store.projects.selectedProject.git_status.untracked_count + ' untracked)'"></span>
-                                                </template>
-                                            </span>
-                                        </template>
-                                    </span>
+                                    </div>
                                 </div>
+                            </template>
 
-                                <!-- Last Commit -->
-                                <template x-if="$store.projects.selectedProject.git_status.last_commit">
-                                    <div class="git-status-row">
-                                        <span class="git-status-label">
-                                            <x-icon name="history"></x-icon>
-                                            Last Commit
-                                        </span>
-                                        <div class="git-commit-info">
-                                            <span class="git-commit-hash" x-text="$store.projects.selectedProject.git_status.last_commit.hash"></span>
-                                            <span class="git-commit-message" x-text="$store.projects.selectedProject.git_status.last_commit.message"></span>
-                                            <span class="git-commit-meta">
-                                                by <span x-text="$store.projects.selectedProject.git_status.last_commit.author"></span>
-                                                on <span x-text="$store.projects.selectedProject.git_status.last_commit.date"></span>
-                                            </span>
-                                        </div>
-                                    </div>
-                                </template>
-                                <template x-if="!$store.projects.selectedProject.git_status.last_commit">
-                                    <div class="git-status-row">
-                                        <span class="git-status-label"><x-icon name="history"></x-icon> Last Commit</span>
-                                        <span class="git-status-value">No commits yet</span>
-                                    </div>
-                                </template>
+                            <!-- Branch -->
+                            <div class="git-status-row">
+                                <span class="git-status-label">
+                                    <x-icon name="fork_right"></x-icon>
+                                    Branch
+                                </span>
+                                <span class="git-status-value git-branch" x-text="$store.projects.selectedProject.git_status.current_branch"></span>
                             </div>
-                        </template>
+
+                            <!-- Status -->
+                            <div class="git-status-row">
+                                <span class="git-status-label">
+                                    <x-icon name="info"></x-icon>
+                                    Status
+                                </span>
+                                <span class="git-status-value"
+                                    x-show="!$store.projects.selectedProject.git_status.error"
+                                    :class="$store.projects.selectedProject.git_status.is_dirty ? 'git-dirty' : 'git-clean'">
+                                    <template x-if="!$store.projects.selectedProject.git_status.is_dirty">
+                                        <span>✓ Clean</span>
+                                    </template>
+                                    <template x-if="$store.projects.selectedProject.git_status.is_dirty">
+                                        <span>
+                                            ● Has uncommitted changes
+                                            <template x-if="$store.projects.selectedProject.git_status.untracked_count > 0">
+                                                <span x-text="'(' + $store.projects.selectedProject.git_status.untracked_count + ' untracked)'"></span>
+                                            </template>
+                                        </span>
+                                    </template>
+                                </span>
+                                <span class="git-status-value" role="status"
+                                    x-show="$store.projects.selectedProject.git_status.error"
+                                    x-text="$store.projects.selectedProject.git_status.error"></span>
+                            </div>
+
+                            <!-- Last Commit -->
+                            <template x-if="$store.projects.selectedProject.git_status.last_commit">
+                                <div class="git-status-row">
+                                    <span class="git-status-label">
+                                        <x-icon name="history"></x-icon>
+                                        Last Commit
+                                    </span>
+                                    <div class="git-commit-info">
+                                        <span class="git-commit-hash" x-text="$store.projects.selectedProject.git_status.last_commit.hash"></span>
+                                        <span class="git-commit-message" x-text="$store.projects.selectedProject.git_status.last_commit.message"></span>
+                                        <span class="git-commit-meta">
+                                            by <span x-text="$store.projects.selectedProject.git_status.last_commit.author"></span>
+                                            on <span x-text="$store.projects.selectedProject.git_status.last_commit.date"></span>
+                                        </span>
+                                    </div>
+                                </div>
+                            </template>
+                            <template x-if="!$store.projects.selectedProject.git_status.last_commit">
+                                <div class="git-status-row">
+                                    <span class="git-status-label"><x-icon name="history"></x-icon> Last Commit</span>
+                                    <span class="git-status-value">No commits yet</span>
+                                </div>
+                            </template>
+                        </div>
                     </div>
                 </template>
             </div>

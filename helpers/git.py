@@ -1,5 +1,5 @@
 from git import Git, Repo
-from git.exc import GitCommandError, InvalidGitRepositoryError, NoSuchPathError
+from git.exc import GitError, InvalidGitRepositoryError
 from giturlparse import parse
 from datetime import datetime, timezone
 from dataclasses import dataclass
@@ -9,6 +9,7 @@ import subprocess
 import base64
 from configparser import Error as ConfigError
 import re
+import stat
 import time
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse, urlsplit, urlunparse
@@ -486,6 +487,8 @@ def _validate_remote_url(value: str) -> str:
 
 def connect_repo_origin(path: Path, url: str, *, exclude: str) -> None:
     """Set origin locally, initializing Git metadata when needed."""
+    import fcntl
+
     url = _validate_remote_url(url)
     git_dir = path / ".git"
     if not os.path.lexists(git_dir):
@@ -514,15 +517,19 @@ def connect_repo_origin(path: Path, url: str, *, exclude: str) -> None:
         with Repo(path, expand_vars=False) as repo:
             if repo.bare or Path(repo.common_dir).resolve() != git_dir.resolve():
                 raise ValueError("Git metadata must be inside the project folder.")
-            try:
-                repo.create_remote("origin", url)
-            except GitCommandError:
+            # Git checks for an existing origin before locking its config for writing.
+            fd = os.open(git_dir / "a0-origin.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "rb") as lock:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise ValueError("The project's Git lock must be a regular file.")
+                fcntl.flock(lock, fcntl.LOCK_EX)
                 with repo.config_reader("repository") as config:
                     section = 'remote "origin"'
-                    if not config.has_section(section):
-                        raise
-                    if config.get_values(section, "url", "") != [url]:
-                        raise ValueError("This project already has a Git origin.") from None
+                    if config.has_section(section):
+                        if config.get_values(section, "url", "") == [url]:
+                            return
+                        raise ValueError("This project already has a Git origin.")
+                repo.create_remote("origin", url)
     except InvalidGitRepositoryError:
         raise ValueError("The project's Git metadata is invalid.") from None
 
@@ -611,78 +618,61 @@ def update_repo(repo_path: str, auto_stash: bool = True) -> Repo:
     return repo
 
 
-def _repo_origin_url(repo: Repo) -> str:
-    try:
-        return strip_auth_from_url(repo.remotes.origin.url)
-    except (AttributeError, ConfigError, ValueError):
-        return ""
-
-
-def get_repo_origin_url(repo_path: str) -> str:
-    """Read the origin URL for the repository rooted here, with credentials removed."""
-    try:
-        with Repo(repo_path, expand_vars=False) as repo:
-            return _repo_origin_url(repo)
-    except (InvalidGitRepositoryError, NoSuchPathError, OSError):
-        return ""
-
-
 def get_repo_status(repo_path: str) -> dict:
     """Get Git repository status, ignoring A0 project metadata files."""
     try:
         repo = Repo(repo_path, expand_vars=False)
         if repo.bare:
             return {"is_git_repo": False, "error": "Repository is bare"}
-        
+
         # Remote URL (always strip auth info for security)
-        remote_url = _repo_origin_url(repo)
-        
+        remote_url = ""
+        try:
+            remote_url = strip_auth_from_url(repo.remotes.origin.url)
+        except (AttributeError, ConfigError, ValueError):
+            pass
+
         # Current branch
         try:
             current_branch = repo.active_branch.name if not repo.head.is_detached else f"HEAD@{repo.head.commit.hexsha[:7]}"
         except Exception:
             current_branch = "unknown"
-        
+
         # Check dirty status, excluding A0 metadata
-        def is_a0_file(path: str) -> bool:
-            return path.split("/", 1)[0] == ".a0proj"
-        
-        # Filter out A0 files from diff and untracked
-        head = repo.head.commit if repo.head.is_valid() else None
-        staged = (
-            [d.a_path or d.b_path for d in repo.index.diff(head)]
-            if head else [path for path, _stage in repo.index.entries]
-        )
-        changed_files = [d.a_path or d.b_path for d in repo.index.diff(None)] + staged
-        untracked = repo.untracked_files
-        
-        real_changes = [f for f in changed_files if not is_a0_file(f)]
-        real_untracked = [f for f in untracked if not is_a0_file(f)]
-        
-        is_dirty = len(real_changes) > 0 or len(real_untracked) > 0
-        untracked_count = len(real_untracked)
-        
+        try:
+            # Without rename detection, each changed path occupies one NUL-delimited record.
+            status = repo.git.status(
+                "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames",
+                "--", ".", ":(exclude,top).a0proj",
+                env={"GIT_OPTIONAL_LOCKS": "0"},
+            )
+            worktree_status = {
+                "is_dirty": bool(status),
+                "untracked_count": sum(record.startswith("?? ") for record in status.split("\0")),
+            }
+        except (GitError, OSError):
+            worktree_status = {"error": "Git status unavailable."}
+
         last_commit = None
         try:
-            if head:
-                last_commit = {
-                    "hash": head.hexsha[:7],
-                    "message": str(head.message).split("\n")[0][:80],
-                    "author": str(head.author),
-                    "date": datetime.fromtimestamp(
-                        head.committed_date,
-                        tz=Localization.get().get_tzinfo(),
-                    ).strftime('%Y-%m-%d %H:%M %Z')
-                }
+            commit = repo.head.commit
+            last_commit = {
+                "hash": commit.hexsha[:7],
+                "message": str(commit.message).split("\n")[0][:80],
+                "author": str(commit.author),
+                "date": datetime.fromtimestamp(
+                    commit.committed_date,
+                    tz=Localization.get().get_tzinfo(),
+                ).strftime('%Y-%m-%d %H:%M %Z')
+            }
         except Exception:
             pass
-        
+
         return {
             "is_git_repo": True,
             "remote_url": remote_url,
             "current_branch": current_branch,
-            "is_dirty": is_dirty,
-            "untracked_count": untracked_count,
+            **worktree_status,
             "last_commit": last_commit
         }
     except Exception as e:

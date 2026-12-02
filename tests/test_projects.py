@@ -1,16 +1,13 @@
-import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
-from flask import Flask
 import pytest
 
 import initialize
 from agent import AgentConfig, AgentContext
-from api.projects import Projects
 from helpers import dirty_json, files, persist_chat, projects, subagents
 from helpers import state_monitor_integration
 
@@ -35,18 +32,15 @@ def test_project_git_connect_preserves_files_and_only_sets_local_origin(monkeypa
     header = path / ".a0proj" / "project.json"
     saved_settings = header.read_bytes()
     url = "https://example.test/team/demo.git"
-    handler = Projects(Flask(__name__), threading.Lock())
-    payload = {"action": "connect_git", "name": "demo", "git_url": url}
 
-    result = asyncio.run(handler.process(payload, None))
+    status = projects.connect_project_git("demo", url)
 
-    assert result["ok"]
-    assert result["data"] == projects.load_edit_project_data("demo")["git_status"]
-    assert result["data"]["remote_url"] == url
-    assert result["data"]["current_branch"] == _git(path, "branch", "--show-current")
-    assert result["data"]["untracked_count"] == 1
-    assert result["data"]["last_commit"] is None
-    assert projects.build_system_prompt_vars("demo")["project_git_url"] == url
+    assert status == projects.load_edit_project_data("demo")["git_status"]
+    assert status["remote_url"] == url
+    assert status["current_branch"] == _git(path, "branch", "--show-current")
+    assert status["untracked_count"] == 1
+    assert status["last_commit"] is None
+    assert projects.build_system_prompt_vars("demo")["project_git_url"] == ""
     assert _git(path, "remote", "get-url", "origin") == url
     assert _git(path, "ls-files") == ""
     assert _git(path, "check-ignore", ".a0proj/project.json") == ".a0proj/project.json"
@@ -62,10 +56,13 @@ def test_project_git_connect_preserves_files_and_only_sets_local_origin(monkeypa
 
 def test_project_git_connect_preserves_existing_history_and_origin(monkeypatch, tmp_path):
     _prepare_project_tree(monkeypatch, tmp_path)
-    projects.create_project("demo", {"title": "Demo"})
+    saved_url = "https://example.test/team/saved.git"
+    projects.create_project("demo", {"title": "Demo", "git_url": saved_url})
     path = Path(projects.get_project_folder("demo"))
     _git(path, "init", "--quiet")
-    _git(path, "-c", "user.name=Tester", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "Initial")
+    (path / "?? tracked.txt").write_text("My work", encoding="utf-8")
+    _git(path, "add", "--", "?? tracked.txt")
+    _git(path, "-c", "user.name=Tester", "-c", "user.email=test@example.test", "commit", "-m", "Initial")
     head = _git(path, "rev-parse", "HEAD")
     exclude = path / ".git" / "info" / "exclude"
     exclude.parent.mkdir(exist_ok=True)
@@ -79,13 +76,27 @@ def test_project_git_connect_preserves_existing_history_and_origin(monkeypatch, 
         projects.connect_project_git("demo", "https://example.test/team/other.git")
 
     assert _git(path, "remote", "get-url", "origin") == url
+    assert projects.build_system_prompt_vars("demo")["project_git_url"] == saved_url
     assert _git(path, "rev-parse", "HEAD") == head
     assert exclude.read_text(encoding="utf-8") == "/scratch\n"
 
+    _git(path, "add", "-f", ".a0proj/project.json")
+    assert not projects.connect_project_git("demo", url)["is_dirty"]
 
-def test_project_git_connect_publishes_one_origin_when_requests_race(monkeypatch, tmp_path):
+    _git(path, "mv", "--", "?? tracked.txt", "renamed.txt")
+    (path / ".a0proj-draft\nnotes.txt").write_text("Notes", encoding="utf-8")
+    status = projects.connect_project_git("demo", url)
+    assert status["is_dirty"]
+    assert status["untracked_count"] == 1
+
+
+@pytest.mark.parametrize("initialized", [False, True], ids=["fresh", "existing"])
+def test_project_git_connect_publishes_one_origin_when_requests_race(monkeypatch, tmp_path, initialized):
     _prepare_project_tree(monkeypatch, tmp_path)
     projects.create_project("demo", {"title": "Demo"})
+    path = Path(projects.get_project_folder("demo"))
+    if initialized:
+        _git(path, "init", "--quiet")
     ready = threading.Barrier(2)
 
     def connect(url):
@@ -100,9 +111,28 @@ def test_project_git_connect_publishes_one_origin_when_requests_race(monkeypatch
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(connect, urls))
 
-    origin = _git(Path(projects.get_project_folder("demo")), "remote", "get-url", "origin")
+    origin = _git(path, "remote", "get-url", "origin")
     assert origin in urls
     assert set(results) == {origin, None}
+
+
+def test_project_git_connect_reports_origin_when_worktree_status_fails(monkeypatch, tmp_path):
+    _prepare_project_tree(monkeypatch, tmp_path)
+    projects.create_project("demo", {"title": "Demo"})
+    path = Path(projects.get_project_folder("demo"))
+    _git(path, "init", "--quiet")
+    _git(path, "-c", "user.name=Tester", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "Initial")
+    (path / ".git" / "index").write_bytes(b"invalid index")
+    url = "https://example.test/team/demo.git"
+
+    status = projects.connect_project_git("demo", url)
+
+    assert status == projects.load_edit_project_data("demo")["git_status"]
+    assert status["is_git_repo"]
+    assert status["remote_url"] == _git(path, "remote", "get-url", "origin") == url
+    assert status["last_commit"]["message"] == "Initial"
+    assert status["error"] == "Git status unavailable."
+    assert "is_dirty" not in status
 
 
 @pytest.mark.parametrize("url", ["", "file:///tmp/repo", "../repo", "ext::tool", "https://token@example.test/demo.git", "ssh://user:token@example.test/demo.git"])

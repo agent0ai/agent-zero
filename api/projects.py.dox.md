@@ -27,7 +27,7 @@
 - Update this file whenever request payloads, authentication or CSRF requirements, response shapes, route side effects, or WebSocket event contracts change.
 - `Projects` is an `ApiHandler`.
 - `Projects` defines `process(...)`.
-- `connect_git` takes `name` and `git_url` for an existing project and returns its updated Git status. It shares the Projects endpoint's standard access checks and the local socket delegation.
+- `connect_git` takes `name` and `git_url` for an existing project and returns its updated Git status. A failed worktree query can include a status error alongside the connected origin. The action shares the Projects endpoint's standard access checks and the local socket delegation.
 - Observed side-effect areas: filesystem deletion, settings/state persistence.
 - Imported dependency areas include: `helpers`, `helpers.api`, `helpers.notification`.
 
