@@ -1,4 +1,4 @@
-import { store as notificationStore } from "/components/notifications/notification-store.js";
+import { store as notificationStore, toastFrontendNotice } from "/components/notifications/notification-store.js";
 import { store as attachmentsStore } from "/components/chat/attachments/attachmentsStore.js";
 import { createStore } from "/js/AlpineStore.js";
 import { callJsonApi } from "/js/api.js";
@@ -1622,8 +1622,21 @@ const model = {
       }
     } catch (error) {
       if (contextSequence === this._contextSequence) {
-        if (startup && !responseReceived) await this.recoverStartup(error, contextSequence);
-        else this.error = error instanceof Error ? error.message : String(error);
+        if (startup && !responseReceived) {
+          await this.recoverStartup(error, contextSequence);
+        } else if (
+          commandName === "open" && responseReceived
+          && error instanceof Error && error.message.startsWith("Browser tab limit reached (")
+        ) {
+          toastFrontendNotice(
+            "warning",
+            "Close some browser tabs or raise the Agent tab limit in Browser settings → More settings → Browsing.",
+            "Browser tab limit reached",
+            { displayTime: 8, group: "browser-tab-limit", frontendOnly: true },
+          );
+        } else {
+          this.error = error instanceof Error ? error.message : String(error);
+        }
       }
     } finally {
       stopProgress();

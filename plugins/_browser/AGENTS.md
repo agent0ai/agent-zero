@@ -49,6 +49,7 @@
 - Push internal screencast frames from the runtime to the WebSocket consumer after subscription; keep `read/pop_screencast_frame` as fallback/tooling APIs, not the WebUI hot path.
 - Keep Browser viewer frame transport capability-negotiated: updated clients may request binary/slim screencast frames, while older clients must keep the base64/full-metadata fallback. Do not let the WebUI advertise binary frames unless its Socket.IO client reconstructs attachments as real `Blob`, `ArrayBuffer`, or typed-array values.
 - All chats share the internal Chromium workspace. The tool’s `list` groups live tabs by Chromium window ID, including tabs opened directly in the viewer. `open` and `set_active` accept window IDs. Resolve tab IDs again after restart.
+- When a viewer open command receives `Browser tab limit reached (...)`, show a warning toast with the two recovery options: close tabs or raise the Agent tab limit in Browser Settings under Browsing.
 - Chat context handles attribute screenshots and annotations to the requester. Chat resets and removals release the handle and preserve all windows.
 - Empty viewer subscriptions and closing the last tab clear page and viewer state. Context changes invalidate late commands and subscriptions while retaining the shared browser.
 - Show an accessible in-panel startup state while the on-demand shared Browser runtime is cold-starting; keep that one runtime warm until Browser configuration changes or Agent Zero shuts down.
