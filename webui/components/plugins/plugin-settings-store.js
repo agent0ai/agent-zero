@@ -4,8 +4,6 @@ import { fetchApi } from "/js/api.js";
 import { showConfirmDialog } from "/js/confirmDialog.js";
 import { store as pluginToggleStore } from "/components/plugins/toggle/plugin-toggle-store.js";
 
-const justToast = globalThis.justToast;
-
 const model = {
     // which plugin this modal is showing
     pluginName: null,
@@ -280,8 +278,12 @@ const model = {
         if (!pluginMeta) {
             throw new Error(`Plugin "${pluginName}" not found.`);
         }
-        if (!pluginMeta.has_config_screen) {
-            throw new Error(`Plugin "${pluginName}" has no config screen.`);
+        if (
+            !pluginMeta.has_config_screen &&
+            !pluginMeta.per_project_config &&
+            !pluginMeta.per_agent_config
+        ) {
+            throw new Error(`Plugin "${pluginName}" has no configurable scope.`);
         }
 
         await Promise.all([this.loadProjects(), this.loadAgentProfiles()]);
@@ -359,7 +361,7 @@ const model = {
     async resetToDefault() {
         if (!this.pluginName) return;
         const confirmed = await showConfirmDialog({
-            title: "Reset to Default",
+            title: "Reset to default",
             message: "This will replace the current settings with the plugin defaults. Any unsaved changes will be lost.",
             confirmText: "Reset",
             type: "warning",
@@ -373,7 +375,7 @@ const model = {
         const result = await response.json().catch(() => ({}));
         if (result.ok) {
             this.settings = result.data || {};
-            justToast("Settings reset to default.", "info");
+            globalThis.justToast?.("Settings reset to default.", "info");
         }
     },
 
@@ -434,7 +436,7 @@ const model = {
 
     // Reactive URL for the plugin's settings component (used with x-html injection)
     get settingsComponentHtml() {
-        if (!this.pluginName) return "";
+        if (!this.pluginName || !this.pluginMeta?.has_config_screen) return "";
         return `<x-component path="/plugins/${this.pluginName}/webui/config.html"></x-component>`;
     },
 };

@@ -1,35 +1,77 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
+import http.cookiejar
 import json
 import os
 import secrets
+import stat
 import subprocess
+import threading
 import time
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, BinaryIO, Iterable, Iterator, Mapping
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import requests
 
 from helpers import files
 from plugins._oauth.helpers.config import codex_config
+from plugins._oauth.helpers.providers.base import ProviderError
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 
 AUTH_FILENAME = "auth.json"
+INSTALLATION_ID_FILENAME = "installation_id"
 ACCESS_EXPIRY_MARGIN = timedelta(minutes=5)
 REFRESH_INTERVAL = timedelta(minutes=55)
-FALLBACK_CODEX_VERSION = "0.124.0"
-OAUTH_ERROR_KEYS = {"error", "error_description"}
+DEFAULT_CODEX_MODEL = "gpt-5.5"
+CODEX_ORIGINATOR = "codex_cli_rs"
+CLIENT_METADATA_INSTALLATION_ID = "x-codex-installation-id"
+CLIENT_METADATA_WINDOW_ID = "x-codex-window-id"
+CLIENT_METADATA_KEYS = (
+    "slug",
+    "id",
+    "display_name",
+    "description",
+    "visibility",
+    "supported_in_api",
+    "default_reasoning_level",
+    "supported_reasoning_levels",
+    "additional_speed_tiers",
+    "service_tiers",
+    "context_window",
+    "max_context_window",
+    "priority",
+)
+OAUTH_ERROR_KEYS = ("error_description", "error")
+RECONNECT_MESSAGE = "Your Codex session has expired or was revoked. Reconnect your account to continue."
 DEVICE_CODE_TIMEOUT_SECONDS = 15 * 60
+WINDOWS_LOCK_RETRY_SECONDS = 0.05
 USAGE_ENDPOINT_PATHS = (
     "/backend-api/codex/usage",
     "/backend-api/wham/usage",
     "/api/codex/usage",
 )
+_AUTH_THREAD_LOCK = threading.RLock()
+# keep-alive pool for upstream calls; cookies are not persisted, so requests keep their explicit shape
+_UPSTREAM_SESSION = requests.Session()
+_UPSTREAM_SESSION.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
 
 
 @dataclass(frozen=True)
@@ -46,6 +88,7 @@ class EffectiveAuth:
     refresh_token: str = ""
     source_path: str = ""
     last_refresh: str = ""
+    reconnect_required: bool = False
 
 
 def generate_pkce() -> PkcePair:
@@ -240,53 +283,75 @@ def poll_device_authorization(device_auth_id: str, user_code: str) -> dict[str, 
 
 
 def load_auth(*, ensure_fresh: bool = True) -> EffectiveAuth:
-    path, data = read_auth_file()
-    tokens = data.get("tokens") if isinstance(data, dict) else {}
-    tokens = tokens if isinstance(tokens, dict) else {}
+    path = resolve_auth_write_path()
+    with _auth_file_lock(path):
+        data = _read_auth_file_unlocked(path)
+        tokens = data.get("tokens") if isinstance(data, dict) else {}
+        tokens = tokens if isinstance(tokens, dict) else {}
 
-    access_token = _string(tokens.get("access_token"))
-    id_token = _string(tokens.get("id_token"))
-    refresh_token = _string(tokens.get("refresh_token"))
-    account_id = _string(tokens.get("account_id")) or derive_account_id(id_token)
-    last_refresh = _string(data.get("last_refresh")) if isinstance(data, dict) else ""
+        access_token = _string(tokens.get("access_token"))
+        id_token = _string(tokens.get("id_token"))
+        refresh_token = _string(tokens.get("refresh_token"))
+        account_id = _string(tokens.get("account_id")) or derive_account_id(id_token)
+        last_refresh = _string(data.get("last_refresh")) if isinstance(data, dict) else ""
+        reconnect_required = bool(data.get("reconnect_required"))
 
-    if ensure_fresh and refresh_token and should_refresh(access_token, last_refresh):
-        refreshed = refresh_tokens(refresh_token)
-        access_token = refreshed.get("access_token") or access_token
-        id_token = refreshed.get("id_token") or id_token
-        refresh_token = refreshed.get("refresh_token") or refresh_token
-        account_id = derive_account_id(id_token) or account_id
-        last_refresh = utc_now_iso()
-        data["tokens"] = {
-            "id_token": id_token,
-            "access_token": access_token,
-            "refresh_token": refresh_token,
-            "account_id": account_id,
-        }
-        data["last_refresh"] = last_refresh
-        write_auth_file(path, data)
+        if ensure_fresh and reconnect_required:
+            raise ProviderError(RECONNECT_MESSAGE, status=401, code="reconnect_required")
 
-    if not access_token:
-        raise RuntimeError("Codex/ChatGPT account access token not found. Connect the account first.")
-    if not account_id:
-        raise RuntimeError("Codex/ChatGPT account id not found. Connect the account again.")
+        if ensure_fresh and refresh_token and should_refresh(access_token, last_refresh):
+            try:
+                refreshed = refresh_tokens(refresh_token)
+            except ProviderError as exc:
+                if exc.code == "reconnect_required":
+                    data["reconnect_required"] = True
+                    _write_auth_file_unlocked(path, data)
+                    _notify_reconnect_required()
+                raise
+            access_token = refreshed.get("access_token") or access_token
+            id_token = refreshed.get("id_token") or id_token
+            refresh_token = refreshed.get("refresh_token") or refresh_token
+            account_id = derive_account_id(id_token) or account_id
+            last_refresh = utc_now_iso()
+            data["tokens"] = {
+                "id_token": id_token,
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "account_id": account_id,
+            }
+            data["last_refresh"] = last_refresh
+            _write_auth_file_unlocked(path, data)
 
-    return EffectiveAuth(
-        access_token=access_token,
-        account_id=account_id,
-        id_token=id_token,
-        refresh_token=refresh_token,
-        source_path=str(path),
-        last_refresh=last_refresh,
-    )
+        if not access_token:
+            raise RuntimeError("Codex/ChatGPT account access token not found. Connect the account first.")
+        if not account_id:
+            raise RuntimeError("Codex/ChatGPT account id not found. Connect the account again.")
+
+        return EffectiveAuth(
+            access_token=access_token,
+            account_id=account_id,
+            id_token=id_token,
+            refresh_token=refresh_token,
+            source_path=str(path),
+            last_refresh=last_refresh,
+            reconnect_required=reconnect_required,
+        )
 
 
 def status() -> dict[str, Any]:
-    candidates = resolve_auth_file_candidates()
-    existing = [str(path) for path in candidates if path.is_file()]
+    try:
+        path = resolve_auth_write_path()
+    except Exception as exc:
+        return {
+            "connected": False,
+            "auth_file_path": "",
+            "discovered_auth_files": [],
+            "message": str(exc),
+        }
+    existing = [str(path)] if path.is_file() else []
     result: dict[str, Any] = {
         "connected": False,
-        "auth_file_path": str(resolve_auth_write_path()),
+        "auth_file_path": str(path),
         "discovered_auth_files": existing,
     }
     try:
@@ -301,6 +366,7 @@ def status() -> dict[str, Any]:
     result.update(
         {
             "connected": True,
+            "reconnect_required": auth.reconnect_required,
             "auth_file_path": auth.source_path,
             "account_id": auth.account_id,
             "email": id_claims.get("email")
@@ -313,6 +379,9 @@ def status() -> dict[str, Any]:
     )
     try:
         result["usage"] = fetch_usage()
+    except ProviderError as exc:
+        result["reconnect_required"] = exc.code == "reconnect_required"
+        result["usage"] = {"available": False, "error": str(exc)}
     except Exception as exc:
         result["usage"] = {"available": False, "error": str(exc)}
     return result
@@ -323,31 +392,38 @@ def disconnect_auth() -> dict[str, Any]:
     removed_paths: list[str] = []
     preserved_paths: list[str] = []
 
-    for path in resolve_auth_file_candidates():
+    path = resolve_auth_write_path()
+    with _auth_file_lock(path):
         if not path.is_file():
-            continue
-        try:
-            with path.open("r", encoding="utf-8") as handle:
-                data = json.load(handle)
-        except Exception:
-            continue
+            return {
+                "disconnected": False,
+                "cleared_auth_files": [],
+                "removed_auth_files": [],
+                "preserved_auth_files": [],
+            }
+        data = _read_auth_file_unlocked(path)
         if not isinstance(data, dict) or not _contains_chatgpt_auth(data):
-            continue
+            return {
+                "disconnected": False,
+                "cleared_auth_files": [],
+                "removed_auth_files": [],
+                "preserved_auth_files": [],
+            }
 
         cleaned = dict(data)
         cleaned.pop("tokens", None)
         cleaned.pop("last_refresh", None)
+        cleaned.pop("reconnect_required", None)
         if _string(cleaned.get("auth_mode")).lower() == "chatgpt":
             cleaned.pop("auth_mode", None)
 
         cleared_paths.append(str(path))
         if _has_meaningful_auth_data(cleaned):
-            write_auth_file(path, cleaned)
+            _write_auth_file_unlocked(path, cleaned)
             preserved_paths.append(str(path))
-            continue
-
-        path.unlink(missing_ok=True)
-        removed_paths.append(str(path))
+        else:
+            path.unlink(missing_ok=True)
+            removed_paths.append(str(path))
 
     return {
         "disconnected": bool(cleared_paths),
@@ -469,7 +545,10 @@ def refresh_tokens(refresh_token: str) -> dict[str, str]:
     cfg = codex_config()
     response = requests.post(
         cfg["token_url"],
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": resolve_agent_zero_user_agent(),
+        },
         json={
             "client_id": cfg["client_id"],
             "grant_type": "refresh_token",
@@ -478,7 +557,18 @@ def refresh_tokens(refresh_token: str) -> dict[str, str]:
         timeout=30,
     )
     if not response.ok:
-        raise RuntimeError(_token_error_message(response))
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+        error = payload.get("error") if isinstance(payload, dict) else None
+        code = (error.get("code") or error.get("type")) if isinstance(error, dict) else error
+        message = _token_error_message(response)
+        if code in (
+            "invalid_grant", "refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated",
+        ) or "invalid refresh token" in message.lower():
+            raise ProviderError(RECONNECT_MESSAGE, status=401, code="reconnect_required")
+        raise RuntimeError(message)
 
     payload = response.json()
     if not isinstance(payload, dict):
@@ -489,6 +579,32 @@ def refresh_tokens(refresh_token: str) -> dict[str, str]:
         "access_token": _string(payload.get("access_token")),
         "refresh_token": _string(payload.get("refresh_token")) or refresh_token,
     }
+
+
+def _notify_reconnect_required() -> None:
+    from helpers.notification import NotificationManager, NotificationPriority, NotificationType
+
+    NotificationManager.send_notification(
+        type=NotificationType.WARNING,
+        priority=NotificationPriority.HIGH,
+        title="Reconnect Codex",
+        message=RECONNECT_MESSAGE + """
+<div class="toast-action-row"><button type="button" class="button confirm"
+@click.stop="(await import('/components/plugins/plugin-settings-store.js')).store.openConfig('_oauth'); $store.notificationStore.dismissToast('toast-oauth-codex-reconnect')">Open OAuth settings</button></div>""",
+        display_time=0,
+        id="oauth-codex-reconnect",
+        group="oauth-codex-reconnect",
+    )
+
+
+def resolve_agent_zero_user_agent() -> str:
+    try:
+        from helpers import git
+
+        version = git.get_version()
+    except Exception:
+        version = "unknown"
+    return f"agent-zero/{version or 'unknown'}"
 
 
 def should_refresh(access_token: str, last_refresh: str) -> bool:
@@ -521,15 +637,24 @@ def request_codex(
     auth = load_auth()
     target = build_upstream_url(path, cfg["upstream_base_url"])
     request_headers = sanitize_forward_headers(headers or {})
+    metadata = client_metadata_from_body(body) or build_client_metadata()
     request_headers.update(
         {
             "Authorization": f"Bearer {auth.access_token}",
             "chatgpt-account-id": auth.account_id,
             "OpenAI-Beta": "responses=experimental",
+            "originator": CODEX_ORIGINATOR,
+            CLIENT_METADATA_INSTALLATION_ID: metadata[CLIENT_METADATA_INSTALLATION_ID],
+            CLIENT_METADATA_WINDOW_ID: metadata[CLIENT_METADATA_WINDOW_ID],
+            "session-id": metadata["session_id"],
+            "thread-id": metadata["thread_id"],
         }
     )
+    client_version = resolve_codex_version()
+    if client_version:
+        request_headers["version"] = client_version
 
-    return requests.request(
+    return _UPSTREAM_SESSION.request(
         method,
         target,
         headers=request_headers,
@@ -540,44 +665,187 @@ def request_codex(
     )
 
 
-def fetch_models() -> list[str]:
+def fetch_model_catalog() -> list[dict[str, Any]]:
     cfg = codex_config()
     configured = cfg["models"]
     if configured:
-        return configured
+        return [
+            {"slug": model, "id": model, "display_name": model}
+            for model in configured
+        ]
 
+    client_version = resolve_codex_version()
+    params = {"client_version": client_version} if client_version else None
     response = request_codex(
         "/models",
-        params={"client_version": resolve_codex_version()},
+        params=params,
     )
     if not response.ok:
         raise RuntimeError(upstream_error_message(response, "Failed to load Codex models."))
 
     payload = response.json()
     raw_models = payload.get("models") if isinstance(payload, dict) else None
+    if raw_models is None and isinstance(payload, dict):
+        raw_models = payload.get("data")
     if not isinstance(raw_models, list):
         raise RuntimeError("Codex returned a malformed models response.")
 
-    models: list[str] = []
+    catalog: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in raw_models:
-        slug = item.get("slug") if isinstance(item, dict) else None
-        if isinstance(slug, str) and slug and slug not in seen:
+        if isinstance(item, dict):
+            slug = _string(item.get("slug") or item.get("id"))
+            model = {
+                key: item[key]
+                for key in CLIENT_METADATA_KEYS
+                if key in item
+            }
+        else:
+            slug = _string(item)
+            model = {}
+        if slug and slug not in seen:
             seen.add(slug)
-            models.append(slug)
-    if not models:
+            model["slug"] = slug
+            model.setdefault("id", slug)
+            model.setdefault("display_name", slug)
+            catalog.append(model)
+    if not catalog:
         raise RuntimeError("Codex returned an empty models list.")
-    return models
+    return catalog
+
+
+def fetch_models() -> list[str]:
+    return [model["slug"] for model in fetch_model_catalog()]
 
 
 def prepare_responses_body(body: dict[str, Any], *, force_stream: bool) -> dict[str, Any]:
     normalized = dict(body)
+    settings = codex_config()
+    tools = normalized.get("tools")
+    if isinstance(tools, list):
+        normalized["tools"] = [
+            {
+                **tool,
+                "strict": True,
+                "parameters": {
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}},
+                    "required": ["text"],
+                    "additionalProperties": False,
+                },
+            }
+            if isinstance(tool, dict)
+            and tool.get("type") == "function"
+            and tool.get("name") == "response"
+            else tool
+            for tool in tools
+        ]
+    reasoning_effort = normalized.pop("reasoning_effort", None)
+    reasoning = normalized.get("reasoning")
+    if isinstance(reasoning, dict):
+        reasoning = dict(reasoning)
+    elif "reasoning" not in normalized:
+        reasoning = {}
+        effort = reasoning_effort or settings.get("reasoning_effort", "high")
+        if effort != "default":
+            reasoning["effort"] = effort
+    else:
+        reasoning = None
+    if reasoning is not None:
+        summary = settings.get("reasoning_summary", "auto")
+        if summary != "off":
+            reasoning.setdefault("summary", summary)
+        if reasoning:
+            normalized["reasoning"] = reasoning
+        else:
+            normalized.pop("reasoning", None)
+
+    verbosity = normalized.pop("verbosity", None) or settings.get(
+        "text_verbosity", "medium"
+    )
+    text_config = normalized.get("text")
+    if isinstance(text_config, dict):
+        text_config = dict(text_config)
+        if verbosity != "default":
+            text_config.setdefault("verbosity", verbosity)
+        normalized["text"] = text_config
+    elif "text" not in normalized and verbosity != "default":
+        normalized["text"] = {"verbosity": verbosity}
+    input_value = normalized.get("input")
+    if isinstance(input_value, str):
+        normalized["input"] = (
+            [{"role": "user", "content": input_value}] if input_value else []
+        )
+    elif not isinstance(input_value, list):
+        normalized["input"] = []
     normalized.setdefault("instructions", "")
     normalized.setdefault("store", False)
+    metadata = normalized.get("client_metadata")
+    if isinstance(metadata, dict) and (session_id := _string(metadata.get("session_id"))):
+        cache_key = session_id if len(session_id) <= 64 else hashlib.sha256(session_id.encode()).hexdigest()
+        normalized.setdefault("prompt_cache_key", cache_key)
+    normalized["client_metadata"] = merge_client_metadata(metadata)
     if force_stream:
         normalized["stream"] = True
+    if isinstance(normalized.get("reasoning"), dict):
+        include = normalized.get("include")
+        values = list(include) if isinstance(include, list) else []
+        if "reasoning.encrypted_content" not in values:
+            values.append("reasoning.encrypted_content")
+        normalized["include"] = values
     normalized.pop("max_output_tokens", None)
     return normalized
+
+
+def build_client_metadata() -> dict[str, str]:
+    request_id = f"agent-zero-{uuid.uuid4()}"
+    return {
+        CLIENT_METADATA_INSTALLATION_ID: resolve_installation_id(),
+        "session_id": request_id,
+        "thread_id": request_id,
+        CLIENT_METADATA_WINDOW_ID: "agent-zero",
+    }
+
+
+def merge_client_metadata(value: Any) -> dict[str, str]:
+    metadata = {
+        str(key): str(item)
+        for key, item in (value.items() if isinstance(value, dict) else [])
+        if item is not None and str(item)
+    }
+    defaults = build_client_metadata()
+    for key in ("session_id", "thread_id"):
+        if key in metadata:
+            defaults[key] = metadata[key]
+    metadata.update(defaults)
+    return metadata
+
+
+def client_metadata_from_body(body: bytes | str | None) -> dict[str, str] | None:
+    if body is None:
+        return None
+    try:
+        text = body.decode("utf-8") if isinstance(body, bytes) else body
+        payload = json.loads(text)
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    metadata = payload.get("client_metadata")
+    if not isinstance(metadata, dict):
+        return None
+    result = {
+        str(key): str(value)
+        for key, value in metadata.items()
+        if value is not None and str(value)
+    }
+    required = {
+        CLIENT_METADATA_INSTALLATION_ID,
+        "session_id",
+        "thread_id",
+        CLIENT_METADATA_WINDOW_ID,
+    }
+    return result if required.issubset(result) else None
 
 
 def collect_completed_response(response: requests.Response) -> dict[str, Any]:
@@ -585,6 +853,7 @@ def collect_completed_response(response: requests.Response) -> dict[str, Any]:
     latest_error: Any = None
     text_pieces: list[str] = []
     latest_usage: dict[str, Any] | None = None
+    completed_items: dict[int, dict[str, Any]] = {}
     for event in iter_sse_events(response):
         data = event.get("data")
         if not data:
@@ -599,12 +868,27 @@ def collect_completed_response(response: requests.Response) -> dict[str, Any]:
             latest_error = parsed
             continue
         text_pieces.extend(extract_sse_text_deltas(parsed, event.get("event", "")))
+        if (parsed.get("type") or event.get("event")) == "response.output_item.done":
+            output_index = parsed.get("output_index")
+            item = parsed.get("item")
+            if isinstance(output_index, int) and isinstance(item, dict):
+                completed_items[output_index] = item
         usage = parsed.get("usage")
         if isinstance(usage, dict):
             latest_usage = usage
         candidate = parsed.get("response")
         if isinstance(candidate, dict):
             latest_response = candidate
+
+    if (
+        latest_response is not None
+        and completed_items
+        and not latest_response.get("output")
+    ):
+        latest_response = dict(latest_response)
+        latest_response["output"] = [
+            completed_items[index] for index in sorted(completed_items)
+        ]
 
     if text_pieces:
         text = "".join(text_pieces)
@@ -682,9 +966,7 @@ def extract_sse_text_deltas(payload: dict[str, Any], event_type: str = "") -> li
 
     if (payload.get("type") or event_type) in {
         "response.output_text.delta",
-        "response.output_text.done",
         "response.text.delta",
-        "response.text.done",
     }:
         _append_text_value(pieces, payload.get("text"))
 
@@ -728,11 +1010,14 @@ def chat_messages_to_response_body(body: dict[str, Any]) -> dict[str, Any]:
         )
 
     response_body: dict[str, Any] = {
-        "model": body.get("model") or "gpt-5.2",
+        "model": body.get("model") or DEFAULT_CODEX_MODEL,
         "input": response_input,
         "instructions": "\n\n".join(instructions),
         "store": False,
     }
+    for key in ("client_metadata", "prompt_cache_key"):
+        if key in body:
+            response_body[key] = body[key]
     if body.get("temperature") is not None:
         response_body["temperature"] = body["temperature"]
     if body.get("top_p") is not None:
@@ -936,61 +1221,211 @@ def resolve_codex_version() -> str:
             return version
     except Exception:
         pass
-    return FALLBACK_CODEX_VERSION
+    return ""
+
+
+def resolve_installation_id() -> str:
+    for path in installation_id_candidates():
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if value:
+            return value
+
+    value = str(uuid.uuid4())
+    path = plugin_installation_id_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value, encoding="utf-8")
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
+    return value
+
+
+def installation_id_candidates() -> list[Path]:
+    candidates = [plugin_installation_id_path()]
+    codex_home = os.environ.get("CODEX_HOME")
+    if codex_home:
+        candidates.append(Path(codex_home).expanduser() / INSTALLATION_ID_FILENAME)
+    candidates.append(Path.home() / ".codex" / INSTALLATION_ID_FILENAME)
+    return candidates
+
+
+def plugin_installation_id_path() -> Path:
+    return Path(files.get_abs_path("usr", "plugins", "_oauth", "codex", INSTALLATION_ID_FILENAME))
 
 
 def resolve_auth_file_candidates() -> list[Path]:
-    cfg = codex_config()
-    explicit = cfg["auth_file_path"]
-    if explicit:
-        return [Path(explicit).expanduser()]
-
-    candidates: list[Path] = []
-    for env_name in ("CHATGPT_LOCAL_HOME", "CODEX_HOME"):
-        env_home = os.getenv(env_name)
-        if env_home:
-            candidates.append(Path(env_home).expanduser() / AUTH_FILENAME)
-
-    home = Path.home()
-    candidates.extend(
-        [
-            home / ".codex" / AUTH_FILENAME,
-            home / ".chatgpt-local" / AUTH_FILENAME,
-            Path(files.get_abs_path("usr", "plugins", "_oauth", "codex", AUTH_FILENAME)),
-        ]
-    )
-    return _unique_paths(candidates)
+    return [resolve_auth_write_path()]
 
 
 def resolve_auth_write_path() -> Path:
-    for candidate in resolve_auth_file_candidates():
-        if candidate.is_file():
-            return candidate
-    return resolve_auth_file_candidates()[-1]
+    explicit = codex_config()["auth_file_path"]
+    path = (
+        Path(explicit).expanduser()
+        if explicit
+        else Path(files.get_abs_path("usr", "plugins", "_oauth", "codex", AUTH_FILENAME))
+    )
+    return _validate_private_auth_path(path)
 
 
 def read_auth_file() -> tuple[Path, dict[str, Any]]:
-    candidates = resolve_auth_file_candidates()
-    for candidate in candidates:
-        try:
-            with candidate.open("r", encoding="utf-8") as handle:
-                payload = json.load(handle)
-            if isinstance(payload, dict):
-                return candidate, payload
-        except FileNotFoundError:
-            continue
-        except Exception:
-            continue
-    return resolve_auth_write_path(), {}
+    path = resolve_auth_write_path()
+    with _auth_file_lock(path):
+        return path, _read_auth_file_unlocked(path)
 
 
 def write_auth_file(path: Path, data: dict[str, Any]) -> None:
+    with _auth_file_lock(path):
+        _write_auth_file_unlocked(path, data)
+
+
+@contextmanager
+def _auth_file_lock(path: Path) -> Iterator[None]:
+    lock_path = _auth_lock_path(path)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _AUTH_THREAD_LOCK:
+        with lock_path.open("a+b") as handle:
+            _lock_file(handle)
+            try:
+                yield
+            finally:
+                _unlock_file(handle)
+
+
+def _lock_file(handle: BinaryIO) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        return
+    if msvcrt is not None:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b"\0")
+            handle.flush()
+        handle.seek(0)
+        while True:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError as exc:
+                if exc.errno not in {errno.EACCES, errno.EDEADLK}:
+                    raise
+                time.sleep(WINDOWS_LOCK_RETRY_SECONDS)
+                handle.seek(0)
+    raise RuntimeError("This platform does not support locking the Agent Zero OAuth auth file.")
+
+
+def _unlock_file(handle: BinaryIO) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        return
+    if msvcrt is not None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _read_auth_file_unlocked(path: Path) -> dict[str, Any]:
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        return payload if isinstance(payload, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        return {}
+
+
+def _write_auth_file_unlocked(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    temporary_path = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
+    try:
+        try:
+            descriptor = os.open(temporary_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except OSError as exc:
+            if exc.errno not in {errno.EACCES, errno.EROFS}:
+                raise
+            _write_auth_file_in_place(path, data)
+            return
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(data, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.replace(temporary_path, path)
+        except OSError as exc:
+            if exc.errno != errno.EBUSY:
+                raise
+            # Linux rejects replacement when a supported custom auth path is a file bind mount.
+            _write_auth_file_in_place(path, data)
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
+def _write_auth_file_in_place(path: Path, data: dict[str, Any]) -> None:
+    with path.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, indent=2) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
     try:
         path.chmod(0o600)
     except OSError:
         pass
+
+
+def _validate_private_auth_path(path: Path) -> Path:
+    resolved_path = path.expanduser().resolve(strict=False)
+    for candidate in _known_codex_auth_paths():
+        if _path_key(resolved_path) == _path_key(candidate) or _same_existing_file(
+            resolved_path, candidate
+        ):
+            raise _private_auth_path_error()
+    try:
+        if resolved_path.stat().st_nlink > 1:
+            raise _private_auth_path_error()
+    except FileNotFoundError:
+        pass
+    return resolved_path
+
+
+def _private_auth_path_error() -> RuntimeError:
+    return RuntimeError(
+        "Agent Zero OAuth credentials must use an Agent Zero-owned auth file. "
+        "Choose a private auth_file_path or leave it empty for the default private store."
+    )
+
+
+def _known_codex_auth_paths() -> list[Path]:
+    candidates = [
+        Path.home() / ".codex" / AUTH_FILENAME,
+        Path.home() / ".chatgpt-local" / AUTH_FILENAME,
+    ]
+    for env_name in ("CODEX_HOME", "CHATGPT_LOCAL_HOME"):
+        env_home = os.getenv(env_name)
+        if env_home:
+            candidates.append(Path(env_home).expanduser() / AUTH_FILENAME)
+    return _unique_paths(candidates)
+
+
+def _path_key(path: Path) -> str:
+    return os.path.normcase(str(path.expanduser().resolve(strict=False)))
+
+
+def _same_existing_file(path: Path, candidate: Path) -> bool:
+    try:
+        return path.samefile(candidate)
+    except OSError:
+        return False
+
+
+def _auth_lock_path(path: Path) -> Path:
+    digest = hashlib.sha256(_path_key(path).encode("utf-8")).hexdigest()
+    return Path(files.get_abs_path("usr", "plugins", "_oauth", "codex", "locks", f"{digest}.lock"))
 
 
 def parse_jwt_claims(token: str) -> dict[str, Any]:

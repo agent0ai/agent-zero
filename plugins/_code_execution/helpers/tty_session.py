@@ -1,14 +1,23 @@
-import asyncio, os, sys, platform, errno
+import asyncio, os, sys, platform, errno, signal
 
 _IS_WIN = platform.system() == "Windows"
 if _IS_WIN:
     import winpty  # pip install pywinpty # type: ignore
     import msvcrt
 
+_CLOSE_TIMEOUT_SECONDS = 2
+
+
+def _reconfigure_stream_errors(stream) -> None:
+    reconfigure = getattr(stream, "reconfigure", None)
+    if not callable(reconfigure):
+        return
+    reconfigure(errors="replace")
+
 
 #  Make stdin / stdout tolerant to broken UTF-8 so input() never aborts
-sys.stdin.reconfigure(errors="replace")  # type: ignore
-sys.stdout.reconfigure(errors="replace")  # type: ignore
+_reconfigure_stream_errors(sys.stdin)
+_reconfigure_stream_errors(sys.stdout)
 
 
 # ──────────────────────────── PUBLIC CLASS ────────────────────────────
@@ -28,15 +37,11 @@ class TTYSession:
         self._pty_master_ref = None
 
     def __del__(self):
-        # Simple cleanup on object destruction
-        import nest_asyncio
-
-        nest_asyncio.apply()
-        if hasattr(self, "close"):
-            try:
-                asyncio.run(self.close())
-            except Exception:
-                pass
+        # Explicit close owns async cleanup; destruction must not reenter the loop.
+        try:
+            self.kill()
+        except Exception:
+            pass
 
     # ── user-facing coroutines ────────────────────────────────────────
     async def start(self):
@@ -70,21 +75,44 @@ class TTYSession:
 
         # Terminate the process if it exists
         if self._proc:
+            if getattr(self._proc, "returncode", None) is None:
+                self._signal_process()
             try:
-                if getattr(self._proc, "returncode", None) is None:
-                    self._proc.terminate()
-            except ProcessLookupError:
-                pass
-            except Exception:
-                pass
-            try:
-                await self._proc.wait()
+                await asyncio.wait_for(self._proc.wait(), _CLOSE_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                self._signal_process(force=True)
+                try:
+                    await asyncio.wait_for(self._proc.wait(), _CLOSE_TIMEOUT_SECONDS)
+                except Exception:
+                    pass
             except Exception:
                 pass
 
         self._release_pty_master()
         self._proc = None
         self._pump_task = None
+
+    def _signal_process(self, force=False):
+        if self._proc is None:
+            return
+        try:
+            if _IS_WIN:
+                if force:
+                    self._proc.kill()
+                else:
+                    self._proc.terminate()
+                return
+            os.killpg(self._proc.pid, signal.SIGKILL if force else signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except Exception:
+            try:
+                if force:
+                    self._proc.kill()
+                else:
+                    self._proc.terminate()
+            except Exception:
+                pass
 
     def _release_pty_master(self):
         """Release the POSIX PTY master exactly once.
@@ -130,6 +158,12 @@ class TTYSession:
         try:
             self._proc.stdin.write(data)  # type: ignore
             await self._proc.stdin.drain()  # type: ignore
+        except asyncio.CancelledError:
+            # Discard only an incomplete POSIX command, not a fully drained send.
+            if not _IS_WIN and self._proc and self._proc.stdin._buffer:
+                self.kill()
+                self._proc.stdin._buffer.clear()
+            raise
         except OSError as e:
             if e.errno in (errno.EBADF, errno.EIO, errno.EINVAL):
                 self._release_pty_master()
@@ -143,6 +177,16 @@ class TTYSession:
         if self._proc is None:
             raise RuntimeError("TTYSpawn is not started")
         return await self._proc.wait()
+
+    def is_terminated(self) -> bool:
+        """Return whether the managed shell process has exited."""
+        return self._proc is None or getattr(self._proc, "returncode", None) is not None
+
+    def get_exit_code(self) -> int | None:
+        """Return the managed shell exit code when it is already available."""
+        if self._proc is None:
+            return None
+        return getattr(self._proc, "returncode", None)
 
     def kill(self):
         """Force-kill the running child process.
@@ -159,11 +203,7 @@ class TTYSession:
 
         # Only attempt to kill if the process is still running
         if getattr(self._proc, "returncode", None) is None:
-            try:
-                self._proc.kill()
-            except ProcessLookupError:
-                # Child already gone – treat as successfully killed
-                pass
+            self._signal_process(force=True)
         self._release_pty_master()
 
     async def read(self, timeout=None):
@@ -219,6 +259,7 @@ async def _spawn_posix_pty(cmd, cwd, env, echo):
     import pty, asyncio, os, termios
 
     master, slave = pty.openpty()
+    os.set_blocking(master, False)
 
     # ── Disable ECHO on the slave side if requested ──
     if not echo:
@@ -234,6 +275,7 @@ async def _spawn_posix_pty(cmd, cwd, env, echo):
         cwd=cwd,
         env=env,
         close_fds=True,
+        start_new_session=True,
     )
     os.close(slave)
 
@@ -267,6 +309,8 @@ async def _spawn_posix_pty(cmd, cwd, env, echo):
             return
         try:
             data = os.read(cur, 1 << 16)
+        except BlockingIOError:
+            return
         except OSError as e:
             if e.errno != errno.EIO:  # EIO == EOF on some systems
                 raise
@@ -280,14 +324,30 @@ async def _spawn_posix_pty(cmd, cwd, env, echo):
     loop.add_reader(master, _on_data)
 
     class _Stdin:
+        def __init__(self):
+            self._buffer = bytearray()
+
         def write(self, d):
-            cur = master_ref.get("fd")
-            if cur is None:
+            if master_ref.get("fd") is None:
                 raise OSError(errno.EBADF, "PTY master closed")
-            os.write(cur, d)
+            self._buffer.extend(d)
 
         async def drain(self):
-            await asyncio.sleep(0)
+            try:
+                while self._buffer:
+                    cur = master_ref.get("fd")
+                    if cur is None:
+                        raise OSError(errno.EBADF, "PTY master closed")
+                    try:
+                        written = os.write(cur, self._buffer[:65536])
+                    except BlockingIOError:
+                        await asyncio.sleep(0.01)
+                    else:
+                        del self._buffer[:written]
+                        await asyncio.sleep(0)
+            except Exception:
+                self._buffer.clear()
+                raise
 
     proc.stdin = _Stdin()  # type: ignore
     proc.stdout = reader
@@ -359,7 +419,7 @@ async def _spawn_winpty(cmd, cwd, env, echo):
 
         def kill(self):
             if child.isalive():
-                child.kill()
+                child.kill(signal.SIGTERM)
 
     return _Proc()
 

@@ -4,24 +4,39 @@ const OVERRIDE_REVISION_KEY = "_model_config_override_revision";
 
 let lastContextId = "";
 let lastRevision = null;
+let lastScopeKey = "";
 
-export default async function refreshSwitcherOnOverrideRevision(ctx) {
+export default function refreshSwitcherOnOverrideRevision(ctx) {
   const snapshot = ctx?.snapshot;
   const contextId = String(snapshot?.context || "");
 
   if (!contextId) {
     lastContextId = "";
     lastRevision = null;
+    lastScopeKey = "";
     return;
   }
 
   const contexts = Array.isArray(snapshot?.contexts) ? snapshot.contexts : [];
   const activeContext = contexts.find(item => item?.id === contextId) || null;
   const revision = activeContext?.[OVERRIDE_REVISION_KEY] || null;
+  const project = activeContext?.project;
+  const projectName = typeof project === "object" ? project?.name || "" : project || "";
+  const scopeKey = JSON.stringify([
+    String(projectName),
+    String(activeContext?.agent_profile || ""),
+  ]);
+  const scopeChanged = contextId !== lastContextId || scopeKey !== lastScopeKey;
 
-  if (contextId === lastContextId && revision === lastRevision) return;
+  if (
+    contextId === lastContextId
+    && revision === lastRevision
+    && scopeKey === lastScopeKey
+  ) return;
 
   lastContextId = contextId;
   lastRevision = revision;
-  await modelConfigStore.refreshSwitcher(contextId);
+  lastScopeKey = scopeKey;
+  if (scopeChanged) void modelConfigStore.loadAgentProfiles(true);
+  void modelConfigStore.refreshSwitcher(contextId);
 }

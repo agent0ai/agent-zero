@@ -14,13 +14,13 @@
 
       <!-- Loading state -->
       <div x-show="$store.settings.isLoading && !$store.settings.settings" class="settings-loading">
-        <span class="material-symbols-outlined spinning">progress_activity</span>
+        <x-icon class="spinning" name="progress_activity"></x-icon>
         <span>Loading settings...</span>
       </div>
 
       <!-- Error state -->
       <div x-show="$store.settings.error && !$store.settings.settings" class="settings-error">
-        <span class="material-symbols-outlined">error</span>
+        <x-icon name="error"></x-icon>
         <span x-text="$store.settings.error"></span>
         <button class="btn btn-retry" @click="$store.settings.onOpen()">Retry</button>
       </div>
@@ -29,33 +29,70 @@
       <div x-show="$store.settings.settings" class="settings-content">
         <!-- Tab Navigation -->
         <aside class="settings-tabs-container" aria-label="Settings categories">
-          <div class="settings-tabs no-scrollbar" role="tablist" aria-orientation="vertical">
+          <select class="settings-mobile-nav"
+                  aria-label="Settings section"
+                  @change="$store.settings.scrollToSection($event.target.value, null, 'instant')">
             <template x-for="item in $store.settings.navItems" :key="item.id">
+              <optgroup :label="item.label">
+                <template x-for="section in item.sections" :key="section.id">
+                  <option :value="section.id"
+                          :selected="$store.settings.activeSection === section.id"
+                          x-text="section.label"></option>
+                </template>
+              </optgroup>
+            </template>
+          </select>
+          <div class="settings-search" role="search">
+            <x-icon aria-hidden="true" name="search"></x-icon>
+            <input
+              type="search"
+              x-model.debounce.100ms="$store.settings.searchQuery"
+              @keydown.enter.prevent="$store.settings.openFirstSearchResult()"
+              placeholder="Search"
+              aria-label="Search settings"
+              autocomplete="off"
+            />
+            <button
+              type="button"
+              class="settings-search-clear"
+              x-show="$store.settings.hasSearchQuery"
+              @click="$store.settings.clearSearch()"
+              aria-label="Clear search"
+            >
+              <x-icon aria-hidden="true" name="close"></x-icon>
+            </button>
+          </div>
+
+          <div class="settings-tabs no-scrollbar" role="tablist" aria-orientation="vertical">
+            <template x-for="item in $store.settings.filteredNavItems" :key="item.id">
               <div class="settings-nav-group"
-                   :class="{'settings-nav-group-active': $store.settings.activeTab === item.id}">
+                   :class="{
+                     'settings-nav-group-active': $store.settings.activeTab === item.id,
+                     'settings-nav-group-open': $store.settings.isNavGroupExpanded(item.id)
+                   }">
                 <button type="button"
                         class="settings-tab settings-parent-tab"
                         role="tab"
                         :aria-selected="$store.settings.activeTab === item.id"
-                        :aria-expanded="$store.settings.activeTab === item.id"
+                        :aria-expanded="$store.settings.isNavGroupExpanded(item.id)"
                         :class="{
                           'active': $store.settings.activeTab === item.id,
                           'settings-tab-attention': $store.settings.navItemHasAttention(item)
                         }"
-                        @click="$store.settings.enterTab(item.id)">
-                  <span class="material-symbols-outlined" aria-hidden="true" x-text="item.icon"></span>
+                        @click="$store.settings.toggleNavGroup(item.id)">
+                  <x-icon aria-hidden="true" :name="item.icon"></x-icon>
                   <span class="settings-tab-label" x-text="item.label"></span>
                   <span class="settings-tab-meta">
                     <span class="settings-attention-dot"
                           x-show="$store.settings.navItemHasAttention(item)"
                           aria-hidden="true"></span>
-                    <span class="material-symbols-outlined settings-tab-chevron"
-                          aria-hidden="true">expand_more</span>
+                    <x-icon class="settings-tab-chevron"
+                          aria-hidden="true" name="expand_more"></x-icon>
                   </span>
                 </button>
 
                 <div class="settings-section-list"
-                     x-show="$store.settings.activeTab === item.id"
+                     x-show="$store.settings.isNavGroupExpanded(item.id)"
                      x-transition.opacity.duration.120ms>
                   <template x-for="section in item.sections" :key="section.id">
                     <a class="settings-section-link"
@@ -66,7 +103,7 @@
                        :aria-current="$store.settings.activeSection === section.id ? 'true' : null"
                        :href="`#${section.id}`"
                        @click="$store.settings.scrollToSection(section.id, $event)">
-                      <span class="material-symbols-outlined" aria-hidden="true" x-text="section.icon"></span>
+                      <x-icon aria-hidden="true" :name="section.icon"></x-icon>
                       <span class="settings-tab-label" x-text="section.label"></span>
                       <span class="settings-attention-dot"
                             x-show="$store.settings.sectionItemHasAttention(section)"
@@ -76,6 +113,9 @@
                 </div>
               </div>
             </template>
+            <div class="settings-search-empty" x-show="$store.settings.hasSearchQuery && !$store.settings.filteredNavItems.length">
+              No settings found
+            </div>
           </div>
         </aside>
 
@@ -99,6 +139,11 @@
           <div class="settings-tab-panel" data-settings-tab="users" x-show="$store.settings.activeTab === 'users'">
             <x-component path="settings/admin/admin-users.html"></x-component>
           </div>
+          <div class="settings-tab-panel" data-settings-tab="file-browser" x-show="$store.settings.activeTab === 'file-browser'">
+            <template x-if="$store.settings.activeTab === 'file-browser' && $store.settings.settings">
+              <x-component path="settings/file-browser/file-browser-settings.html"></x-component>
+            </template>
+          </div>
           <div class="settings-tab-panel" data-settings-tab="skills" x-show="$store.settings.activeTab === 'skills'">
             <x-component path="settings/skills/skills-settings.html"></x-component>
           </div>
@@ -109,7 +154,7 @@
       <div class="modal-footer" data-modal-footer x-show="$store.settings.settings">
         <button class="btn btn-ok" 
             @click="$store.settings.saveAndClose()"
-            :disabled="$store.settings?.isLoading">
+            :disabled="!!($store.settings?.isLoading || $store.fileBrowser?.savingTextLimit)">
         Save
         </button>
         <button class="btn btn-cancel" 

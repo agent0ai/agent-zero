@@ -35,13 +35,19 @@
               </li>
               <li>
                 <a href="#section-locale">
-                  <span class="material-symbols-outlined" aria-hidden="true">language</span>
+                  <x-icon aria-hidden="true" name="language"></x-icon>
                   <span>Locale</span>
                 </a>
               </li>
               <li>
+                <a href="#section-interface">
+                  <x-icon aria-hidden="true" name="dashboard_customize"></x-icon>
+                  <span>Interface</span>
+                </a>
+              </li>
+              <li>
                 <a href="#section-agent-plugins">
-                  <span class="material-symbols-outlined" aria-hidden="true">extension</span>
+                  <x-icon aria-hidden="true" name="extension"></x-icon>
                   <span>Plugins</span>
                 </a>
               </li>
@@ -66,6 +72,10 @@
 
           <div id="section-locale" class="section">
             <x-component path="settings/agent/locale.html"></x-component>
+          </div>
+
+          <div id="section-interface" class="section">
+            <x-component path="settings/agent/interface.html"></x-component>
           </div>
 
           <!-- Plugin settings subsection: shows plugins tagged with "agent" -->

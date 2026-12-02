@@ -11,9 +11,8 @@ from aiogram.enums import ParseMode
 from aiogram.types import Message as TgMessage, CallbackQuery
 
 from agent import AgentContext, UserMessage
-from helpers import plugins, files, projects
+from helpers import files, projects, subagents
 from helpers import message_queue as mq
-from helpers import integration_commands
 from helpers.notification import NotificationManager, NotificationType, NotificationPriority
 from helpers.persist_chat import save_tmp_chat
 from helpers.print_style import PrintStyle
@@ -21,14 +20,16 @@ from helpers.errors import format_error
 from initialize import initialize_agent
 
 from plugins._telegram_integration.helpers import telegram_client as tc
+from plugins._telegram_integration.helpers import command_ui
+from plugins._telegram_integration.helpers import slash_commands
+from plugins._telegram_integration.helpers import scopes
 from plugins._telegram_integration.helpers.bot_manager import get_bot
 from plugins._telegram_integration.helpers.constants import (
-    PLUGIN_NAME,
     DOWNLOAD_FOLDER,
     STATE_FILE,
     CTX_TG_BOT,
-    CTX_TG_BOT_CFG,
     CTX_TG_CHAT_ID,
+    CTX_TG_CHAT_TYPE,
     CTX_TG_USER_ID,
     CTX_TG_USERNAME,
     CTX_TG_TYPING_STOP,
@@ -62,16 +63,13 @@ def _map_key(bot_name: str, user_id: int, chat_id: int) -> str:
     return f"{bot_name}:{user_id}:{chat_id}"
 
 
-def cleanup_old_attachments():
+def cleanup_old_attachments(bots_cfg: dict):
     """Remove downloaded attachment files older than per-bot max age. 0 = keep forever."""
-    config = plugins.get_plugin_config(PLUGIN_NAME) or {}
-    bots_cfg = config.get("bots") or []
     total_removed = 0
     upload_dir = files.get_abs_path(DOWNLOAD_FOLDER)
     if not os.path.isdir(upload_dir):
         return
-    for bot_cfg in bots_cfg:
-        bot_name = bot_cfg.get("name", "")
+    for bot_name, bot_cfg in bots_cfg.items():
         if not bot_name:
             continue
         max_age_hours = bot_cfg.get("attachment_max_age_hours", 0)
@@ -94,11 +92,8 @@ def cleanup_old_attachments():
 
 # Access control
 
-def _is_allowed(bot_cfg: dict, user_id: int, username: str | None) -> bool:
-    allowed = bot_cfg.get("allowed_users") or []
-    if not allowed:
-        return True  # empty = allow all
-    for entry in allowed:
+def _matches_users(entries, user_id: int, username: str | None) -> bool:
+    for entry in entries or []:
         entry_str = str(entry).strip()
         if entry_str.startswith("@"):
             if username and f"@{username}" == entry_str:
@@ -111,6 +106,16 @@ def _is_allowed(bot_cfg: dict, user_id: int, username: str | None) -> bool:
                 if username and entry_str.lower() == username.lower():
                     return True
     return False
+
+
+def _is_allowed(bot_cfg: dict, user_id: int, username: str | None) -> bool:
+    allowed = bot_cfg.get("allowed_users") or []
+    return not allowed or _matches_users(allowed, user_id, username)
+
+
+def _is_admin(bot_cfg: dict, user_id: int, username: str | None) -> bool:
+    """Administrative access is explicit; an empty list grants nobody access."""
+    return _matches_users(bot_cfg.get("admin_users"), user_id, username)
 
 
 def _get_project(bot_cfg: dict, user_id: int) -> str:
@@ -141,53 +146,13 @@ async def handle_start(message: TgMessage, bot_name: str, bot_cfg: dict):
         f"\U0001f44b Hello {user.first_name}! I'm connected to Agent Zero.\n\n"
         "Send me a message and I'll process it.\n"
         "Use /clear to reset the conversation.\n"
-        "Use /project, /config, or /send to control the current chat.",
+        "Use /project, /model, /agent, or /send to control the current chat.",
         parse_mode=None,
+        reply_to_message_id=message.message_id,
     )
 
     # Ensure a chat context exists
     await _get_or_create_context(bot_name, bot_cfg, message)
-
-
-async def handle_clear(message: TgMessage, bot_name: str, bot_cfg: dict):
-    """Handle /clear command — reset user's chat context."""
-    user = message.from_user
-    if not user:
-        return
-
-    if not _is_allowed(bot_cfg, user.id, user.username):
-        return
-
-    key = _map_key(bot_name, user.id, message.chat.id)
-
-    with _chat_map_lock:
-        state = _load_state()
-        ctx_id = state.get("chats", {}).get(key)
-        if ctx_id:
-            ctx = AgentContext.get(ctx_id)
-            if ctx:
-                ctx.reset()
-                PrintStyle.info(f"Telegram ({bot_name}): cleared chat for user {user.id}")
-
-    instance = get_bot(bot_name)
-    if instance:
-        await _send_with_temp_bot(
-            instance.bot.token, message.chat.id,
-            "Chat cleared. Send a new message to start fresh.",
-            parse_mode=None,
-        )
-
-    # Send notification
-    if bot_cfg.get("notify_messages", False):
-        username_str = f"@{user.username}" if user.username else str(user.id)
-        NotificationManager.send_notification(
-            type=NotificationType.INFO,
-            priority=NotificationPriority.NORMAL,
-            title="Telegram: chat cleared",
-            message=f"{username_str} cleared their chat via /clear",
-            display_time=5,
-            group="telegram",
-        )
 
 
 async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
@@ -212,26 +177,20 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
             parse_mode=None,
         )
         return
+    context.data[CTX_TG_CHAT_TYPE] = str(message.chat.type or "")
+    context.data[CTX_TG_REPLY_TO] = message.message_id
 
-    command_reply = integration_commands.try_handle_command(context, text)
-    if command_reply is not None:
-        await _send_with_temp_bot(instance.bot.token, message.chat.id, command_reply, parse_mode=None)
+    text = _normalize_bot_command(text, instance)
+    if text is None:
         return
-
-    # Start persistent typing indicator (thread-based, works across event loops)
-    typing_stop = _start_typing(instance.bot.token, message.chat.id)
-
-    # Store stop event so send_telegram_reply can cancel typing
-    context.data[CTX_TG_TYPING_STOP] = typing_stop
-
-    # In group chats, if user replied to the bot's message, reply to the user's message
-    reply_to_id = None
-    if message.chat.type != "private" and instance.bot_info:
-        if (message.reply_to_message
-                and message.reply_to_message.from_user
-                and message.reply_to_message.from_user.id == instance.bot_info.id):
-            reply_to_id = message.message_id
-    context.data[CTX_TG_REPLY_TO] = reply_to_id
+    text = await slash_commands.handle(
+        context, instance.bot.token, message.chat.id, message.message_id, text,
+        is_admin=_is_admin(bot_cfg, user.id, user.username),
+    )
+    if text is None:
+        return
+    if not scopes.context_config(context):
+        return
 
     # Use temp bot for downloads (cross-event-loop safe)
     async with _temp_bot(instance.bot.token) as dl_bot:
@@ -244,6 +203,24 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
         sender=_format_user(user),
         body=text,
     )
+
+    if context.is_running():
+        item = mq.add(context, user_msg, attachments)
+        save_tmp_chat(context)
+        await _send_with_temp_bot(
+            instance.bot.token,
+            message.chat.id,
+            f"Queued message #{item.get('seq', len(mq.get_queue(context)))}. Use /send to flush queued work, or /steer <message> to interrupt the active run.",
+            parse_mode=None,
+            reply_to_message_id=message.message_id,
+        )
+        return
+
+    # Start persistent typing indicator (thread-based, works across event loops)
+    typing_stop = _start_typing(instance.bot.token, message.chat.id)
+
+    # Store stop event so send_telegram_reply can cancel typing
+    context.data[CTX_TG_TYPING_STOP] = typing_stop
 
     msg_id = str(uuid.uuid4())
     mq.log_user_message(context, user_msg, attachments, message_id=msg_id, source=" (telegram)")
@@ -287,16 +264,54 @@ async def handle_callback_query(query: CallbackQuery, bot_name: str, bot_cfg: di
         return
 
     context = await _get_or_create_context_from_user(
-        bot_name, bot_cfg, user.id, user.username, query.message.chat.id,
+        bot_name, bot_cfg, user.id, user.username, query.message.chat.id, str(query.message.chat.type or ""),
     )
     if not context:
         return
+    context.data[CTX_TG_REPLY_TO] = query.message.message_id
 
-    command_reply = integration_commands.try_handle_command(context, text)
-    if command_reply is not None:
-        instance = get_bot(bot_name)
-        if instance:
-            await _send_with_temp_bot(instance.bot.token, query.message.chat.id, command_reply, parse_mode=None)
+    instance = get_bot(bot_name)
+    handled = False
+    if instance:
+        try:
+            handled, command_text = await slash_commands.handle_callback(
+                context, instance.bot.token, query.message.chat.id,
+                query.message.message_id, text,
+                is_admin=_is_admin(bot_cfg, user.id, user.username),
+            )
+            if handled:
+                if command_text is None:
+                    return
+                text = command_text
+            if await command_ui.handle_callback(
+                context,
+                instance.bot.token,
+                query.message.chat.id,
+                query.message.message_id,
+                text,
+            ):
+                return
+        except Exception as e:
+            PrintStyle.error(f"Telegram callback failed: {format_error(e)}")
+            if text.startswith(("tg:", "a0:")):
+                await slash_commands.reply(instance.bot.token, query.message.chat.id,
+                    query.message.message_id, f"Command failed: {e}")
+                return
+    if text.startswith(("tg:", "a0:")):
+        return
+
+    if instance and not handled:
+        text = _normalize_bot_command(text, instance)
+        if text is None:
+            return
+
+        text = await slash_commands.handle(context, instance.bot.token,
+            query.message.chat.id, query.message.message_id, text,
+            is_admin=_is_admin(bot_cfg, user.id, user.username))
+        if text is None:
+            return
+
+    if not scopes.context_config(context):
         return
 
     agent = context.agent0
@@ -307,6 +322,13 @@ async def handle_callback_query(query: CallbackQuery, bot_name: str, bot_cfg: di
     )
 
     msg_id = str(uuid.uuid4())
+    if context.is_running():
+        mq.add(context, user_msg, [])
+        save_tmp_chat(context)
+        if instance:
+            await slash_commands.reply(instance.bot.token, query.message.chat.id,
+                query.message.message_id, "Message queued. Use /send to flush it or /steer to intervene.")
+        return
     mq.log_user_message(context, user_msg, [], message_id=msg_id, source=" (telegram)")
     context.communicate(UserMessage(message=user_msg, id=msg_id))
     save_tmp_chat(context)
@@ -338,6 +360,15 @@ async def handle_new_members(message: TgMessage, bot_name: str, bot_cfg: dict):
 
 # Context management
 
+def get_bound_context(bot_name: str, user_id: int, chat_id: int):
+    ctx_id = _load_state().get("chats", {}).get(_map_key(bot_name, user_id, chat_id))
+    context = AgentContext.get(ctx_id) if ctx_id else None
+    if context and all(context.data.get(key) == value for key, value in (
+        (CTX_TG_BOT, bot_name), (CTX_TG_USER_ID, user_id), (CTX_TG_CHAT_ID, chat_id),
+    )):
+        return context
+    return None
+
 async def _get_or_create_context(
     bot_name: str,
     bot_cfg: dict,
@@ -347,7 +378,7 @@ async def _get_or_create_context(
     if not user:
         return None
     return await _get_or_create_context_from_user(
-        bot_name, bot_cfg, user.id, user.username, message.chat.id,
+        bot_name, bot_cfg, user.id, user.username, message.chat.id, str(message.chat.type or ""),
     )
 
 
@@ -357,37 +388,43 @@ async def _get_or_create_context_from_user(
     user_id: int,
     username: str | None,
     chat_id: int,
+    chat_type: str = "",
 ) -> AgentContext | None:
     key = _map_key(bot_name, user_id, chat_id)
 
     with _chat_map_lock:
         state = _load_state()
         chats = state.setdefault("chats", {})
-        ctx_id = chats.get(key)
-
         # Check if existing context is still alive
-        if ctx_id:
-            ctx = AgentContext.get(ctx_id)
-            if ctx:
-                return ctx
-            # Context was garbage collected, remove stale mapping
-            chats.pop(key, None)
+        ctx = get_bound_context(bot_name, user_id, chat_id)
+        if ctx:
+            ctx.data[CTX_TG_CHAT_TYPE] = chat_type or ctx.data.get(CTX_TG_CHAT_TYPE, "")
+            ctx.data[CTX_TG_USERNAME] = username or ""
+            scopes.remember_config(ctx, bot_cfg)
+            return ctx
+        chats.pop(key, None)
 
         # Create new context
         try:
-            config = initialize_agent()
+            project, profile = bot_cfg.get("_initial_scope", (_get_project(bot_cfg, user_id), ""))
+            if profile and profile not in subagents.get_available_agents_dict(project or None):
+                raise ValueError("The configured Telegram agent profile is unavailable in its project.")
+            config = initialize_agent(override_settings={"agent_profile": profile}) if profile else initialize_agent()
             display_name = f"@{username}" if username else str(user_id)
             ctx = AgentContext(config, name=f"Telegram: {display_name}")
 
             ctx.data[CTX_TG_BOT] = bot_name
-            ctx.data[CTX_TG_BOT_CFG] = bot_cfg
+            scopes.remember_config(ctx, bot_cfg)
             ctx.data[CTX_TG_CHAT_ID] = chat_id
+            ctx.data[CTX_TG_CHAT_TYPE] = chat_type
             ctx.data[CTX_TG_USER_ID] = user_id
             ctx.data[CTX_TG_USERNAME] = username or ""
 
-            project = _get_project(bot_cfg, user_id)
             if project:
                 projects.activate_project(ctx.id, project)
+
+            if not scopes.context_config(ctx):
+                return None
 
             # Inherit model override from an existing context in the same project
             _inherit_model_override(ctx)
@@ -405,6 +442,18 @@ async def _get_or_create_context_from_user(
             return None
 
 # Message content extraction
+
+def _normalize_bot_command(text: str, instance) -> str | None:
+    """Remove this bot's command suffix; ignore commands addressed to other bots."""
+    import re
+
+    match = re.match(r"^(\s*/[^\s@]+)@([^\s]+)([\s\S]*)$", text)
+    if not match:
+        return text
+    username = getattr(instance.bot_info, "username", "") or ""
+    if match.group(2).casefold() != username.casefold():
+        return None
+    return match.group(1) + match.group(3)
 
 def _extract_message_content(message: TgMessage) -> str:
     parts = []
@@ -444,6 +493,7 @@ async def _download_attachments(bot, message: TgMessage, bot_name: str = "") -> 
     download_dir_ref = files.get_abs_path_dockerized(DOWNLOAD_FOLDER)
 
     async def _dl(file_id: str, filename: str) -> str | None:
+        filename = os.path.basename(filename.replace("\\", "/").replace("\0", "")) or "file"
         safe_name = f"{tg_prefix}{uuid.uuid4().hex[:8]}_{filename}"
         dest = os.path.join(download_dir, safe_name)
         result = await tc.download_file(bot, file_id, dest)
@@ -490,9 +540,9 @@ async def send_telegram_reply(
     if not bot_name:
         return "No Telegram bot configured on context"
 
-    instance = get_bot(bot_name)
+    instance = scopes.authorized_bot(context)
     if not instance:
-        return f"Bot '{bot_name}' not running"
+        return "Telegram delivery is disabled or no longer authorized for this chat"
 
     chat_id = context.data.get(CTX_TG_CHAT_ID)
     if not chat_id:
@@ -507,12 +557,22 @@ async def send_telegram_reply(
                     local_path = files.fix_dev_path(path)
                     if tc.is_image_file(local_path):
                         await tc.send_photo(reply_bot, chat_id, local_path, reply_to_message_id=reply_to)
+                    elif tc.is_voice_file(local_path):
+                        await tc.send_voice(reply_bot, chat_id, local_path, reply_to_message_id=reply_to)
+                    elif tc.is_audio_file(local_path):
+                        await tc.send_audio(reply_bot, chat_id, local_path, reply_to_message_id=reply_to)
+                    elif tc.is_video_file(local_path):
+                        await tc.send_video(reply_bot, chat_id, local_path, reply_to_message_id=reply_to)
                     else:
                         await tc.send_file(reply_bot, chat_id, local_path, reply_to_message_id=reply_to)
 
             if response_text:
                 html_text = tc.md_to_telegram_html(response_text)
-                if keyboard:
+                from plugins._telegram_integration.helpers import draft_stream
+
+                if await draft_stream.finalize_response(context, response_text, keyboard):
+                    pass
+                elif keyboard:
                     await tc.send_text_with_keyboard(reply_bot, chat_id, html_text, keyboard, reply_to_message_id=reply_to)
                 else:
                     await tc.send_text(reply_bot, chat_id, html_text, reply_to_message_id=reply_to)
@@ -537,10 +597,22 @@ async def _temp_bot(token: str, **kwargs):
             await bot.session.close()
 
 
-async def _send_with_temp_bot(token: str, chat_id: int, text: str, parse_mode: str | None = None):
+async def _send_with_temp_bot(
+    token: str,
+    chat_id: int,
+    text: str,
+    parse_mode: str | None = None,
+    reply_to_message_id: int | None = None,
+):
     """Send text using a temporary Bot to avoid cross-event-loop session issues."""
     async with _temp_bot(token) as bot:
-        await tc.send_text(bot, chat_id, text, parse_mode=parse_mode)
+        await tc.send_text(
+            bot,
+            chat_id,
+            text,
+            reply_to_message_id=reply_to_message_id,
+            parse_mode=parse_mode,
+        )
 
 
 def _start_typing(token: str, chat_id: int) -> threading.Event:

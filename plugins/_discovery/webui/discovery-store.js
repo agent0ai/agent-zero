@@ -1,6 +1,7 @@
 import { createStore } from "/js/AlpineStore.js";
 import { toastFrontendError } from "/components/notifications/notification-store.js";
 import { store as pluginListStore } from "/components/plugins/list/pluginListStore.js";
+import { store as pluginInstallStore } from "/plugins/_plugin_installer/webui/pluginInstallStore.js";
 import * as API from "/js/api.js";
 
 const STORAGE_KEY = "dismissed_discovery_cards";
@@ -47,6 +48,39 @@ const model = {
         .sort((left, right) => (right.priority || 0) - (left.priority || 0));
         
       this.hasDismissedCards = dismissed.size > 0;
+
+      if (!await pluginInstallStore.ensureIndexLoaded({ background: true })) return;
+      const installedResponse = await API.callJsonApi("plugins_list", {
+        filter: { custom: true, builtin: false, search: "" },
+      });
+      const installed = Array.isArray(installedResponse.plugins) ? installedResponse.plugins : [];
+      const channelCards = [];
+      for (const plugin of installed) {
+        const indexed = pluginInstallStore.index?.plugins?.[plugin.name];
+        const thumbnail = plugin.thumbnail_url || indexed?.thumbnail;
+        const action = `open-plugin-config:${plugin.name}`;
+        if (!Array.isArray(indexed?.tags) || !indexed.tags.includes("channels") ||
+            indexed.suspended || !plugin.has_config_screen || !thumbnail ||
+            banners.some((card) => card.cta_action === action)) continue;
+
+        channelCards.push({
+          id: `discovery-channel-${plugin.name}`,
+          type: "feature",
+          title: indexed.title || plugin.display_name || plugin.name,
+          description: indexed.description || plugin.description,
+          thumbnail,
+          cta_text: "Connect",
+          cta_action: action,
+          dismissible: true,
+          priority: 30,
+          show_in_onboarding: true,
+        });
+      }
+      const dismissedNow = this._getDismissedIds();
+      this.cards = [...this.cards, ...channelCards]
+        .filter((card) => !dismissedNow.has(card.id))
+        .sort((left, right) => (right.priority || 0) - (left.priority || 0));
+      this.hasDismissedCards = dismissedNow.size > 0;
     } catch (error) {
       console.error("Failed to fetch discovery cards:", error);
     } finally {
@@ -64,9 +98,28 @@ const model = {
     this.hasDismissedCards = true;
   },
 
+  dismissFeatureCards() {
+    const featureIds = this.featureCards
+      .filter((card) => card.dismissible !== false)
+      .map((card) => card.id)
+      .filter(Boolean);
+
+    if (!featureIds.length) return;
+
+    const dismissed = this._getDismissedIds();
+    const dismissSet = new Set(featureIds);
+    for (const id of dismissSet) {
+      dismissed.add(id);
+    }
+    this._persistDismissedIds(dismissed);
+
+    this.cards = this.cards.filter((card) => !dismissSet.has(card.id));
+    this.hasDismissedCards = true;
+  },
+
   undismissCards() {
     localStorage.removeItem(STORAGE_KEY);
-    this.refreshCards();
+    return this.refreshCards();
   },
 
   async executeCta(action) {
@@ -152,6 +205,10 @@ const model = {
 
   get bottomHeroCards() {
     return this.cards.filter((card) => card.type === "hero" && card.placement === "after-features");
+  },
+
+  get oauthAccountCards() {
+    return this.bottomHeroCards.filter((card) => card.id === "discovery-oauth-accounts");
   },
 
   get heroCards() {

@@ -4,8 +4,8 @@ from collections import deque
 
 import models as models_module
 from agent import Agent
-from helpers import tokens
-from helpers.history import History, output_text
+from helpers import files, tokens
+from helpers.history import History, clear_responses_provider_state, output_text
 from helpers.persist_chat import (
     export_json_chat,
     get_chat_folder_path,
@@ -42,11 +42,8 @@ def _save_pre_compaction_backup(context, full_text: str) -> dict[str, str]:
     txt_path = os.path.join(backup_dir, f"pre-compact-{timestamp}.txt")
 
     json_content = export_json_chat(context)
-    with open(json_path, "w", encoding="utf-8") as f:
-        f.write(json_content)
-
-    with open(txt_path, "w", encoding="utf-8") as f:
-        f.write(full_text)
+    files.write_file(json_path, json_content)
+    files.write_file(txt_path, full_text)
 
     return {"json": json_path, "txt": txt_path}
 
@@ -89,7 +86,7 @@ async def run_compaction(
     2. Estimates token count and checks against model context window
     3. If needed, splits history and summarizes iteratively
     4. Calls the LLM to generate a comprehensive summary
-    5. Replaces the history with a single AI message containing the summary
+    5. Replaces the history with a single context message containing the summary
     6. Resets the log and creates a response log item
     7. Persists the changes
     
@@ -147,7 +144,10 @@ async def run_compaction(
         compacted_content = f"## Context compacted\n\n{summary}{backup_note}"
 
         agent.history = History(agent=agent)
-        agent.history.add_message(ai=True, content=compacted_content)
+        # History summaries are context, not orphaned assistant turns.
+        agent.history.add_message(ai=False, content=compacted_content)
+        clear_responses_provider_state(agent)
+        agent.data.pop(Agent.DATA_NAME_CTX_WINDOW, None)
         
         # Clear subordinate chain
         agent.data.pop(Agent.DATA_NAME_SUBORDINATE, None)

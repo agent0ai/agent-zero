@@ -50,8 +50,11 @@ a0
 ### Connection picker
 
 On launch, A0 CLI opens a host picker. If it finds Agent Zero on this machine,
-click **Connect**. If Agent Zero is somewhere else, click **Enter URL manually**
+click **Connect**. If Agent Zero is somewhere else, click **Enter a URL**
 and paste the address.
+
+With one local instance and no conflicting saved host, the CLI can connect
+automatically. Use `a0 --no-auto-connect` to keep the picker open.
 
 ![A0 CLI host picker](../res/usage/a0-cli/a0-cli-host-picker.png)
 
@@ -74,8 +77,9 @@ If **Remember this host** is enabled, the CLI saves that address for next time.
 
 ### The connected shell
 
-After connecting, the shell shows the Agent Zero address, current project, model,
-local folder, Agent Zero workspace, and the message box.
+After connecting, the shell shows chat tabs, the Agent Zero address, current
+project, selected model and preset, host folder, Agent Zero workspace, and the
+message box. Use **+** to open a new chat, or select a tab to return to an open chat.
 
 ![A0 CLI connected shell](../res/usage/a0-cli/a0-cli-start.png)
 
@@ -107,7 +111,8 @@ available from `Ctrl+P`.
 | `/new` | Create a new empty chat. |
 | `/chats` | List previous chats. Add `--project`, `--all-projects`, or `--sort=updated|created|name` when needed. |
 | `/project` | Open the project menu, or switch directly with `/project <name>`. |
-| `/profile` | Pick or set the active Agent Zero Core profile. |
+| `/profile` | Open the profile menu; add a name to select, or a quoted name and instructions to create. |
+| `/permissions` | Edit Tool, MCP, and Skill access for the current profile. |
 | `/compact` | Compact the current chat after confirmation. |
 | `/pause` | Pause the active run. |
 | `/resume` | Resume a paused run. |
@@ -121,6 +126,37 @@ available from `Ctrl+P`.
 | `/help` | Print the available command list in the shell. |
 | `/quit` | Disconnect and exit the CLI. |
 
+### Agent profiles and permissions
+
+Open the compact profile menu:
+
+```text
+/profile
+```
+
+![A0 CLI profile menu](../res/usage/a0-cli/a0-cli-profile-menu.png)
+
+Select an existing profile by its unquoted name or ID, or create one directly:
+
+```text
+/profile Developer
+/profile "Source Scout" "Verify every important claim and cite the source."
+```
+
+Quick creation opens a fresh chat with the new profile selected.
+
+![A0 CLI quick profile creation confirmation](../res/usage/a0-cli/a0-cli-profile-created.png)
+
+Use `/permissions` to edit the current profile's Tools, MCPs, and Skills.
+Entries move through **Default**, **On**, and **Off**; the Tools, MCPs, and
+Skills tabs each expose their own category default.
+
+![A0 CLI permission editor](../res/usage/a0-cli/a0-cli-permissions.png)
+
+Profile editing follows the current chat scope. A project chat writes project
+overrides; a chat with no project writes Global overrides. For the complete Web
+UI and file-format guide, see [Agent Profiles](agent-profiles.md).
+
 ## Host Browser
 
 Use this when you want Agent Zero to browse with a browser on your computer.
@@ -132,15 +168,22 @@ machine.
 - [ ] Keep A0 CLI connected to the Agent Zero chat.
 - [ ] In Agent Zero Web UI, open Browser plugin settings and choose **Bring Your
       Own Browser**.
-- [ ] If you want Agent Zero to use an already-open personal Chrome window, open
-      that browser first.
-- [ ] In that browser, go to `chrome://inspect/#remote-debugging`.
+- [ ] If you want Agent Zero to use an already-open personal browser window,
+      open that browser first.
+- [ ] In that browser, open its remote debugging page.
 - [ ] Enable **Allow remote debugging for this browser instance**.
+
+Remote debugging pages:
+
+| Browser | Page |
+| --- | --- |
+| Chrome, Edge, Brave, Vivaldi, Chromium | `chrome://inspect/#remote-debugging` |
+| Opera | `opera://inspect/#remote-debugging` |
 
 ![Chrome remote debugging setting](../res/usage/browser/host-browser-remote-debugging-setting.png)
 
 When Agent Zero performs its first Browser action against that host browser,
-Chrome asks for confirmation. Click **Allow** if you trust this Agent Zero
+the browser asks for confirmation. Click **Allow** if you trust this Agent Zero
 instance and A0 CLI connection.
 
 ![Chrome remote debugging allow prompt](../res/usage/browser/host-browser-remote-debugging-allow.png)
@@ -149,10 +192,30 @@ A0 CLI does not take over the browser while it is only checking status. Browser
 control starts when Agent Zero actually needs to use the browser.
 
 > [!IMPORTANT]
-> Remote debugging gives the connected app full control of that Chrome session,
+> Remote debugging gives the connected app full control of that browser session,
 > including access to saved data, cookies, site data, and navigation. Use it only
 > with trusted Agent Zero instances and browser windows you intend the agent to
 > control.
+
+The **Host browser** list in Browser settings comes from the connected local A0
+CLI, not from the Agent Zero Web UI server. It shows Automatic, currently
+advertised debug endpoints, and **Custom endpoint**. If a newly authorized
+browser does not appear, restart or reconnect A0 CLI.
+
+If the inspect checkbox is not enough for your browser build, launch it with an
+explicit remote debugging port and a separate profile:
+
+```bash
+opera --remote-debugging-port=9222 --user-data-dir="$HOME/.config/a0-opera-debug"
+```
+
+Then choose **Custom endpoint** in Browser settings, run
+`/browser localhost:9222` in A0 CLI, or pass the discovery address to A0 CLI. A
+full DevTools WebSocket endpoint also works:
+
+```bash
+export A0_HOST_BROWSER_REMOTE_DEBUGGING_ENDPOINTS="http://localhost:9222"
+```
 
 ### Browser Profiles
 
@@ -194,11 +257,12 @@ is ready:
 
 ![A0 CLI Browser status](../res/usage/a0-cli/a0-cli-browser-status.png)
 
-`/browser host` switches the active chat to Bring Your Own Browser mode:
+Run `/browser host`, or choose **Browser: Use Host** in the command palette,
+to switch to Bring Your Own Browser mode for the current Global or project scope:
 
-![A0 CLI Bring Your Own Browser mode](../res/usage/a0-cli/a0-cli-browser-host-mode.png)
+![A0 CLI command palette with Browser: Use Host selected](../res/usage/a0-cli/a0-cli-browser-host-mode.png)
 
-Run `/browser container` to switch that chat back to Docker browser mode.
+Run `/browser container` to switch that scope back to Docker browser mode.
 
 `/browser privacy` reminds users where the Browser content policy lives:
 

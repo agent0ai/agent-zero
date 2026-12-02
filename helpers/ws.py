@@ -13,6 +13,7 @@ from flask import Flask, session, request
 from helpers import files, cache
 from helpers.print_style import PrintStyle
 from helpers.errors import format_error
+from helpers.tunnel_origins import get_active_tunnel_origins, origin_key
 
 if TYPE_CHECKING:
     from helpers.ws_manager import WsManager
@@ -148,6 +149,11 @@ def validate_ws_origin(environ: dict[str, Any]) -> tuple[bool, str | None]:
         if origin_host == host and origin_port == port:
             return True, None
 
+    request_origin_key = (origin_parsed.scheme, origin_host, int(origin_port))
+    for active_origin in get_active_tunnel_origins():
+        if origin_key(active_origin) == request_origin_key:
+            return True, None
+
     if origin_host not in {host for host, _ in candidates}:
         return False, "origin_host_mismatch"
     return False, "origin_port_mismatch"
@@ -268,11 +274,13 @@ class WsHandler:
         data: dict,
         *,
         correlation_id: str | None = None,
+        max_payload_bytes: int | None = None,
     ) -> None:
         await self.manager.emit_to(
             self._namespace, sid, event, data,
             handler_id=self.identifier,
             correlation_id=correlation_id,
+            max_payload_bytes=max_payload_bytes,
         )
 
     async def broadcast(
@@ -591,7 +599,12 @@ def register_ws_namespace(
                 )
                 if security_errors:
                     result["results"] = security_errors + result.get("results", [])
-                return result
+                return manager.constrain_ack_response(
+                    NAMESPACE,
+                    sid,
+                    event,
+                    result,
+                )
 
             # All handlers failed security or no manager — return collected errors
             if not passing_handlers:

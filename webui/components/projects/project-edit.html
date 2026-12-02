@@ -52,8 +52,8 @@
 
                     <div class="settings-advanced-section project-advanced-section" x-data="{ advOpen: false }">
                         <button type="button" class="settings-advanced-toggle" @click="advOpen = !advOpen">
-                            <span class="material-symbols-outlined settings-advanced-toggle-icon"
-                                :style="advOpen ? 'transform:rotate(90deg)' : ''">chevron_right</span>
+                            <x-icon class="settings-advanced-toggle-icon"
+                                :style="advOpen ? 'transform:rotate(90deg)' : ''" name="chevron_right"></x-icon>
                             <span>Advanced Settings</span>
                         </button>
 
@@ -77,6 +77,14 @@
                         <span class="projects-project-card-title">Skills</span>
                     </div>
                     <x-component path="projects/project-edit-skills.html">
+                    </x-component>
+                </div>
+
+                <div class="project-detail">
+                    <div class="project-detail-header">
+                        <span class="projects-project-card-title">MCP Servers</span>
+                    </div>
+                    <x-component path="projects/project-edit-mcp.html">
                     </x-component>
                 </div>
 

@@ -1,12 +1,15 @@
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Callable, Awaitable
+from urllib.parse import urlencode
 
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode, ChatType, ContentType
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
+from aiogram.types import BotCommand, Message
+from helpers import integration_commands
 
 from helpers.errors import format_error
 from helpers.print_style import PrintStyle
@@ -22,6 +25,7 @@ class BotInstance:
     task: asyncio.Task | None = None  # polling task
     webhook_active: bool = False  # True when webhook mode is registered
     webhook_secret: str = ""  # secret for webhook verification
+    webhook_url: str = ""
     group_mode: str = "mention"  # current group_mode setting
     bot_info: object | None = None  # cached result of bot.get_me()
 
@@ -44,7 +48,6 @@ def create_bot(
     token: str,
     on_message: Callable[..., Awaitable],
     on_command_start: Callable[..., Awaitable],
-    on_command_clear: Callable[..., Awaitable],
     on_command_control: Callable[..., Awaitable] | None = None,
     on_callback_query: Callable[..., Awaitable] | None = None,
     on_new_members: Callable[..., Awaitable] | None = None,
@@ -55,12 +58,13 @@ def create_bot(
     router = Router()
 
     # Register command handlers
-    router.message.register(on_command_start, CommandStart())
-    router.message.register(on_command_clear, Command("clear"))
+    command_filters = [F.chat.type == ChatType.PRIVATE] if group_mode == "off" else []
+    router.message.register(on_command_start, CommandStart(), *command_filters)
     if on_command_control:
         router.message.register(
             on_command_control,
-            Command(commands=["project", "config", "preset", "queue", "send"]),
+            Command(commands=integration_commands.command_names(integration="telegram")),
+            *command_filters,
         )
 
     if on_callback_query:
@@ -91,6 +95,23 @@ def create_bot(
     instance = BotInstance(name=name, bot=bot, dispatcher=dp, router=router, group_mode=group_mode)
     _bots[name] = instance
     return instance
+
+
+async def register_bot_commands(instance: BotInstance) -> None:
+    """Register native integration and globally available Agent Zero commands."""
+    from plugins._telegram_integration.helpers.slash_commands import menu_commands
+
+    commands = [
+        BotCommand(command=name, description=description)
+        for name, description in menu_commands()
+    ]
+    if not commands:
+        return
+    try:
+        await instance.bot.set_my_commands(commands)
+        PrintStyle.info(f"Telegram ({instance.name}): registered {len(commands)} bot commands")
+    except Exception as e:
+        PrintStyle.error(f"Telegram ({instance.name}): failed to register bot commands: {format_error(e)}")
 
 
 async def cache_bot_info(instance: BotInstance):
@@ -144,10 +165,7 @@ def _make_group_mention_filter(handler: Callable, bot: Bot):
 
 async def start_polling(instance: BotInstance) -> asyncio.Task:
     # Ensure any leftover webhook is removed before polling
-    try:
-        await instance.bot.delete_webhook()
-    except Exception:
-        pass
+    await remove_webhook(instance)
 
     async def _poll():
         try:
@@ -180,25 +198,30 @@ async def stop_polling(instance: BotInstance):
 
 async def setup_webhook(instance: BotInstance, webhook_url: str, secret: str = ""):
     """Register webhook with Telegram. Updates are received via the API handler."""
-    full_url = f"{webhook_url.rstrip('/')}/api/plugins/_telegram_integration/webhook?bot={instance.name}"
+    if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", secret):
+        raise ValueError("webhook_secret must contain 32–256 letters, digits, underscores or hyphens")
+
+    full_url = f"{webhook_url.rstrip('/')}/api/plugins/_telegram_integration/webhook?{urlencode({'bot': instance.name})}"
 
     await instance.bot.set_webhook(
         url=full_url,
-        secret_token=secret or None,
+        secret_token=secret,
     )
 
     instance.webhook_active = True
     instance.webhook_secret = secret
+    instance.webhook_url = webhook_url.rstrip("/")
     PrintStyle.info(f"Telegram ({instance.name}): webhook active via {webhook_url.rstrip('/')}")
 
 
 async def remove_webhook(instance: BotInstance):
+    instance.webhook_active = False
+    instance.webhook_secret = ""
+    instance.webhook_url = ""
     try:
         await instance.bot.delete_webhook()
     except Exception as e:
         PrintStyle.error(f"Telegram ({instance.name}): remove webhook error: {format_error(e)}")
-    instance.webhook_active = False
-    instance.webhook_secret = ""
 
 # Cleanup
 

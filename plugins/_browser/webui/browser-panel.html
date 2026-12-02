@@ -10,171 +10,171 @@
 <body class="browser-modal-body">
   <div x-data>
     <template x-if="$store.browserPage">
-      <div class="browser-panel" x-create="$store.browserPage.onOpen($el, xAttrs($el) || {})" x-destroy="$store.browserPage.cleanup()"
+      <div class="browser-panel surface-workspace" x-create="$store.browserPage.onOpen($el, xAttrs($el) || {})" x-destroy="$store.browserPage.cleanup()"
         x-effect="$store.browserPage.handleSelectedContextChange($store.chats?.selected)"
         @keydown.window="$store.browserPage.handleKeydown($event)">
-        <div class="browser-meta">
+        <div class="browser-meta surface-tab-bar">
           <div class="browser-meta-top">
             <div class="browser-session-tabs" role="tablist" aria-label="Browser sessions">
-              <template x-for="browser in $store.browserPage.browsers" :key="$store.browserPage.browserTabKey(browser)">
+              <template x-for="browser in $store.browserPage.visibleBrowsers()" :key="$store.browserPage.browserTabKey(browser)">
                 <div class="browser-tab-shell" :class="{ 'is-active': $store.browserPage.isActiveBrowser(browser) }">
 	                  <button type="button" class="browser-tab" role="tab"
 	                    :aria-selected="$store.browserPage.isActiveBrowser(browser).toString()"
+	                    :aria-busy="$store.browserPage.isBrowserLoading(browser).toString()"
 	                    :title="$store.browserPage.browserTabTooltip(browser)"
 	                    @click="$store.browserPage.selectBrowser(browser.id, browser.context_id)">
-                    <span class="material-symbols-outlined browser-tab-icon" aria-hidden="true">language</span>
+                    <x-icon class="browser-tab-icon" aria-hidden="true" name="language"></x-icon>
                     <span class="browser-tab-title" x-text="$store.browserPage.browserTabTitle(browser)"></span>
                   </button>
+	                  <x-icon class="browser-tab-loading" aria-hidden="true"
+	                    :class="{ 'is-visible': $store.browserPage.isBrowserLoading(browser), 'spinning': $store.browserPage.isBrowserLoading(browser) }"
+	                    name="progress_activity"></x-icon>
 	                  <button type="button" class="browser-tab-close"
 	                    :title="'Close ' + $store.browserPage.browserTabLabel(browser)"
 	                    :aria-label="'Close ' + $store.browserPage.browserTabLabel(browser)"
 	                    :disabled="$store.browserPage.isClosingBrowser(browser.id, browser.context_id)"
 	                    @pointerdown.stop
 	                    @click.stop="$store.browserPage.closeBrowser(browser.id, browser.context_id)">
-                    <span class="material-symbols-outlined">close</span>
+                    <x-icon name="close"></x-icon>
                   </button>
                 </div>
               </template>
-	              <button type="button" class="browser-new-tab" title="New Browser" aria-label="New Browser"
+	              <button type="button" class="browser-new-tab surface-control" title="New Browser" aria-label="New Browser"
 	                :disabled="$store.browserPage.isBusy()"
 	                @click="$store.browserPage.openNewBrowser()">
-                <span class="material-symbols-outlined">add</span>
+                <x-icon name="add"></x-icon>
               </button>
             </div>
 
-            <div class="browser-session-controls">
-              <button type="button" class="btn browser-annotate-toggle" title="Annotate" aria-label="Annotate"
-                :aria-pressed="$store.browserPage.annotating.toString()"
-                :class="{ 'is-active': $store.browserPage.annotating }"
-                :disabled="!$store.browserPage.canAnnotate() && !$store.browserPage.annotating"
-                @click="$store.browserPage.toggleAnnotationMode()">
-                <span class="material-symbols-outlined" aria-hidden="true"
-                  x-text="$store.browserPage.annotating ? 'rate_review' : 'edit_note'"></span>
-                <span x-text="$store.browserPage.annotating ? 'Annotating' : 'Annotate'"></span>
-              </button>
-              <div class="browser-extension-menu" @click.outside="$store.browserPage.closeExtensionsMenu()"
-                @keydown.escape.window="$store.browserPage.closeExtensionsMenu()">
-                <button type="button" class="btn btn-icon-action browser-extensions" title="Browser settings"
-                  aria-label="Browser settings" @click.stop="$store.browserPage.toggleExtensionsMenu()"
-                  :aria-expanded="$store.browserPage.extensionMenuOpen.toString()"
-                  :class="{ 'is-active': $store.browserPage.status?.extensions?.active }">
-                  <span class="material-symbols-outlined">tune</span>
-                </button>
-                <div class="browser-extension-dropdown" x-show="$store.browserPage.extensionMenuOpen" x-transition
-                  style="display: none;">
-                  <div class="browser-extension-preset">
-                    <label for="browser-model-preset">Browser LLM Preset</label>
-                    <select id="browser-model-preset" x-model="$store.browserPage.modelPreset"
-                      @change="$store.browserPage.setBrowserModelPreset($event.target.value)"
-                      :disabled="$store.browserPage.modelPresetSaving">
-                      <option value="">Default Main Model</option>
-                      <template x-for="preset in $store.browserPage.modelPresetOptions" :key="preset.name">
-                        <option :value="preset.name" x-text="preset.label"></option>
-                      </template>
-                    </select>
-                    <div class="browser-extension-preset-summary" x-text="$store.browserPage.modelPresetSummary()">
-                    </div>
-                  </div>
-                  <div class="browser-extension-section-title">Chrome Extensions</div>
-                  <button type="button" class="dropdown-item" @click="$store.browserPage.createExtensionWithAgent()">
-                    <span class="material-symbols-outlined">add_circle</span>
-                    <span>Create New Extension with A0</span>
-                  </button>
-                  <div class="browser-extension-url">
-                    <label for="browser-extension-url">Input a Chrome Web Store URL</label>
-                    <input id="browser-extension-url" type="url" x-model="$store.browserPage.extensionInstallUrl"
-                      @keydown.enter.prevent="$store.browserPage.installExtensionFromUrl()"
-                      placeholder="https://chromewebstore.google.com/detail/..." />
-                    <div class="browser-extension-url-actions">
-                      <button type="button" class="btn btn-ok" @click="$store.browserPage.installExtensionFromUrl()"
-                        :disabled="$store.browserPage.extensionActionLoading">
-                        <span class="material-symbols-outlined"
-                          :class="{ spinning: $store.browserPage.extensionActionLoading }"
-                          x-text="$store.browserPage.extensionActionLoading ? 'progress_activity' : 'download'"></span>
-                        <span>Install URL</span>
-                      </button>
-                      <button type="button" class="btn btn-field"
-                        @click="$store.browserPage.askAgentInstallExtension()">
-                        <span class="material-symbols-outlined">psychology_alt</span>
-                        <span x-text="$store.browserPage.extensionAssistantActionLabel()">Scan with A0</span>
-                      </button>
-                    </div>
-                    <div class="browser-extension-warning" x-show="$store.browserPage.hasExtensionInstallUrl()"
-                      x-transition style="display: none;">
-                      <span class="material-symbols-outlined">warning</span>
-                      <span>
-                        Extensions run inside the Docker browser sandbox, but malicious or buggy extensions can still
-                        damage that environment. Review what you install.
-                      </span>
-                    </div>
-                  </div>
-                  <div class="browser-extension-list"
-                    x-show="$store.browserPage.extensionsListLoading || $store.browserPage.extensionsList.length"
-                    style="display: none;">
-                    <div class="browser-extension-list-header">
-                      <span>Installed extensions</span>
-                      <span class="material-symbols-outlined spinning"
-                        x-show="$store.browserPage.extensionsListLoading">progress_activity</span>
-                    </div>
-                    <template x-for="extension in $store.browserPage.extensionsList" :key="extension.path">
-                      <div class="browser-extension-row" :title="extension.path">
-                        <span class="browser-extension-row-text">
-                          <span class="browser-extension-name" x-text="extension.name || 'Unnamed extension'"></span>
-                          <span class="browser-extension-meta"
-                            x-text="$store.browserPage.extensionVersionLabel(extension)"></span>
-                        </span>
-                        <span class="browser-extension-row-actions">
-                          <button type="button" class="browser-extension-open"
-                            x-show="$store.browserPage.extensionHasOpenUi(extension)"
-                            :title="$store.browserPage.extensionOpenTitle(extension)"
-                            :aria-label="$store.browserPage.extensionOpenTitle(extension)"
-                            :disabled="!extension.enabled || $store.browserPage.isBusy()"
-                            @click.stop="$store.browserPage.openExtensionUi(extension)">
-                            <span class="material-symbols-outlined">open_in_new</span>
-                            <span>Open</span>
-                          </button>
-                          <label class="browser-extension-toggle">
-                            <input type="checkbox" :checked="extension.enabled"
-                              :disabled="$store.browserPage.extensionToggleLoadingPath === extension.path"
-                              @change="$store.browserPage.setExtensionEnabled(extension, $event.target.checked, $event.target)" />
-                            <span class="browser-extension-switch"></span>
-                          </label>
-                        </span>
-                      </div>
-                    </template>
-                  </div>
-                  <button type="button" class="dropdown-item" @click="$store.browserPage.openExtensionsSettings()">
-                    <span class="material-symbols-outlined">tune</span>
-                    <span>Settings</span>
-                  </button>
-                  <div class="browser-extension-message" x-show="$store.browserPage.extensionActionMessage"
-                    x-text="$store.browserPage.extensionActionMessage"></div>
-                  <div class="browser-extension-error" x-show="$store.browserPage.extensionActionError"
-                    x-text="$store.browserPage.extensionActionError"></div>
-                </div>
-              </div>
-            </div>
           </div>
         </div>
 
-        <div class="browser-toolbar">
+        <div class="browser-toolbar surface-toolbar">
           <div class="browser-navigation">
-	            <button class="btn btn-icon-action" title="Back" @click="$store.browserPage.command('back')"
+	            <button class="btn btn-icon-action surface-control" title="Back" aria-label="Back" @click="$store.browserPage.command('back')"
 	              :disabled="!$store.browserPage.activeBrowserId || $store.browserPage.isBusy()">
-              <span class="material-symbols-outlined">arrow_back</span>
+              <x-icon name="arrow_back"></x-icon>
             </button>
-	            <button class="btn btn-icon-action" title="Forward" @click="$store.browserPage.command('forward')"
+	            <button class="btn btn-icon-action surface-control" title="Forward" aria-label="Forward" @click="$store.browserPage.command('forward')"
 	              :disabled="!$store.browserPage.activeBrowserId || $store.browserPage.isBusy()">
-              <span class="material-symbols-outlined">arrow_forward</span>
+              <x-icon name="arrow_forward"></x-icon>
             </button>
-	            <button class="btn btn-icon-action" title="Reload" @click="$store.browserPage.command('reload')"
+	            <button class="btn btn-icon-action surface-control" title="Reload" aria-label="Reload" @click="$store.browserPage.command('reload')"
 	              :disabled="!$store.browserPage.activeBrowserId || $store.browserPage.isBusy()">
-              <span class="material-symbols-outlined">refresh</span>
+              <x-icon name="refresh"></x-icon>
             </button>
           </div>
 
+          <div class="browser-session-controls surface-toolbar-group">
+            <button type="button" class="btn browser-annotate-toggle surface-control surface-control-label" title="Annotate" aria-label="Annotate"
+              :aria-pressed="$store.browserPage.annotating.toString()"
+              :class="{ 'is-active': $store.browserPage.annotating }"
+              :disabled="!$store.browserPage.canAnnotate() && !$store.browserPage.annotating"
+              @click="$store.browserPage.toggleAnnotationMode()">
+              <x-icon aria-hidden="true"
+                :name="$store.browserPage.annotating ? 'rate_review' : 'edit_note'"></x-icon>
+              <span x-text="$store.browserPage.annotating ? 'Annotating' : 'Annotate'"></span>
+            </button>
+            <div class="browser-extension-menu" @click.outside="$store.browserPage.closeExtensionsMenu()"
+              @keydown.escape.window="$store.browserPage.closeExtensionsMenu()">
+              <button type="button" class="btn btn-icon-action browser-extensions surface-control" title="Browser settings"
+                aria-label="Browser settings" @click.stop="$store.browserPage.toggleExtensionsMenu()"
+                :aria-expanded="$store.browserPage.extensionMenuOpen.toString()"
+                :class="{ 'is-active': $store.browserPage.status?.extensions?.active }">
+                <x-icon name="tune"></x-icon>
+              </button>
+              <div class="browser-extension-dropdown" x-show="$store.browserPage.extensionMenuOpen" x-transition
+                style="display: none;">
+                <div class="browser-extension-preset">
+                  <label for="browser-model-preset">Browser LLM Preset</label>
+                  <select id="browser-model-preset" x-model="$store.browserPage.modelPreset"
+                    @change="$store.browserPage.setBrowserModelPreset($event.target.value)"
+                    :disabled="$store.browserPage.modelPresetSaving">
+                    <option value="">Default Main Model</option>
+                    <template x-for="preset in $store.browserPage.modelPresetOptions" :key="preset.name">
+                      <option :value="preset.name" x-text="preset.label"></option>
+                    </template>
+                  </select>
+                  <div class="browser-extension-preset-summary" x-text="$store.browserPage.modelPresetSummary()">
+                  </div>
+                </div>
+                <div class="browser-quick-location">
+                  <div class="browser-quick-row">
+                    <span>Browser</span>
+                    <div class="browser-location-toggle" role="group" aria-label="Browser used by the agent">
+                      <button type="button" :aria-pressed="($store.browserPage.runtimeBackend === 'host_required').toString()"
+                        :disabled="$store.browserPage.runtimeBackendSaving"
+                        @click="$store.browserPage.setRuntimeBackend('host_required')">Host</button>
+                      <button type="button" :aria-pressed="($store.browserPage.runtimeBackend === 'container').toString()"
+                        :disabled="$store.browserPage.runtimeBackendSaving"
+                        @click="$store.browserPage.setRuntimeBackend('container')">Container</button>
+                    </div>
+                  </div>
+                  <button type="button" class="browser-configure-host"
+                    x-show="$store.browserPage.runtimeBackend === 'host_required'"
+                    @click="$store.browserPage.openExtensionsSettings()">Configure host browser</button>
+                </div>
+                <div class="browser-quick-row browser-zoom-row">
+                  <span>Zoom</span>
+                  <div class="browser-zoom-actions">
+                    <div class="browser-zoom-stepper" role="group" aria-label="Page zoom">
+                      <button type="button" aria-label="Zoom out"
+                        :disabled="!$store.browserPage.canZoom() || $store.browserPage.zoomPercent() <= 25"
+                        @click="$store.browserPage.command('zoom', { direction: 'out' })"><x-icon name="remove"></x-icon></button>
+                      <span class="browser-zoom-value" aria-live="polite" x-text="$store.browserPage.zoomPercent() + '%'">100%</span>
+                      <button type="button" aria-label="Zoom in"
+                        :disabled="!$store.browserPage.canZoom() || $store.browserPage.zoomPercent() >= 500"
+                        @click="$store.browserPage.command('zoom', { direction: 'in' })"><x-icon name="add"></x-icon></button>
+                    </div>
+                    <button type="button" class="browser-zoom-reset" aria-label="Reset zoom"
+                      :disabled="!$store.browserPage.canZoom() || $store.browserPage.zoomPercent() === 100"
+                      @click="$store.browserPage.command('zoom', { direction: 'reset' })"><x-icon name="restart_alt"></x-icon></button>
+                  </div>
+                </div>
+                <div class="browser-extension-list"
+                  x-show="$store.browserPage.extensionsListLoading || $store.browserPage.extensionsList.length"
+                  style="display: none;">
+                  <div class="browser-extension-list-header">
+                    <span>Chrome Extensions</span>
+                    <x-icon class="spinning"
+                      x-show="$store.browserPage.extensionsListLoading" name="progress_activity"></x-icon>
+                  </div>
+                  <template x-for="extension in $store.browserPage.extensionsList" :key="extension.path">
+                    <div class="browser-extension-row">
+                      <span class="browser-extension-row-text">
+                        <span class="browser-extension-name" x-text="extension.name || 'Unnamed extension'"></span>
+                        <span class="browser-extension-meta"
+                          x-text="$store.browserPage.extensionVersionLabel(extension)"></span>
+                      </span>
+                      <span class="browser-extension-row-actions">
+                        <button type="button" class="browser-extension-open"
+                          x-show="$store.browserPage.extensionHasOpenUi(extension)"
+                          :aria-label="$store.browserPage.extensionOpenTitle(extension)"
+                          :disabled="!extension.enabled || $store.browserPage.isBusy()"
+                          @click.stop="$store.browserPage.openExtensionUi(extension)">
+                          <x-icon name="open_in_new"></x-icon>
+                          <span>Open</span>
+                        </button>
+                        <label class="browser-extension-toggle">
+                          <input type="checkbox" :checked="extension.enabled" :aria-label="'Enable ' + (extension.name || 'extension')"
+                            :disabled="$store.browserPage.extensionToggleLoadingPath === extension.path"
+                            @change="$store.browserPage.setExtensionEnabled(extension, $event.target.checked, $event.target)" />
+                          <span class="browser-extension-switch"></span>
+                        </label>
+                      </span>
+                    </div>
+                  </template>
+                </div>
+                <button type="button" class="dropdown-item" @click="$store.browserPage.openExtensionsSettings()">
+                  <x-icon name="tune"></x-icon>
+                  <span>More settings</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           <form class="browser-address-form" aria-label="Browser navigation" @submit.prevent="$store.browserPage.go()">
-            <span class="material-symbols-outlined browser-address-icon">language</span>
+            <x-icon class="browser-address-icon" name="language"></x-icon>
 	            <input class="browser-address" aria-label="Browser address" name="browser_address" x-model="$store.browserPage.address"
 	              @focus="$store.browserPage.onAddressFocus()" @blur="$store.browserPage.onAddressBlur()"
 	              @keydown.enter.prevent="$store.browserPage.go()"
@@ -183,21 +183,41 @@
           </form>
         </div>
 
-	        <div class="browser-stage" tabindex="0" @click="$el.focus()"
-	          :class="{ 'is-annotating': $store.browserPage.annotating }"
-	          @wheel.prevent="$store.browserPage.handleStageWheel($event)">
-	          <template x-if="$store.browserPage.frameSrc">
-            <img class="browser-frame" :src="$store.browserPage.frameSrc"
+        <div class="browser-stage" tabindex="0" @click="$el.focus()"
+          :class="{ 'is-annotating': $store.browserPage.annotating }"
+          @wheel.prevent="$store.browserPage.handleStageWheel($event)">
+          <template x-if="$store.browserPage.isInteractiveSurface($el.parentElement)">
+            <iframe class="browser-interactive-frame"
+              :src="$store.browserPage.interactiveViewUrl"
+              aria-label="Browser viewport"
+              allow="clipboard-read; clipboard-write"
+              @load="$store.browserPage.onInteractiveViewLoad()"></iframe>
+          </template>
+          <canvas class="browser-frame browser-frame-canvas"
+            x-show="!$store.browserPage.usesInteractiveTransport() && $store.browserPage.frameCanvasReady"
+            x-init="$store.browserPage.attachFrameCanvas($el)"
+            @click="$store.browserPage.sendMouse('click', $event)"
+            @mousemove.throttle.250ms="$store.browserPage.sendMouse('move', $event)"></canvas>
+          <template x-if="!$store.browserPage.usesInteractiveTransport() && $store.browserPage.frameSrc">
+            <img class="browser-frame browser-frame-image" :src="$store.browserPage.frameSrc"
               @click="$store.browserPage.sendMouse('click', $event)"
               @mousemove.throttle.250ms="$store.browserPage.sendMouse('move', $event)" draggable="false" />
           </template>
-	          <template x-if="$store.browserPage.annotating && $store.browserPage.frameSrc">
+	          <template x-if="$store.browserPage.annotating && $store.browserPage.hasFrame()">
 	            <div class="browser-annotation-layer"
 	              :class="{ 'is-busy': $store.browserPage.annotationBusy }"
 	              @pointerdown.stop.prevent="$store.browserPage.startAnnotationSelection($event)"
 	              @pointermove.stop.prevent="$store.browserPage.moveAnnotationSelection($event)"
 	              @pointerup.stop.prevent="$store.browserPage.finishAnnotationSelection($event)"
-	              @pointercancel.stop.prevent="$store.browserPage.cancelAnnotationSelection($event)">
+	              @pointercancel.stop.prevent="$store.browserPage.cancelAnnotationSelection($event)"
+	              @pointerleave="$store.browserPage.clearAnnotationHover()">
+	              <template x-if="$store.browserPage.annotationHover && !$store.browserPage.annotationDraft && !$store.browserPage.annotationDragRect">
+	                <div class="browser-annotation-box is-hover"
+	                  :style="$store.browserPage.annotationBoxStyle($store.browserPage.annotationHover.rect)">
+	                  <span class="browser-annotation-hover-label"
+	                    x-text="$store.browserPage.annotationHoverLabel()"></span>
+	                </div>
+	              </template>
 	              <template x-for="annotation in $store.browserPage.visibleAnnotations()" :key="annotation.id">
 	                <div class="browser-annotation-box is-saved"
 	                  :style="$store.browserPage.annotationBoxStyle(annotation.rect)">
@@ -216,22 +236,39 @@
 	              :style="$store.browserPage.annotationPopoverStyle()"
 	              @click.stop @pointerdown.stop @keydown.stop>
 	              <div class="browser-annotation-popover-title">
-	                <span class="browser-annotation-number" x-text="$store.browserPage.nextAnnotationIndex()"></span>
-	                <span x-text="$store.browserPage.annotationDraftTitle()"></span>
+	                <span class="browser-annotation-popover-heading">
+	                  <span class="browser-annotation-number" x-text="$store.browserPage.nextAnnotationIndex()"></span>
+	                  <span x-text="$store.browserPage.annotationDraftTitle()"></span>
+	                </span>
+	                <button type="button" class="browser-annotation-popover-close"
+	                  title="Cancel annotation" aria-label="Cancel annotation"
+	                  @click="$store.browserPage.cancelAnnotationDraft()">
+	                  <x-icon name="close"></x-icon>
+	                </button>
 	              </div>
 	              <textarea x-model="$store.browserPage.annotationDraftText" placeholder="Comment"
-	                maxlength="1200"></textarea>
+	                maxlength="1200" x-init="$nextTick(() => $el.focus())"></textarea>
 	              <div class="browser-annotation-actions">
-	                <button type="button" class="btn btn-field"
-	                  @click="$store.browserPage.cancelAnnotationDraft()">Cancel</button>
-	                <button type="button" class="btn btn-ok"
+	                <button type="button" class="browser-annotation-mic mic-inactive"
+	                  data-whisper-microphone title="Record annotation comment"
+	                  aria-label="Record annotation comment"
+	                  x-init="$nextTick(() => $store.browserPage.syncAnnotationMicrophoneUI())"
+	                  @click="$store.browserPage.startAnnotationVoice(true)">
+	                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 18" fill="currentColor" aria-hidden="true">
+	                    <path d="m8,12c1.66,0,3-1.34,3-3V3c0-1.66-1.34-3-3-3s-3,1.34-3,3v6c0,1.66,1.34,3,3,3Zm-1,1.9c-2.7-.4-4.8-2.6-5-5.4H0c.2,3.8,3.1,6.9,7,7.5v2h2v-2c3.9-.6,6.8-3.7,7-7.5h-2c-.2,2.8-2.3,5-5,5.4h-2Z" />
+	                  </svg>
+	                </button>
+	                <button type="button" class="browser-annotation-send"
+	                  title="Add annotation" aria-label="Add annotation"
 	                  :disabled="!String($store.browserPage.annotationDraftText || '').trim()"
-	                  @click="$store.browserPage.addAnnotationComment()">Add</button>
+	                  @click="$store.browserPage.addAnnotationComment()">
+	                  <x-icon name="arrow_forward"></x-icon>
+	                </button>
 	              </div>
 	            </div>
 	          </template>
 	          <div class="browser-annotation-tray"
-	            x-show="$store.browserPage.visibleAnnotations().length"
+	            x-show="$store.browserPage.pendingAnnotations().length"
 	            :class="{ 'is-floating': $store.browserPage.annotationTrayPosition, 'is-dragging': $store.browserPage.annotationTrayDragging }"
 	            :style="$store.browserPage.annotationTrayStyle()"
 	            x-transition style="display: none;"
@@ -241,52 +278,61 @@
 	            @pointercancel.window="$store.browserPage.finishAnnotationTrayDrag($event)">
 	            <div class="browser-annotation-tray-header"
 	              @pointerdown.stop="$store.browserPage.startAnnotationTrayDrag($event)">
-	              <span>Annotations</span>
+	              <span x-text="$store.browserPage.annotationBatchLabel()"></span>
 	              <button type="button" class="browser-annotation-clear" title="Clear annotations"
-	                aria-label="Clear annotations" @click="$store.browserPage.clearVisibleAnnotations()">
-	                <span class="material-symbols-outlined">delete</span>
+	                aria-label="Clear annotations" @click="$store.browserPage.clearPendingAnnotations()">
+	                <x-icon name="delete"></x-icon>
 	              </button>
 	            </div>
 	            <div class="browser-annotation-chips">
-	              <template x-for="annotation in $store.browserPage.visibleAnnotations()" :key="annotation.id">
-	                <div class="browser-annotation-chip">
+	              <template x-for="annotation in $store.browserPage.pendingAnnotations()" :key="annotation.id">
+	                <div class="browser-annotation-chip" :title="annotation.title + ' — ' + annotation.url">
 	                  <span class="browser-annotation-number" x-text="annotation.index"></span>
 	                  <span class="browser-annotation-chip-text" x-text="annotation.comment"></span>
 	                  <button type="button" title="Remove annotation" aria-label="Remove annotation"
 	                    @click="$store.browserPage.removeAnnotationComment(annotation.id)">
-	                    <span class="material-symbols-outlined">close</span>
+	                    <x-icon name="close"></x-icon>
 	                  </button>
 	                </div>
 	              </template>
 	            </div>
 	            <div class="browser-annotation-tray-actions">
-	              <button type="button" class="btn btn-field"
-	                @click="$store.browserPage.draftAnnotationsToChat()">Draft to chat</button>
-	              <button type="button" class="btn btn-ok"
-	                @click="$store.browserPage.sendAnnotationsToChat()">Send now</button>
+	              <button type="button" class="browser-annotation-mic mic-inactive"
+	                data-whisper-microphone title="Record annotation instruction"
+	                aria-label="Record annotation instruction"
+	                x-init="$nextTick(() => $store.browserPage.syncAnnotationMicrophoneUI())"
+	                @click="$store.browserPage.startAnnotationVoice()">
+	                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 18" fill="currentColor" aria-hidden="true">
+	                  <path d="m8,12c1.66,0,3-1.34,3-3V3c0-1.66-1.34-3-3-3s-3,1.34-3,3v6c0,1.66,1.34,3,3,3Zm-1,1.9c-2.7-.4-4.8-2.6-5-5.4H0c.2,3.8,3.1,6.9,7,7.5v2h2v-2c3.9-.6,6.8-3.7,7-7.5h-2c-.2,2.8-2.3,5-5,5.4h-2Z" />
+	                </svg>
+	              </button>
+	              <button type="button" class="browser-annotation-send"
+	                title="Send annotations" aria-label="Send annotations"
+	                @click="$store.browserPage.sendAnnotationsToChat()">
+	                <x-icon name="arrow_forward"></x-icon>
+	              </button>
 	            </div>
 	          </div>
-	          <template x-if="!$store.browserPage.frameSrc && !$store.browserPage.isBusy()">
+	          <template x-if="!$store.browserPage.hasFrame() && !$store.browserPage.isBusy()">
             <div class="browser-empty">
-              <span class="material-symbols-outlined">captive_portal</span>
+              <x-icon name="captive_portal"></x-icon>
               <button class="btn btn-field" @click="$store.browserPage.command('open')">Open
                 Browser</button>
             </div>
           </template>
+	          <template x-if="!$store.browserPage.hasFrame() && $store.browserPage.isBusy()">
+	            <div class="browser-empty browser-starting" role="status" aria-live="polite">
+	              <x-icon class="spinning" name="progress_activity"></x-icon>
+	              <span x-text="$store.browserPage.browserLoadingLabel()"></span>
+	            </div>
+	          </template>
         </div>
 
-        <div class="browser-bottom-status"
-          :class="{ 'is-active': $store.browserPage.isBusy() || $store.browserPage.error, 'has-error': $store.browserPage.error && !$store.browserPage.isBusy() }">
-          <template x-if="$store.browserPage.isBusy()">
-            <div class="browser-status" :title="$store.browserPage.loadingMessage()">
-              <span class="material-symbols-outlined spinning">progress_activity</span>
-              <span x-text="$store.browserPage.loadingMessage()">Loading</span>
-            </div>
-          </template>
-          <template x-if="!$store.browserPage.isBusy() && $store.browserPage.error">
+        <template x-if="$store.browserPage.error">
+          <div class="browser-bottom-status has-error">
             <div class="browser-error" x-text="$store.browserPage.error" :title="$store.browserPage.error"></div>
-          </template>
-        </div>
+          </div>
+        </template>
       </div>
     </template>
   </div>
@@ -328,8 +374,6 @@
     }
 
     .modal-inner.browser-modal .modal-header {
-      min-height: 34px;
-      padding: 0.35rem 0.75rem 0.35rem 1rem;
       cursor: move;
       user-select: none;
       background: color-mix(in srgb, var(--color-background) 92%, #000 8%);
@@ -375,15 +419,16 @@
 	    }
 
     .browser-panel {
-      --browser-chrome-surface: color-mix(in srgb, var(--color-background) 92%, #000 8%);
+      --browser-chrome-surface: var(--surface-chrome);
       --browser-chrome-border: color-mix(in srgb, var(--color-border) 58%, transparent);
       --browser-tab-hover-border: color-mix(in srgb, var(--color-border) 78%, transparent);
-      --browser-control-size: 34px;
+      --browser-control-size: 32px;
       --browser-address-height: 34px;
       --browser-tab-height: 36px;
       --browser-tab-close-size: 32px;
       --browser-control-radius: 0.55rem;
       box-sizing: border-box;
+      container-type: inline-size;
       display: flex;
       flex: 1 1 auto;
 	      flex-direction: column;
@@ -395,8 +440,8 @@
 
     .browser-toolbar {
       display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      grid-template-areas: "nav address";
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas: "nav address controls";
       gap: 8px;
       align-items: center;
       padding: 8px 10px 9px;
@@ -475,18 +520,18 @@
 
     .browser-meta-top {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 1fr);
       gap: 10px;
-      align-items: end;
+      align-items: center;
     }
 
     .browser-session-tabs {
       display: flex;
-      align-items: end;
+      align-items: center;
       gap: 4px;
       min-width: 0;
       overflow-x: auto;
-      padding: 1px 0 0;
+      padding: 0;
       scrollbar-width: thin;
       overflow-y: hidden;
     }
@@ -520,7 +565,7 @@
       flex: 0 1 210px;
       position: relative;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) var(--browser-tab-close-size);
+      grid-template-columns: minmax(0, 1fr) 18px var(--browser-tab-close-size);
       align-items: center;
       gap: 3px;
       min-width: 128px;
@@ -595,6 +640,20 @@
       font-weight: 600;
     }
 
+    .browser-tab-loading {
+      justify-self: center;
+      color: color-mix(in srgb, var(--color-text) 66%, var(--color-primary) 34%);
+      font-size: 0.96rem;
+      line-height: 1;
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    .browser-tab-loading.is-visible {
+      opacity: 1;
+      visibility: visible;
+    }
+
     .browser-tab-close {
       display: inline-flex;
       align-items: center;
@@ -647,11 +706,12 @@
     }
 
     .browser-session-controls {
+      grid-area: controls;
       display: flex;
-      align-items: end;
+      align-items: center;
+      justify-content: flex-end;
       gap: 6px;
       min-width: 0;
-      padding-bottom: 7px;
     }
 
     .browser-annotate-toggle {
@@ -730,69 +790,73 @@
       background: color-mix(in srgb, var(--color-panel) 82%, transparent);
     }
 
-    .browser-extension-warning,
-    .browser-extension-message,
-    .browser-extension-error {
+    .browser-quick-location {
+      padding: 9px 2px;
+      border-top: 1px solid var(--color-border);
+    }
+
+    .browser-quick-row,
+    .browser-zoom-actions {
       display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      padding: 9px 10px;
-      border-radius: 7px;
-      font-size: 0.8rem;
-      line-height: 1.35;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
     }
 
-    .browser-extension-warning {
-      border: 1px solid color-mix(in srgb, #d97706 42%, var(--color-border));
-      background: color-mix(in srgb, #d97706 14%, var(--color-background));
-      color: color-mix(in srgb, var(--color-text) 86%, #92400e);
-    }
-
-    .browser-extension-warning .material-symbols-outlined {
-      color: #b45309;
-      font-size: 19px;
-    }
-
-    .browser-extension-url {
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      padding: 8px;
-      border: 1px solid color-mix(in srgb, var(--color-border) 58%, transparent);
-      border-radius: 7px;
+    .browser-location-toggle,
+    .browser-zoom-stepper {
+      display: inline-flex;
+      align-items: center;
+      overflow: hidden;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
       background: var(--color-panel);
     }
 
-    .browser-extension-url label {
-      font-size: 0.76rem;
-      color: var(--color-text-secondary);
-    }
-
-    .browser-extension-url input {
-      min-width: 0;
-      min-height: 32px;
-      padding: 6px 8px;
-      border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
-      border-radius: 6px;
-      background: var(--color-input);
-      color: var(--color-text);
-    }
-
-    .browser-extension-url-actions {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 7px;
-    }
-
-    .browser-extension-url-actions .btn {
+    .browser-location-toggle button,
+    .browser-zoom-actions button {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
-      width: 100%;
-      min-width: 0;
       min-height: 30px;
+      border: 0;
+      padding: 4px 10px;
+      background: transparent;
+      color: var(--color-text-secondary);
+      font: inherit;
+      font-size: 0.8rem;
+      cursor: pointer;
     }
+
+    .browser-location-toggle button[aria-pressed="true"] {
+      background: var(--color-background);
+      color: var(--color-text);
+      box-shadow: inset 0 0 0 1px var(--color-border);
+      border-radius: 6px;
+    }
+
+    .browser-configure-host {
+      display: block;
+      margin-top: 6px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: color-mix(in srgb, var(--color-text) 76%, transparent);
+      font: inherit;
+      font-size: 0.75rem;
+      cursor: pointer;
+    }
+
+    .browser-configure-host:hover { color: var(--color-text); text-decoration: underline; }
+    .browser-zoom-row { padding: 9px 2px; border-block: 1px solid var(--color-border); }
+    .browser-zoom-value { min-width: 44px; text-align: center; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+    .browser-zoom-actions { gap: 4px; }
+    .browser-zoom-actions button { padding: 4px; }
+    .browser-zoom-actions x-icon { font-size: 18px; }
+    .browser-zoom-actions button:disabled,
+    .browser-location-toggle button:disabled { opacity: 0.4; cursor: default; }
+    .browser-quick-location button:focus-visible,
+    .browser-zoom-actions button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 
     .browser-extension-preset,
     .browser-extension-list {
@@ -801,14 +865,8 @@
       gap: 7px;
     }
 
-    .browser-extension-section-title {
-      padding: 6px 2px 0;
-      color: var(--color-text-secondary);
-      font-size: 0.76rem;
-      font-weight: 700;
-    }
-
     .browser-extension-preset label,
+    .browser-quick-row > span,
     .browser-extension-list-header {
       font-size: 0.76rem;
       font-weight: 650;
@@ -965,16 +1023,6 @@
       opacity: 0.58;
     }
 
-    .browser-extension-message {
-      background: color-mix(in srgb, #15803d 12%, var(--color-background));
-      color: color-mix(in srgb, var(--color-text) 88%, #166534);
-    }
-
-    .browser-extension-error {
-      background: color-mix(in srgb, #be123c 12%, var(--color-background));
-      color: #9f1239;
-    }
-
       .browser-stage {
         flex: 1 1 auto;
 	        min-height: 0;
@@ -988,19 +1036,31 @@
         cursor: crosshair;
       }
 
-	    .browser-frame {
-	      display: block;
-	      position: absolute;
-	      inset: 0;
-	      width: 100%;
-	      height: 100%;
-	      min-width: 0;
-	      min-height: 0;
-	      object-fit: fill;
-	      image-rendering: auto;
-	      user-select: none;
-	      background: #fff;
-      }
+    .browser-frame {
+      display: block;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      object-fit: contain;
+      image-rendering: auto;
+      user-select: none;
+      background: #fff;
+    }
+
+    .browser-interactive-frame {
+      display: block;
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      box-sizing: border-box;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #fff;
+    }
 
     .browser-annotation-layer {
       position: absolute;
@@ -1029,6 +1089,29 @@
     .browser-annotation-box.is-draft {
       border-style: dashed;
       background: rgba(51, 153, 255, 0.1);
+    }
+
+    .browser-annotation-box.is-hover {
+      border-color: #22c55e;
+      background: rgba(34, 197, 94, 0.12);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.58);
+    }
+
+    .browser-annotation-hover-label {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      max-width: min(320px, calc(100vw - 24px));
+      overflow: hidden;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: rgba(6, 78, 59, 0.92);
+      color: #fff;
+      font-size: 0.7rem;
+      font-weight: 700;
+      line-height: 1.3;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .browser-annotation-number {
@@ -1082,6 +1165,17 @@
       font-weight: 750;
     }
 
+    .browser-annotation-popover-title {
+      justify-content: space-between;
+    }
+
+    .browser-annotation-popover-heading {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
     .browser-annotation-popover textarea {
       width: 100%;
       min-height: 82px;
@@ -1103,7 +1197,6 @@
       gap: 7px;
     }
 
-    .browser-annotation-actions .btn,
     .browser-annotation-tray-actions .btn {
       min-height: 30px;
       padding: 0 10px;
@@ -1136,6 +1229,7 @@
       cursor: grabbing;
     }
 
+    .browser-annotation-popover-close,
     .browser-annotation-clear,
     .browser-annotation-chip button {
       display: inline-flex;
@@ -1153,12 +1247,14 @@
       cursor: pointer;
     }
 
+    .browser-annotation-popover-close:hover,
     .browser-annotation-clear:hover,
     .browser-annotation-chip button:hover {
       background: color-mix(in srgb, var(--color-panel) 82%, transparent);
       color: var(--color-text);
     }
 
+    .browser-annotation-popover-close .material-symbols-outlined,
     .browser-annotation-clear .material-symbols-outlined,
     .browser-annotation-chip button .material-symbols-outlined {
       font-size: 16px;
@@ -1201,6 +1297,87 @@
       line-height: 1.25;
     }
 
+    .browser-annotation-actions,
+    .browser-annotation-tray-actions {
+      align-items: center;
+      gap: 0.58rem;
+    }
+
+    .browser-annotation-mic,
+    .browser-annotation-send {
+      display: inline-flex;
+      flex: 0 0 3.15rem;
+      align-items: center;
+      justify-content: center;
+      width: 3.15rem;
+      min-width: 3.15rem;
+      height: 3.15rem;
+      margin: 0;
+      padding: 0;
+      border: 1px solid transparent;
+      color: #fff;
+      cursor: pointer;
+      transition: background-color 0.2s ease, color 0.2s ease, transform 0.12s ease;
+    }
+
+    .browser-annotation-mic {
+      border-radius: 12px;
+      background: transparent;
+      color: grey;
+    }
+
+    .browser-annotation-mic svg {
+      transform-origin: center;
+      transition: color 0.2s ease, transform 0.12s ease-in-out;
+    }
+
+    .browser-annotation-mic.mic-disabled {
+      color: #5f6368;
+      cursor: not-allowed;
+      opacity: 0.58;
+    }
+
+    .browser-annotation-mic.mic-activating,
+    .browser-annotation-mic.mic-processing {
+      animation: browser-mic-pulse 0.8s infinite;
+    }
+
+    .browser-annotation-mic.mic-activating { color: silver; }
+    .browser-annotation-mic.mic-listening { color: red; }
+    .browser-annotation-mic.mic-recording { color: green; }
+    .browser-annotation-mic.mic-waiting { color: teal; }
+    .browser-annotation-mic.mic-processing { color: darkcyan; }
+
+    @media (hover: hover) {
+      .browser-annotation-mic:not(.mic-disabled):hover svg { transform: scale(1.08); }
+    }
+
+    .browser-annotation-mic:not(.mic-disabled):active svg { transform: scale(0.92); }
+
+    .browser-annotation-send {
+      border-radius: 12px;
+      background: var(--color-highlight);
+    }
+
+    .browser-annotation-send:hover { background: color-mix(in srgb, var(--color-highlight) 80%, black); }
+    .browser-annotation-send:active { background: color-mix(in srgb, var(--color-highlight) 65%, black); transform: translateY(1px) scale(0.98); }
+    .browser-annotation-send:disabled {
+      background: var(--color-highlight);
+      cursor: not-allowed;
+      opacity: 0.5;
+    }
+
+    .browser-annotation-mic svg,
+    .browser-annotation-send .material-symbols-outlined {
+      width: 1.5rem;
+      height: 1.5rem;
+      font-size: 1.78rem;
+    }
+
+    @keyframes browser-mic-pulse {
+      50% { transform: scale(1.1); }
+    }
+
     .browser-empty {
       display: flex;
       align-items: center;
@@ -1230,7 +1407,6 @@
       background: color-mix(in srgb, #7f1d1d 22%, var(--color-background));
     }
 
-    .browser-status,
     .browser-error {
       display: inline-flex;
       align-items: center;
@@ -1241,15 +1417,10 @@
       white-space: nowrap;
     }
 
-    .browser-status span:not(.material-symbols-outlined),
     .browser-error {
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
-    }
-
-    .browser-status .material-symbols-outlined {
-      font-size: 15px;
     }
 
 	    .browser-modal .spinning,
@@ -1277,13 +1448,34 @@
       color: var(--color-text);
     }
 
+    .browser-starting .material-symbols-outlined {
+      font-size: 1.45rem;
+    }
+
     @container (max-width: 460px) {
+      .browser-toolbar {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas:
+          "nav . controls"
+          "address address address";
+        align-items: center;
+        gap: 7px;
+      }
+
+      .browser-navigation {
+        justify-content: flex-start;
+      }
+
+      .browser-address-form {
+        width: 100%;
+      }
+
       .browser-meta-top {
         grid-template-columns: minmax(0, 1fr);
       }
 
       .browser-session-controls {
-        width: 100%;
+        width: auto;
         justify-content: flex-end;
       }
 
@@ -1302,7 +1494,7 @@
         height: var(--browser-control-size);
       }
 
-      .browser-annotate-toggle {
+      .browser-panel button.browser-annotate-toggle {
         width: var(--browser-control-size);
         min-width: var(--browser-control-size);
         padding: 0;
@@ -1315,6 +1507,7 @@
       .browser-extension-dropdown {
         right: 0;
         left: auto;
+        top: calc(var(--browser-control-size) + var(--browser-address-height) + 13px);
         width: min(296px, calc(100vw - 72px));
       }
 

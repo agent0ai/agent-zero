@@ -1,5 +1,6 @@
 import initialize
 from helpers import dotenv, extension, runtime
+from helpers.api import csrf_protect, requires_auth
 from helpers.print_style import PrintStyle
 from helpers.server_startup import run_uvicorn_with_retries
 from helpers.ui_server import UiServerRuntime, configure_process_environment
@@ -15,7 +16,9 @@ def run():
     server_runtime, host, port = prepare_web_runtime()
 
     PrintStyle().print("Initializing Agent Zero components...")
-    init_a0()
+    finish_init = init_a0()
+    if callable(finish_init):
+        finish_init()
 
     PrintStyle().print("Starting UI/API server...")
     start_web_server(server_runtime, host, port)
@@ -72,12 +75,25 @@ def create_flush_callback():
 
 @extension.extensible
 def init_a0():
+    init_preload = initialize.initialize_preload()
     init_chats = initialize.initialize_chats()
     init_chats.result_sync()
 
-    initialize.initialize_mcp()
-    initialize.initialize_job_loop()
-    initialize.initialize_preload()
+    def finish_init():
+        # Give the first chat a warm model without waiting indefinitely on downloads.
+        if init_preload:
+            try:
+                init_preload.result_sync(timeout=10)
+            except TimeoutError:
+                pass
+            except Exception as e:
+                PrintStyle().error(f"Error waiting for preload: {e}")
+
+        initialize.initialize_mcp()
+        initialize.initialize_job_loop()
+
+    # Let end hooks run during warmup before waiting and starting MCP/jobs.
+    return finish_init
 
 
 if __name__ == "__main__":

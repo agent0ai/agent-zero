@@ -1,9 +1,9 @@
-# Generic OAuth connection settings. Only Codex is implemented for now.
+# Generic OAuth connection settings.
 codex:
   enabled: true
 
-  # Empty means auto-discover CODEX_HOME/auth.json, ~/.codex/auth.json,
-  # CHATGPT_LOCAL_HOME/auth.json, then ~/.chatgpt-local/auth.json.
+  # Empty stores credentials in Agent Zero's private OAuth directory.
+  # Never share a rotating refresh-token file with Codex CLI or another client.
   auth_file_path: ""
 
   issuer: "https://auth.openai.com"
@@ -21,13 +21,41 @@ codex:
   forced_workspace_id: ""
 
   upstream_base_url: "https://chatgpt.com/backend-api/codex"
-  codex_version: ""
+  codex_version: "0.166.0"
   models: []
   request_timeout_seconds: 120
 
+  # Defaults for Codex Responses requests. Explicit model/request values win.
+  reasoning_effort: "high"
+  reasoning_summary: "auto"
+  text_verbosity: "medium"
+
   # The OpenAI-compatible wrapper is mounted at /oauth/codex/v1.
-  # It is loopback-only by default and does not emit CORS headers.
+  # Agent Zero authenticates its internal calls automatically; external clients must supply a token.
+  # The legacy require_proxy_token setting is retained for saved-config compatibility; loopback is never sufficient authorization.
   proxy_base_path: "/oauth/codex"
   callback_path: "/auth/callback"
   require_proxy_token: false
   proxy_token: ""
+
+github_copilot:
+  enabled: true
+  enterprise_domain: ""
+
+gemini_api:
+  enabled: true
+  client_id: ""
+  client_secret: ""
+  quota_project_id: ""
+  scopes:
+    - openid
+    - email
+    - profile
+    - https://www.googleapis.com/auth/cloud-platform
+    - https://www.googleapis.com/auth/generative-language.retriever
+  api_base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+  proxy_base_path: "/oauth/gemini-api"
+  callback_path: "/oauth/gemini-api/callback"
+
+xai_grok:
+  enabled: true

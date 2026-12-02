@@ -11,6 +11,14 @@
   flex-shrink: 0;
 }
 
+.process-group.utility-only {
+  display: none !important;
+}
+
+.show-utility-messages .process-group.utility-only {
+  display: flex !important;
+}
+
 /* Embedded Process Group inside Response */
 .process-group.embedded {
   display: flex;
@@ -188,28 +196,12 @@
   --step-accent: #0f766e;
 }
 
-/* EXE - code_exe type (magenta/purple) */
-.process-group .EXE {
-  --step-accent: #ba68c8;
-}
-.light-mode .process-group .EXE {
-  --step-accent: #7c3aed;
-}
-
 /* WWW - browser type (indigo) */
 .process-group .WWW {
   --step-accent: #818cf8;
 }
 .light-mode .process-group .WWW {
   --step-accent: #4f46e5;
-}
-
-/* WAIT - progress type (slate) */
-.process-group .HDL {
-  --step-accent: #94a3b8;
-}
-.light-mode .process-group .HDL {
-  --step-accent: #475569;
 }
 
 /* INF - info type (gray) */
@@ -377,6 +369,28 @@
   overflow: hidden;
 }
 
+.process-group-show-more {
+  align-self: flex-start;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-family: var(--font-family-main);
+  font-size: var(--font-size-xs);
+  padding: var(--spacing-xs) 0;
+  opacity: 0.7;
+  text-decoration: none;
+  transition: opacity 0.15s ease;
+}
+
+.process-group-show-more:hover,
+.process-group-show-more:focus-visible {
+  opacity: 1;
+}
+
 /* Individual Process Step */
 .process-step {
   display: flex;
@@ -385,6 +399,14 @@
   transition: background-color 0.15s ease;
   max-width: 100%;
   overflow: hidden;
+}
+
+.process-step.message-util {
+  display: none;
+}
+
+.show-utility-messages .process-step.message-util {
+  display: flex;
 }
 
 /* Utility/Info/Hint steps have subtle background tint */
@@ -670,6 +692,8 @@
   color: #c9d1d9;
   white-space: pre;
   font-family: monospace;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   /* max-width: fit-content; */
   /* overflow: auto; */
   /* -webkit-overflow-scrolling: touch; */
@@ -874,5 +898,3 @@
 .process-step:not(.expanded) > .process-step-detail > .step-detail-actions {
   display: none;
 }
-
-

@@ -12,7 +12,7 @@ the old and the new system. */
   left: 0;
   width: 100%;
   height: 100%;
-  z-index: 2000;
+  z-index: 5000;
 }
 .modal.show {
   display: block;
@@ -49,7 +49,7 @@ the old and the new system. */
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 2001;
+  z-index: 5001;
 }
 
 /* Modal Backdrop */
@@ -297,7 +297,7 @@ the old and the new system. */
 }
 .btn.primary {
   border-color: color-mix(in srgb, var(--color-primary) 42%, var(--color-border));
-  background: color-mix(in srgb, #2196f3 78%, var(--color-panel));
+  background: color-mix(in srgb, var(--color-highlight) 78%, var(--color-panel));
   color: white;
   width: fit-content;
   align-items: center;
@@ -307,8 +307,8 @@ the old and the new system. */
   cursor: not-allowed;
 }
 .btn-ok {
-  border-color: color-mix(in srgb, #4248f1 56%, var(--color-border));
-  background: color-mix(in srgb, #4248f1 86%, var(--color-panel));
+  border-color: color-mix(in srgb, var(--color-highlight) 56%, var(--color-border));
+  background: color-mix(in srgb, var(--color-highlight) 86%, var(--color-panel));
   color: white;
   display: inline-flex;
   align-items: center;
@@ -319,11 +319,11 @@ the old and the new system. */
   max-width: 20px;
 }
 .btn-ok:hover {
-  border-color: color-mix(in srgb, #656bff 70%, var(--color-border));
-  background: #353bc5;
+  border-color: color-mix(in srgb, var(--color-highlight) 70%, var(--color-border));
+  background: color-mix(in srgb, var(--color-highlight) 80%, black);
 }
 .btn-ok:active {
-  background: #2b309c;
+  background: color-mix(in srgb, var(--color-highlight) 65%, black);
 }
 .btn-cancel {
   background: transparent;
@@ -348,8 +348,8 @@ the old and the new system. */
   color: var(--color-background);
 }
 .btn-field {
-  border-color: color-mix(in srgb, #2196f3 48%, var(--color-border));
-  background: color-mix(in srgb, #2196f3 78%, var(--color-panel));
+  border-color: color-mix(in srgb, var(--color-highlight) 48%, var(--color-border));
+  background: color-mix(in srgb, var(--color-highlight) 78%, var(--color-panel));
   color: white;
   width: fit-content;
 }
@@ -521,6 +521,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .loading {
+  --loading-delay: 500ms;
   width: calc(100% - 4rem);
   max-width: 1200px;
   min-height: 50px;
@@ -530,7 +531,7 @@ input[type="range"]::-moz-range-thumb {
   overflow: hidden;
   margin: 2rem auto;
   opacity: 0;
-  animation: fadeIn 500ms ease-out 500ms forwards;
+  animation: fadeIn 500ms ease-out var(--loading-delay) forwards;
 }
 
 @keyframes fadeIn {
@@ -555,8 +556,10 @@ input[type="range"]::-moz-range-thumb {
     var(--color-border),
     var(--color-background)
   );
-  animation: shimmer 2s infinite;
-  animation-delay: 250ms;
+  opacity: 0;
+  animation:
+    shimmer 2s linear var(--loading-delay) infinite,
+    fadeIn 0s linear var(--loading-delay) forwards;
   background-size: 200% 100%;
 }
 

@@ -3,12 +3,20 @@ from __future__ import annotations
 import ipaddress
 import json
 import time
-from typing import Any
+from typing import Any, Callable
 
 from flask import Response, jsonify, request, stream_with_context
 
 from plugins._oauth.helpers import codex
 from plugins._oauth.helpers.config import codex_config
+from plugins._oauth.helpers.providers import (
+    GEMINI_API_PROVIDER_ID,
+    GITHUB_COPILOT_PROVIDER_ID,
+    XAI_GROK_PROVIDER_ID,
+    ProviderError,
+    get_provider,
+    provider_registry,
+)
 from plugins._oauth.helpers.state import pop_attempt
 
 
@@ -38,6 +46,9 @@ def register_oauth_routes(app) -> None:
         if endpoint in app.view_functions:
             continue
         app.add_url_rule(rule, endpoint, view_func, methods=methods)
+
+    for provider in provider_registry().values():
+        provider.register_routes(app)
 
 
 def codex_health():
@@ -91,6 +102,8 @@ def codex_models():
                 ],
             }
         )
+    except ProviderError as exc:
+        return _json_error(str(exc), status=exc.status, code=exc.code)
     except Exception as exc:
         return _json_error(str(exc), status=502, code="upstream_error")
 
@@ -116,6 +129,8 @@ def codex_responses():
             body=json.dumps(upstream_body),
             stream=True,
         )
+    except ProviderError as exc:
+        return _json_error(str(exc), status=exc.status, code=exc.code)
     except Exception as exc:
         return _json_error(str(exc), status=502, code="upstream_error")
 
@@ -157,13 +172,19 @@ def codex_chat_completions():
             body=json.dumps(codex.prepare_responses_body(response_body, force_stream=True)),
             stream=True,
         )
+    except ProviderError as exc:
+        return _json_error(str(exc), status=exc.status, code=exc.code)
     except Exception as exc:
         return _json_error(str(exc), status=502, code="upstream_error")
 
     if not upstream.ok:
         return _copy_upstream_response(upstream)
     if wants_stream:
-        return _stream_chat_completion(upstream, str(body.get("model") or response_body["model"]))
+        options = body.get("stream_options")
+        return _stream_chat_completion(
+            upstream, str(body.get("model") or response_body["model"]),
+            include_usage=isinstance(options, dict) and options.get("include_usage") is True,
+        )
 
     try:
         completed = codex.collect_completed_response(upstream)
@@ -171,6 +192,10 @@ def codex_chat_completions():
         return _json_error(str(exc), status=502, code="upstream_error")
 
     text = codex.response_text(completed)
+    finish_reason = _chat_finish_reason(completed)
+    if finish_reason is None:
+        error = completed.get("error") or {}
+        return _json_error(error.get("message") or "Codex did not complete the response.", status=502, code="upstream_error")
     return jsonify(
         {
             "id": f"chatcmpl_{int(time.time() * 1000)}",
@@ -181,75 +206,375 @@ def codex_chat_completions():
                 {
                     "index": 0,
                     "message": {"role": "assistant", "content": text},
-                    "finish_reason": "stop",
+                    "finish_reason": finish_reason,
                 }
             ],
-            "usage": completed.get("usage") or {},
+            "usage": _chat_usage(completed.get("usage")),
         }
     )
+
+
+def github_copilot_health():
+    return jsonify(
+        {
+            "ok": True,
+            "provider": GITHUB_COPILOT_PROVIDER_ID,
+            "base_path": "/oauth/github-copilot",
+        }
+    )
+
+
+def github_copilot_models():
+    if request.method == "OPTIONS":
+        return _options_response()
+    denied = _proxy_denied_response()
+    if denied:
+        return denied
+
+    provider = get_provider(GITHUB_COPILOT_PROVIDER_ID)
+    return jsonify(
+        {
+            "object": "list",
+            "data": [
+                {
+                    "id": model,
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "github-copilot-oauth",
+                }
+                for model in provider.models()
+            ],
+        }
+    )
+
+
+def github_copilot_chat_completions():
+    if request.method == "OPTIONS":
+        return _options_response()
+    return _github_copilot_json_proxy("/chat/completions")
+
+
+def github_copilot_responses():
+    if request.method == "OPTIONS":
+        return _options_response()
+    return _github_copilot_json_proxy("/responses")
+
+
+def xai_grok_health():
+    return jsonify(
+        {
+            "ok": True,
+            "provider": XAI_GROK_PROVIDER_ID,
+            "base_path": "/oauth/xai-grok",
+        }
+    )
+
+
+def xai_grok_callback():
+    provider = get_provider(XAI_GROK_PROVIDER_ID)
+    result = provider.complete_callback(dict(request.args), request)
+    if result.ok:
+        return _html_page("xAI Grok Connected", result.account_label or "Connected")
+    return _html_page("xAI Grok Sign-In Failed", result.error or "The OAuth callback failed."), 400
+
+
+def xai_grok_models():
+    if request.method == "OPTIONS":
+        return _options_response()
+    denied = _proxy_denied_response()
+    if denied:
+        return denied
+
+    provider = get_provider(XAI_GROK_PROVIDER_ID)
+    return jsonify(
+        {
+            "object": "list",
+            "data": [
+                {
+                    "id": model,
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "xai-grok-oauth",
+                }
+                for model in provider.models()
+            ],
+        }
+    )
+
+
+def xai_grok_chat_completions():
+    if request.method == "OPTIONS":
+        return _options_response()
+    return _xai_grok_json_proxy("/chat/completions")
+
+
+def xai_grok_responses():
+    if request.method == "OPTIONS":
+        return _options_response()
+    return _xai_grok_json_proxy("/responses")
+
+
+def gemini_api_health():
+    return jsonify(
+        {
+            "ok": True,
+            "provider": GEMINI_API_PROVIDER_ID,
+            "base_path": "/oauth/gemini-api",
+        }
+    )
+
+
+def gemini_api_callback():
+    provider = get_provider(GEMINI_API_PROVIDER_ID)
+    result = provider.complete_callback(dict(request.args), request)
+    if result.ok:
+        return _html_page("Google Gemini API Connected", result.account_label or "Connected")
+    return _html_page("Google Gemini API Sign-In Failed", result.error or "The OAuth callback failed."), 400
+
+
+def gemini_api_models():
+    if request.method == "OPTIONS":
+        return _options_response()
+    denied = _proxy_denied_response()
+    if denied:
+        return denied
+
+    provider = get_provider(GEMINI_API_PROVIDER_ID)
+    return jsonify(
+        {
+            "object": "list",
+            "data": [
+                {
+                    "id": model,
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "gemini-api-oauth",
+                }
+                for model in provider.models()
+            ],
+        }
+    )
+
+
+def gemini_api_chat_completions():
+    if request.method == "OPTIONS":
+        return _options_response()
+    return _gemini_api_json_proxy("/chat/completions")
+
+
+def gemini_api_responses():
+    if request.method == "OPTIONS":
+        return _options_response()
+    return _gemini_api_json_proxy("/responses")
+
+
+def _github_copilot_json_proxy(path: str):
+    from plugins._oauth.helpers.providers.github_copilot import COPILOT_HEADERS, safe_copilot_base_url
+
+    return _oauth_json_proxy(
+        GITHUB_COPILOT_PROVIDER_ID,
+        path,
+        "GitHub Copilot OAuth is not connected.",
+        lambda auth: safe_copilot_base_url(auth.get("base_url"), auth.get("enterprise_domain")),
+        lambda auth, access: {
+            **COPILOT_HEADERS,
+            "Authorization": f"Bearer {access}",
+            "Content-Type": "application/json",
+        },
+    )
+
+
+def _xai_grok_json_proxy(path: str):
+    from plugins._oauth.helpers.providers.xai_grok import safe_api_base_url
+
+    return _oauth_json_proxy(
+        XAI_GROK_PROVIDER_ID,
+        path,
+        "xAI Grok OAuth is not connected.",
+        lambda auth: safe_api_base_url(auth.get("base_url")),
+        lambda auth, access: {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {access}",
+            "Content-Type": "application/json",
+        },
+        require_refresh=True,
+    )
+
+
+def _gemini_api_json_proxy(path: str):
+    from plugins._oauth.helpers.providers.gemini_api import _gemini_headers, safe_api_base_url
+
+    return _oauth_json_proxy(
+        GEMINI_API_PROVIDER_ID,
+        path,
+        "Google Gemini API OAuth is not connected.",
+        lambda auth: safe_api_base_url(auth.get("base_url")),
+        lambda auth, access: {
+            **_gemini_headers(auth),
+            "Content-Type": "application/json",
+        },
+        require_refresh=True,
+    )
+
+
+def _oauth_json_proxy(
+    provider_id: str,
+    path: str,
+    not_connected_message: str,
+    base_url_for: Callable[[dict[str, Any]], str],
+    headers_for: Callable[[dict[str, Any], str], dict[str, str]],
+    *,
+    require_refresh: bool = False,
+):
+    denied = _proxy_denied_response()
+    if denied:
+        return denied
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _json_error("Request body must be a JSON object.")
+
+    try:
+        auth = _provider_auth(provider_id)
+    except ProviderError as exc:
+        return _json_error(str(exc), status=exc.status, code=exc.code)
+    except Exception as exc:
+        return _json_error(str(exc), status=502, code="upstream_error")
+
+    access = str(auth.get("access") or "")
+    refresh = str(auth.get("refresh") or "")
+    if not access or (require_refresh and not refresh):
+        return _json_error(not_connected_message, status=401, code="not_connected")
+
+    wants_stream = body.get("stream") is True
+    try:
+        import requests
+
+        base_url = base_url_for(auth)
+        upstream = requests.post(
+            f"{base_url}{path}",
+            headers=headers_for(auth, access),
+            json=body,
+            stream=wants_stream,
+            timeout=120,
+        )
+    except ProviderError as exc:
+        return _json_error(str(exc), status=exc.status, code=exc.code)
+    except Exception as exc:
+        return _json_error(str(exc), status=502, code="upstream_error")
+
+    if wants_stream and upstream.ok:
+        return _stream_upstream_sse(upstream)
+    return _copy_upstream_response(upstream)
+
+
+def _provider_auth(provider_id: str) -> dict[str, Any]:
+    provider = get_provider(provider_id)
+    ensure_fresh_auth = getattr(provider, "ensure_fresh_auth", None)
+    read_auth = getattr(provider, "read_auth", None)
+    if callable(ensure_fresh_auth):
+        auth = ensure_fresh_auth()
+    elif callable(read_auth):
+        auth = read_auth()
+    else:
+        auth = {}
+    return auth if isinstance(auth, dict) else {}
 
 
 def _stream_upstream_sse(upstream):
     headers = codex.response_headers(upstream)
     headers.setdefault("Content-Type", "text/event-stream")
     headers.setdefault("Cache-Control", "no-cache")
-    return Response(
+    response = Response(
         stream_with_context(upstream.iter_content(chunk_size=8192)),
         status=upstream.status_code,
         headers=headers,
     )
+    response.call_on_close(upstream.close)
+    return response
 
 
-def _stream_chat_completion(upstream, model: str):
-    created = int(time.time())
-    chunk_id = f"chatcmpl_{int(time.time() * 1000)}"
+def _chat_usage(usage: Any) -> dict[str, Any]:
+    if not isinstance(usage, dict):
+        return {}
+    names = {
+        "input_tokens": "prompt_tokens",
+        "output_tokens": "completion_tokens",
+        "input_tokens_details": "prompt_tokens_details",
+        "output_tokens_details": "completion_tokens_details",
+    }
+    return {names.get(key, key): value for key, value in usage.items()}
+
+
+def _chat_finish_reason(response: dict[str, Any]) -> str | None:
+    status = response.get("status")
+    if status == "incomplete":
+        reason = (response.get("incomplete_details") or {}).get("reason")
+        return {"max_output_tokens": "length", "content_filter": "content_filter"}.get(reason)
+    return "stop" if status in {None, "completed"} else None
+
+
+def _stream_chat_completion(upstream, model: str, *, include_usage: bool = False):
+    base = {
+        "id": f"chatcmpl_{int(time.time() * 1000)}",
+        "object": "chat.completion.chunk",
+        "created": int(time.time()),
+        "model": model,
+        **({"usage": None} if include_usage else {}),
+    }
 
     def generate():
-        yield _sse_data(
-            {
-                "id": chunk_id,
-                "object": "chat.completion.chunk",
-                "created": created,
-                "model": model,
+        usage = {}
+        finish_reason = "stop"
+        terminal = False
+        try:
+            yield _sse_data({
+                **base,
                 "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
-            }
-        )
-        for event in codex.iter_sse_events(upstream):
-            data = event.get("data")
-            if not data:
-                continue
-            try:
-                parsed = json.loads(data)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(parsed, dict):
-                continue
-            for delta in codex.extract_sse_text_deltas(parsed, event.get("event", "")):
-                yield _sse_data(
-                    {
-                        "id": chunk_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model,
-                        "choices": [
-                            {
-                                "index": 0,
-                                "delta": {"content": delta},
-                                "finish_reason": None,
-                            }
-                        ],
+            })
+            for event in codex.iter_sse_events(upstream):
+                data = event.get("data")
+                if not data:
+                    continue
+                try:
+                    parsed = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(parsed, dict):
+                    continue
+                event_type = parsed.get("type") or event.get("event", "")
+                response = parsed.get("response")
+                response = response if isinstance(response, dict) else {}
+                if event_type in {"error", "response.failed"}:
+                    error = response.get("error") or parsed.get("error") or {
+                        "message": parsed.get("message") or "Codex response failed.",
+                        "type": "upstream_error",
                     }
-                )
-        yield _sse_data(
-            {
-                "id": chunk_id,
-                "object": "chat.completion.chunk",
-                "created": created,
-                "model": model,
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            }
-        )
-        yield "data: [DONE]\n\n"
+                    yield _sse_data({"error": error})
+                    yield "data: [DONE]\n\n"
+                    return
+                if event_type in {"response.completed", "response.incomplete"}:
+                    terminal = True
+                    usage = _chat_usage(response.get("usage") or parsed.get("usage"))
+                    finish_reason = _chat_finish_reason({**response, "status": event_type.removeprefix("response.")})
+                for delta in codex.extract_sse_text_deltas(parsed, event.get("event", "")):
+                    yield _sse_data({
+                        **base,
+                        "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": None}],
+                    })
+            if not terminal or finish_reason is None:
+                yield _sse_data({"error": {"message": "Codex stream ended without a valid terminal response.", "type": "upstream_error"}})
+                yield "data: [DONE]\n\n"
+                return
+            yield _sse_data({
+                **base,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
+            })
+            if include_usage and usage:
+                yield _sse_data({**base, "choices": [], "usage": usage})
+            yield "data: [DONE]\n\n"
+        finally:
+            upstream.close()
 
     return Response(
         stream_with_context(generate()),
@@ -272,14 +597,14 @@ def _proxy_denied_response() -> Response | None:
 
 
 def _proxy_authorized() -> bool:
-    cfg = codex_config()
-    token = cfg["proxy_token"]
+    from plugins._oauth.helpers.providers import DUMMY_API_KEY
+
     supplied = _supplied_proxy_token()
-    if token and supplied == token:
-        return True
-    if cfg["require_proxy_token"]:
-        return False
-    return _host_is_local(request.host) or _remote_is_loopback(request.remote_addr)
+    configured_token = codex_config()["proxy_token"]
+    return bool(
+        supplied
+        and supplied in {DUMMY_API_KEY, configured_token}
+    )
 
 
 def _supplied_proxy_token() -> str:
@@ -295,18 +620,16 @@ def _supplied_proxy_token() -> str:
 
 
 def _host_is_local(host: str) -> bool:
-    hostname = (host or "").split(":", 1)[0].strip("[]").lower()
+    hostname = (host or "").strip().lower()
+    if hostname.startswith("["):
+        closing_bracket = hostname.find("]")
+        hostname = hostname[1:closing_bracket] if closing_bracket >= 0 else hostname.strip("[]")
+    elif hostname.count(":") == 1:
+        hostname = hostname.split(":", 1)[0]
     if hostname in {"localhost", "127.0.0.1", "::1"}:
         return True
     try:
         return ipaddress.ip_address(hostname).is_loopback
-    except ValueError:
-        return False
-
-
-def _remote_is_loopback(addr: str | None) -> bool:
-    try:
-        return ipaddress.ip_address(addr or "").is_loopback
     except ValueError:
         return False
 

@@ -1,73 +1,97 @@
 # First-Run Onboarding
 
 Use onboarding the first time you open Agent Zero, or any time the Web UI says
-your models still need setup. The wizard helps you pick a provider, add the
-needed key or connection, choose the main model, choose the utility model, and
-start chatting.
+your models still need setup. The wizard helps you pick Cloud, AI account, or
+Local access, configure a main model, choose a utility model, and start
+chatting.
 
-This example uses **Agent Zero API** with a fake demo key and
-`claude-opus-4-6`. Replace the demo key with your own key.
+This example uses **OpenRouter** with a masked demo key. Replace the demo key
+with your own key.
 
-## Choose Cloud Or Local
+## Open Onboarding
 
-Open the Web UI and click **Start Onboarding** from the welcome banner. On the
-first screen, choose whether Agent Zero should use a hosted provider or a local
-model server.
+Open the Web UI. The welcome screen can show account shortcuts, and the message
+composer is ready immediately.
 
-![Onboarding start screen with Cloud and Local choices](../res/usage/onboarding/onboarding-start.png)
+![Welcome message box and Quick Actions](../res/usage/webui/welcome-start.png)
 
-Choose **Cloud** when you want to use Agent Zero API, OpenRouter, Anthropic,
-OpenAI, Google, Venice, or another hosted provider. Choose **Local** when you
-want to connect to Ollama, LM Studio, or another model server running on your
-machine.
+If you send a message before models are configured, Agent Zero creates the chat,
+holds the message, and shows the model gate inside the conversation. Choose
+**Cloud provider**, **AI account**, or **Local model** to open onboarding.
 
-## Pick Agent Zero API
+![Chat model gate with Cloud, account, local and provider-plugin choices](../res/usage/opencode/model-gate.png)
 
-On the Cloud provider screen, click **Agent Zero API**.
+If your provider is missing from a grid, use **Didn't find your provider? Click
+to look in the Plugin Hub** underneath it. The Hub opens with **Provider**
+selected. Follow [OpenCode Go and Provider Plugins](opencode.md) for a complete
+example, from your first message through installation and model selection.
 
-![Cloud provider picker with Agent Zero API](../res/usage/onboarding/onboarding-cloud-provider.png)
+## Choose A Provider Path
 
-The ChatGPT/Codex account option is also available on this Cloud screen if you
-want to connect by device code instead of pasting a provider key.
+Choose **Cloud** when you want to paste an API key for OpenRouter, OpenAI,
+Anthropic, Google, Venice, or another hosted provider.
 
-## Add The Key And Main Model
+![Cloud provider picker with hosted providers](../res/usage/onboarding/onboarding-cloud-provider.png)
 
-Paste your Agent Zero API key in **API key**. The screenshot uses a fake example
-key, and the field is masked.
+Choose **Account** when you want to sign in with Codex/ChatGPT, GitHub Copilot,
+Google Cloud Gemini, or xAI Grok instead of pasting a provider key.
 
-Click the magnifier in **Main model** to open the model list, then choose
-`claude-opus-4-6`.
+For Codex/ChatGPT, onboarding suggests `gpt-6.1-terra` for the Main model and
+`gpt-6-luna` for the Utility model when they are available in your account.
+You can choose different models from the list.
 
-![Agent Zero API setup with model dropdown open](../res/usage/onboarding/onboarding-agent-zero-api-model-dropdown.png)
+Follow [Codex with Your ChatGPT Account](codex.md) for the complete sign-in
+walkthrough, including the ChatGPT security setting and device code.
 
-After the model is selected, click **Choose utility model**.
+![AI account picker with Codex, Copilot, Google Cloud Gemini, and Grok](../res/usage/onboarding/onboarding-account-provider.png)
 
-![Agent Zero API setup with key and main model selected](../res/usage/onboarding/onboarding-agent-zero-api-key-model.png)
+Choose **Local** when you want to connect to Ollama, LM Studio, oMLX, llama.cpp,
+vLLM, or another model server running on your machine.
+
+![Local model provider picker with Ollama, LM Studio, oMLX, llama.cpp, and vLLM](../res/usage/onboarding/onboarding-local-ollama-main.png)
+
+## Configure The Main Model
+
+For API-key providers, choose the main model and paste the provider key. The
+screenshot uses a masked demo key.
+
+![OpenRouter setup with main model and masked API key](../res/usage/onboarding/onboarding-agent-zero-api-key-model.png)
+
+After the main model is selected, click **Choose utility model**.
 
 ## Choose The Utility Model
 
-The utility model handles supporting work such as summarizing, organizing
-memory, and other background tasks.
+The utility model handles quick internal tasks such as summaries, naming, and
+memory. A small, fast, cheap model usually works best here. The wizard may
+prefill a utility provider and model, but it remains an explicit choice.
 
-Leave **Use same as Main Model** checked if you want both roles to use
-`claude-opus-4-6`.
-
-![Utility model step using the same model as main](../res/usage/onboarding/onboarding-utility-same-model.png)
-
-You can also uncheck **Use same as Main Model** and choose a different utility
-provider and model. For example, you might keep a strong main model for chat and
-use a faster or cheaper model for utility tasks.
+![Utility model step with OpenRouter and a fast Gemini model](../res/usage/onboarding/onboarding-utility-same-model.png)
 
 Click **Finish setup** when the utility model looks right.
+
+If onboarding opened after your first message, Agent Zero retries that held
+message as soon as the selected model is configured. Do not send it a second
+time. Switching that chat to an already configured preset can also let it
+continue.
 
 ## Start Chatting
 
 The ready screen confirms that model setup is done. Optional setup cards may
 appear for integrations such as Telegram, Email, WhatsApp, or plugins.
 
-![Onboarding ready screen after setup](../res/usage/onboarding/onboarding-ready.png)
+![Onboarding ready screen with Continue returning to the existing chat](../res/usage/onboarding/onboarding-ready.png)
 
-Click **Start Chatting** to create a chat and begin using Agent Zero.
+Click **Continue** to close onboarding. If you started setup from a chat,
+you stay in that chat, where Agent Zero answers your held message. Completing
+onboarding does not create another chat.
+
+## Customize or restore Welcome
+
+Use a section's handle to move it, or its close button to hide it. If the
+greeting or message box disappears, **Show all dismissed** at the bottom
+restores it. Layout choices stay in this browser. The adjacent puzzle button
+opens Plugin Hub's welcome extensions. See the
+[Welcome controls](usage.md#customize-welcome) for screenshots and keyboard help.
 
 > [!IMPORTANT]
 > Do not reuse the fake key shown in this guide. Paste your own provider key,

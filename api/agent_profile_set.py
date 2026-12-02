@@ -1,17 +1,9 @@
-from agent import Agent, AgentContext
-from helpers import subagents
+from agent import AgentContext
+from helpers import projects, subagents
 from helpers.api import ApiHandler, Request, Response
 from helpers.persist_chat import save_tmp_chat
 from helpers.state_monitor_integration import mark_dirty_for_context
 from initialize import initialize_agent
-
-
-def _agent_profile_labels() -> dict[str, str]:
-    return {
-        str(item.get("key") or ""): str(item.get("label") or item.get("key") or "")
-        for item in subagents.get_all_agents_list()
-        if item.get("key")
-    }
 
 
 class SetAgentProfile(ApiHandler):
@@ -27,28 +19,21 @@ class SetAgentProfile(ApiHandler):
         context = self.use_context(context_id, create_if_not_exists=False)
         if not context:
             return Response(status=404, response="Context not found")
-        if context.is_running():
-            return Response(
-                status=409,
-                response="Agent profile can be changed after the current run finishes.",
-            )
-
-        labels = _agent_profile_labels()
-        if profile not in labels:
+        profiles = subagents.get_available_agents_dict(
+            projects.get_context_project_name(context)
+        )
+        selected_profile = profiles.get(profile)
+        if selected_profile is None:
             return Response(status=404, response=f"Agent profile '{profile}' not found")
 
         config = initialize_agent(override_settings={"agent_profile": profile})
         context.config = config
-
-        agent = context.agent0
-        while agent:
-            agent.config = config
-            agent = agent.get_data(Agent.DATA_NAME_SUBORDINATE)
+        context.agent0.config = config
 
         save_tmp_chat(context)
         mark_dirty_for_context(context.id, reason="agent_profile_change")
         return {
             "ok": True,
             "agent_profile": profile,
-            "agent_profile_label": labels.get(profile, profile),
+            "agent_profile_label": selected_profile.title or profile,
         }

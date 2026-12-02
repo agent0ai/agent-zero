@@ -2,6 +2,7 @@
 <head>
   <script type="module">
     import { store } from "/components/canvas/right-canvas-store.js";
+    import { store as preferencesStore } from "/components/sidebar/bottom/preferences/preferences-store.js";
   </script>
 </head>
 <body>
@@ -24,21 +25,16 @@
       >
         <div class="right-canvas-resize-handle" title="Resize canvas" @pointerdown="$store.rightCanvas.startResize($event)"></div>
 
-        <nav class="right-canvas-rail" aria-label="Canvas surfaces">
-          <button
-            type="button"
-            class="right-canvas-rail-button right-canvas-toggle-button"
-            :class="{ 'is-active': $store.rightCanvas.isOpen }"
-            :title="$store.rightCanvas.isOpen ? 'Hide canvas' : 'Show canvas'"
-            :aria-label="$store.rightCanvas.isOpen ? 'Hide canvas' : 'Show canvas'"
-            :aria-pressed="$store.rightCanvas.isOpen.toString()"
-            @click="$store.rightCanvas.toggleCanvas()"
-          >
-            <span class="material-symbols-outlined">dock_to_right</span>
+        <nav class="right-canvas-rail" aria-label="Canvas surfaces"
+          x-create="$store.rightCanvas.mountRail($el)"
+          x-destroy="$store.rightCanvas.unmountRail()"
+          :style="$store.rightCanvas.railStyle()" x-show="$store.preferences.isUiControlVisible('rightCanvasRail')">
+          <button type="button" class="right-canvas-rail-button right-canvas-rail-grip"
+            aria-label="Move canvas rail vertically"
+            @pointerdown="$store.rightCanvas.startRailDrag($event)"
+            @keydown="$store.rightCanvas.moveRail($event)">
+            <span aria-hidden="true"></span>
           </button>
-
-          <div class="right-canvas-rail-separator" aria-hidden="true"></div>
-
           <template x-for="surface in $store.rightCanvas.railSurfaces" :key="surface.id">
             <button
               type="button"
@@ -46,16 +42,22 @@
               :class="{ 'is-active': $store.rightCanvas.isSurfaceActive(surface.id) && $store.rightCanvas.isOpen }"
               :title="surface.title"
               :aria-label="surface.title"
-              @click="$store.rightCanvas.openLatest(surface.id)"
+              @click="$store.rightCanvas.open(surface.id)"
             >
               <template x-if="surface.image">
                 <img class="right-canvas-surface-image" :src="surface.image" alt="" aria-hidden="true">
               </template>
               <template x-if="!surface.image">
-                <span class="material-symbols-outlined" x-text="surface.icon"></span>
+                <x-icon :name="surface.icon"></x-icon>
               </template>
             </button>
           </template>
+          <div class="right-canvas-rail-separator" aria-hidden="true"></div>
+          <button type="button" class="right-canvas-rail-button"
+            title="Customize canvas" aria-label="Customize canvas"
+            @click="$store.rightCanvas.customize()">
+            <x-icon name="tune"></x-icon>
+          </button>
         </nav>
 
         <section class="right-canvas-shell">
@@ -78,7 +80,7 @@
                     <img class="right-canvas-surface-image" :src="surface.image" alt="" aria-hidden="true">
                   </template>
                   <template x-if="!surface.image">
-                    <span class="material-symbols-outlined" aria-hidden="true" x-text="surface.icon"></span>
+                    <x-icon aria-hidden="true" :name="surface.icon"></x-icon>
                   </template>
                   <span class="right-canvas-tab-label" x-text="surface.title"></span>
                 </button>
@@ -96,7 +98,7 @@
                 x-show="$store.rightCanvas.currentSurfaceCanUndock()"
                 @click="$store.rightCanvas.undockActiveSurface()"
               >
-                <span class="material-symbols-outlined">open_in_new</span>
+                <x-icon name="open_in_new"></x-icon>
               </button>
               <button
                 type="button"
@@ -105,7 +107,7 @@
                 aria-label="Close canvas"
                 @click="$store.rightCanvas.close()"
               >
-                <span class="material-symbols-outlined">close</span>
+                <x-icon name="close"></x-icon>
               </button>
               <x-extension id="right-canvas-toolbar-end"></x-extension>
             </div>
@@ -116,7 +118,7 @@
             <template x-if="$store.rightCanvas.panelSurfaces.length === 0">
               <div class="right-canvas-empty-state">
                 <x-extension id="right-canvas-empty-state"></x-extension>
-                <span class="material-symbols-outlined">space_dashboard</span>
+                <x-icon name="space_dashboard"></x-icon>
                 <span>Canvas</span>
               </div>
             </template>

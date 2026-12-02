@@ -28,10 +28,27 @@
             </div>
           </div>
 
+          <div class="field">
+            <div class="field-label">
+              <div class="field-title">Consecutive unusable response limit</div>
+              <div class="field-description">
+                Stop after this many malformed or repeated model responses. The default is 5.
+              </div>
+            </div>
+            <div class="field-control">
+              <input
+                type="number"
+                min="1"
+                step="1"
+                x-model.number="$store.settings.settings.max_consecutive_unusable_responses"
+              />
+            </div>
+          </div>
+
           <div class="settings-advanced-section" x-data="{ advOpen: false }">
             <button type="button" class="settings-advanced-toggle" @click="advOpen = !advOpen">
-              <span class="material-symbols-outlined settings-advanced-toggle-icon"
-                    :style="advOpen ? 'transform:rotate(90deg)' : ''">chevron_right</span>
+              <x-icon class="settings-advanced-toggle-icon"
+                    :style="advOpen ? 'transform:rotate(90deg)' : ''" name="chevron_right"></x-icon>
               <span>Advanced Settings</span>
             </button>
 

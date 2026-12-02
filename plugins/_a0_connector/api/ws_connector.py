@@ -3,15 +3,26 @@ from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING, Any, ClassVar
+from urllib.parse import unquote, urlsplit
 
 from helpers.print_style import PrintStyle
 from helpers.ws import WsHandler
-from helpers.ws_manager import WsResult
+from helpers.ws_limits import A0_WS_MAX_PAYLOAD_BYTES
+from helpers.ws_manager import WsPayloadTooLargeError, WsResult
 
 from plugins._a0_connector.helpers.exec_config import build_exec_config
-from plugins._a0_connector.helpers.event_bridge import get_context_log_entries
+from plugins._a0_connector.helpers.remote_tree import build_remote_tree_config
+from plugins._a0_connector.helpers.event_bridge import (
+    get_context_log_entries,
+    get_context_log_entry_count,
+)
+from plugins._a0_connector.helpers.version import agent_zero_version
 from plugins._a0_connector.helpers.ws_runtime import (
+    TRANSFER_PROTOCOL_VERSION,
+    abort_incoming_transfer,
+    append_incoming_transfer,
     clear_remote_tree_snapshot,
+    clear_sid_launcher_gateway_metadata,
     clear_sid_host_browser_metadata,
     clear_sid_computer_use_metadata,
     clear_sid_remote_exec_metadata,
@@ -21,24 +32,32 @@ from plugins._a0_connector.helpers.ws_runtime import (
     fail_pending_computer_use_ops_for_sid,
     fail_pending_exec_ops_for_sid,
     fail_pending_file_ops_for_sid,
+    fail_pending_gateway_controls_for_sid,
+    finish_incoming_transfer,
     host_browser_metadata_for_sid,
+    incoming_transfer_metadata,
     register_sid,
     remote_exec_metadata_for_sid,
     remote_file_metadata_for_sid,
+    resolve_pending_gateway_control,
     resolve_pending_browser_op,
     resolve_pending_computer_use_op,
     resolve_pending_exec_op,
     resolve_pending_file_op,
     store_remote_tree_snapshot,
+    store_sid_connector_capabilities,
+    store_sid_launcher_gateway_metadata,
     store_sid_host_browser_metadata,
     store_sid_computer_use_metadata,
     store_sid_remote_exec_metadata,
     store_sid_remote_file_metadata,
+    start_incoming_transfer,
     subscribe_sid_to_context,
     subscribed_contexts_for_sid,
     subscribed_sids_for_context,
     unsubscribe_sid_from_context,
     unregister_sid,
+    ws_max_payload_bytes_for_sid,
 )
 
 if TYPE_CHECKING:
@@ -56,10 +75,45 @@ WS_FEATURES = [
     "text_editor_remote",
     "remote_file_tree",
     "code_execution_remote",
+    "input_remote",
     "computer_use_remote",
     "browser_host_remote",
     "connector_browser_op",
+    "launcher_gateway_control",
 ]
+
+_SNAPSHOT_REPLAY_PAGE_SIZE = 50
+_TAIL_HISTORY_PAGE_SIZE = 100
+_LIVE_STREAM_PAGE_SIZE = 100
+_ATTACHMENT_METADATA_DECODE_LIMIT = 3
+
+
+def _attachment_log_metadata(attachments: list[str]) -> dict[str, list[str]]:
+    names: list[str] = []
+    for attachment in attachments:
+        normalized = str(attachment or "").strip().replace("\\", "/")
+        if not normalized:
+            continue
+        try:
+            parsed = urlsplit(normalized)
+        except ValueError:
+            continue
+        path = parsed.path if parsed.scheme else normalized.split("?", 1)[0].split("#", 1)[0]
+        for _ in range(_ATTACHMENT_METADATA_DECODE_LIMIT):
+            decoded_path = unquote(path)
+            if decoded_path == path:
+                break
+            path = decoded_path
+        else:
+            continue
+        path = path.replace("\\", "/")
+        path = path.split("?", 1)[0].split("#", 1)[0]
+        if path.endswith("/"):
+            continue
+        name = path.rstrip("/").rsplit("/", 1)[-1]
+        if name and name not in {".", ".."}:
+            names.append(name)
+    return {"attachments": names} if names else {}
 
 
 class WsConnector(WsHandler):
@@ -79,6 +133,11 @@ class WsConnector(WsHandler):
 
     async def on_connect(self, sid: str) -> None:
         register_sid(sid)
+        self.manager.set_peer_max_payload_bytes(
+            self._namespace,
+            sid,
+            ws_max_payload_bytes_for_sid(sid),
+        )
         PrintStyle.debug(f"[a0-connector] /ws connected: {sid}")
 
     async def on_disconnect(self, sid: str) -> None:
@@ -102,11 +161,53 @@ class WsConnector(WsHandler):
             sid,
             error="CLI disconnected before completing the requested browser operation",
         )
+        fail_pending_gateway_controls_for_sid(
+            sid,
+            error="Launcher gateway disconnected before acknowledging the control request",
+        )
         clear_sid_computer_use_metadata(sid)
         clear_sid_host_browser_metadata(sid)
         clear_sid_remote_file_metadata(sid)
         clear_sid_remote_exec_metadata(sid)
+        clear_sid_launcher_gateway_metadata(sid)
         PrintStyle.debug(f"[a0-connector] /ws disconnected: {sid}")
+
+    async def emit_to(
+        self,
+        sid: str,
+        event: str,
+        data: dict,
+        *,
+        correlation_id: str | None = None,
+    ) -> None:
+        limit = ws_max_payload_bytes_for_sid(sid)
+        try:
+            await super().emit_to(
+                sid,
+                event,
+                data,
+                correlation_id=correlation_id,
+                max_payload_bytes=limit,
+            )
+        except WsPayloadTooLargeError as exc:
+            if event == "connector_error":
+                raise
+            error_payload: dict[str, Any] = {
+                "code": "PAYLOAD_TOO_LARGE",
+                "message": str(exc),
+                "details": exc.details(),
+                "rejected_event": event,
+            }
+            context_id = str(data.get("context_id") or "").strip()
+            if context_id:
+                error_payload["context_id"] = context_id
+            await super().emit_to(
+                sid,
+                "connector_error",
+                error_payload,
+                correlation_id=correlation_id,
+                max_payload_bytes=limit,
+            )
 
     async def process(
         self,
@@ -115,12 +216,20 @@ class WsConnector(WsHandler):
         sid: str,
     ) -> dict[str, Any] | WsResult | None:
         if event == "connector_hello":
+            limit = store_sid_connector_capabilities(sid, data.get("capabilities"))
+            self.manager.set_peer_max_payload_bytes(self._namespace, sid, limit)
             self._store_remote_tool_metadata(data, sid)
             self._associate_declared_context(data, sid)
             return {
                 "protocol": PROTOCOL_VERSION,
+                "agent_zero_version": agent_zero_version(),
                 "features": WS_FEATURES,
+                "capabilities": {
+                    "ws_max_payload_bytes": A0_WS_MAX_PAYLOAD_BYTES,
+                    "transfer_protocol": TRANSFER_PROTOCOL_VERSION,
+                },
                 "exec_config": build_exec_config(),
+                "remote_tree_config": build_remote_tree_config(),
                 "remote_tools": self._remote_tool_state(sid),
             }
 
@@ -142,6 +251,14 @@ class WsConnector(WsHandler):
         if event == "connector_message_queue_send":
             return await self._handle_message_queue_send(data, sid)
 
+        if event in {
+            "connector_transfer_start",
+            "connector_transfer_chunk",
+            "connector_transfer_end",
+            "connector_transfer_abort",
+        }:
+            return await self._handle_transfer_event(event, data, sid)
+
         if event == "connector_file_op_result":
             return self._handle_file_op_result(data, sid)
 
@@ -157,6 +274,9 @@ class WsConnector(WsHandler):
         if event == "connector_browser_op_result":
             return self._handle_browser_op_result(data, sid)
 
+        if event == "connector_gateway_control_result":
+            return self._handle_gateway_control_result(data, sid)
+
         if event.startswith("connector_"):
             return WsResult.error(
                 code="UNKNOWN_EVENT",
@@ -166,11 +286,74 @@ class WsConnector(WsHandler):
 
         return None
 
+    async def _handle_transfer_event(
+        self,
+        event: str,
+        data: dict[str, Any],
+        sid: str,
+    ) -> dict[str, Any]:
+        transfer_id = str(data.get("transfer_id") or "")
+        if event == "connector_transfer_start":
+            error = start_incoming_transfer(
+                sid,
+                data,
+                max_bytes=A0_WS_MAX_PAYLOAD_BYTES,
+            )
+        elif event == "connector_transfer_chunk":
+            error = append_incoming_transfer(sid, data)
+        elif event == "connector_transfer_abort":
+            accepted = abort_incoming_transfer(sid, data)
+            return {"transfer_id": transfer_id, "accepted": accepted}
+        else:
+            kind, result, error = finish_incoming_transfer(sid, data)
+            if not error and kind is not None and result is not None:
+                response = self._handle_transferred_result(kind, result, sid)
+                return {
+                    "transfer_id": transfer_id,
+                    "accepted": bool(response.get("accepted")),
+                    "kind": kind,
+                }
+
+        if error:
+            transfer_metadata = incoming_transfer_metadata(sid, transfer_id)
+            abort_incoming_transfer(sid, data, reason=error)
+            await self.emit_to(
+                sid,
+                "connector_transfer_abort",
+                {
+                    "transfer_id": transfer_id,
+                    "op_id": transfer_metadata.get("op_id") or data.get("op_id"),
+                    "kind": transfer_metadata.get("kind") or data.get("kind"),
+                    "reason": error[:512],
+                },
+            )
+            return {"transfer_id": transfer_id, "accepted": False, "error": error}
+        return {"transfer_id": transfer_id, "accepted": True}
+
+    def _handle_transferred_result(
+        self,
+        kind: str,
+        data: dict[str, Any],
+        sid: str,
+    ) -> dict[str, Any]:
+        handlers = {
+            "connector_file_op_result": self._handle_file_op_result,
+            "connector_exec_op_result": self._handle_exec_op_result,
+            "connector_computer_use_op_result": self._handle_computer_use_op_result,
+            "connector_browser_op_result": self._handle_browser_op_result,
+            "connector_gateway_control_result": self._handle_gateway_control_result,
+        }
+        handler = handlers.get(kind)
+        if handler is None:
+            return {"accepted": False}
+        return handler(data, sid)
+
     def _store_remote_tool_metadata(self, data: dict[str, Any], sid: str) -> None:
         computer_use = data.get("computer_use")
         host_browser = data.get("host_browser")
         remote_files = data.get("remote_files")
         remote_exec = data.get("remote_exec")
+        gateway = data.get("gateway")
         if isinstance(computer_use, dict):
             store_sid_computer_use_metadata(sid, computer_use)
         else:
@@ -187,6 +370,10 @@ class WsConnector(WsHandler):
             store_sid_remote_exec_metadata(sid, remote_exec)
         else:
             clear_sid_remote_exec_metadata(sid)
+        if isinstance(gateway, dict):
+            store_sid_launcher_gateway_metadata(sid, gateway)
+        else:
+            clear_sid_launcher_gateway_metadata(sid)
 
     def _associate_declared_context(self, data: dict[str, Any], sid: str) -> str:
         context_id = str(data.get("context_id", "") or "").strip()
@@ -234,6 +421,8 @@ class WsConnector(WsHandler):
 
         context_id = str(data.get("context_id", "")).strip()
         from_sequence = int(data.get("from", 0) or 0)
+        history_mode = str(data.get("history", "")).strip().lower()
+        history_before = data.get("history_before")
 
         if not context_id:
             return WsResult.error(
@@ -251,19 +440,86 @@ class WsConnector(WsHandler):
             )
 
         subscribe_sid_to_context(sid, context_id)
-        events, last_sequence = get_context_log_entries(context_id, after=from_sequence)
-        await self.emit_to(
-            sid,
-            "connector_context_snapshot",
-            {
+
+        if history_before is not None:
+            before = min(
+                max(int(history_before or 0), 0),
+                get_context_log_entry_count(context_id),
+            )
+            start = max(before - _TAIL_HISTORY_PAGE_SIZE, 0)
+            events, last_sequence = get_context_log_entries(
+                context_id,
+                after=start,
+                limit=before - start,
+            )
+            await self._emit_context_snapshot(
+                sid,
+                context_id=context_id,
+                events=events,
+                last_sequence=last_sequence,
+                context=context,
+                correlation_id=data.get("correlationId"),
+                history_before=start,
+                has_more_history=bool(start),
+            )
+            return {
                 "context_id": context_id,
-                "events": events,
+                "subscribed": True,
                 "last_sequence": last_sequence,
-                "message_queue": self._queue_items_for_context(context),
-            },
+                "history_before": start,
+                "has_more_history": bool(start),
+            }
+
+        if history_mode == "tail":
+            total = get_context_log_entry_count(context_id)
+            start = max(total - _TAIL_HISTORY_PAGE_SIZE, 0)
+            events, last_sequence = get_context_log_entries(
+                context_id,
+                after=start,
+                limit=_TAIL_HISTORY_PAGE_SIZE,
+            )
+            await self._emit_context_snapshot(
+                sid,
+                context_id=context_id,
+                events=events,
+                last_sequence=last_sequence,
+                context=context,
+                correlation_id=data.get("correlationId"),
+                history_before=start,
+                has_more_history=bool(start),
+            )
+            self._start_streaming(
+                sid,
+                context_id,
+                from_sequence=last_sequence,
+            )
+            return {
+                "context_id": context_id,
+                "subscribed": True,
+                "last_sequence": last_sequence,
+                "history_before": start,
+                "has_more_history": bool(start),
+            }
+
+        events, last_sequence = get_context_log_entries(
+            context_id,
+            after=from_sequence,
+            limit=_SNAPSHOT_REPLAY_PAGE_SIZE,
+        )
+        await self._emit_context_snapshot(
+            sid,
+            context_id=context_id,
+            events=events,
+            last_sequence=last_sequence,
+            context=context,
             correlation_id=data.get("correlationId"),
         )
-        self._start_streaming(sid, context_id, from_sequence=last_sequence)
+        self._start_streaming(
+            sid,
+            context_id,
+            from_sequence=last_sequence,
+            replay_history=True,
+        )
 
         return {
             "context_id": context_id,
@@ -347,26 +603,32 @@ class WsConnector(WsHandler):
 
         if context_id not in subscribed_contexts_for_sid(sid):
             subscribe_sid_to_context(sid, context_id)
-            events, last_sequence = get_context_log_entries(context_id, after=0)
-            await self.emit_to(
+            events, last_sequence = get_context_log_entries(
+                context_id,
+                after=0,
+                limit=_SNAPSHOT_REPLAY_PAGE_SIZE,
+            )
+            await self._emit_context_snapshot(
                 sid,
-                "connector_context_snapshot",
-                {
-                    "context_id": context_id,
-                    "events": events,
-                    "last_sequence": last_sequence,
-                    "message_queue": self._queue_items_for_context(context),
-                },
+                context_id=context_id,
+                events=events,
+                last_sequence=last_sequence,
+                context=context,
                 correlation_id=data.get("correlationId"),
             )
-            self._start_streaming(sid, context_id, from_sequence=last_sequence)
+            self._start_streaming(
+                sid,
+                context_id,
+                from_sequence=last_sequence,
+                replay_history=True,
+            )
 
         message_id = client_message_id or data.get("correlationId") or ""
         context.log.log(
             type="user",
             heading="",
             content=message,
-            kvps={},
+            kvps=_attachment_log_metadata(attachments),
             id=message_id,
         )
 
@@ -692,6 +954,7 @@ class WsConnector(WsHandler):
             "sid": sid,
             "tree_hash": tree_hash,
             "updated_at": snapshot.updated_at,
+            "remote_tree_config": build_remote_tree_config(),
         }
 
     def _handle_exec_op_result(
@@ -759,6 +1022,26 @@ class WsConnector(WsHandler):
             )
 
         return {"op_id": op_id, "accepted": True}
+
+    def _handle_gateway_control_result(
+        self,
+        data: dict[str, Any],
+        sid: str,
+    ) -> dict[str, Any] | WsResult:
+        request_id = str(data.get("request_id", "") or "").strip()
+        if not request_id:
+            return WsResult.error(
+                code="MISSING_REQUEST_ID",
+                message="request_id is required",
+                correlation_id=data.get("correlationId"),
+            )
+        if not resolve_pending_gateway_control(request_id, sid=sid, payload=data):
+            return WsResult.error(
+                code="UNKNOWN_REQUEST_ID",
+                message=f"No pending gateway control for request_id '{request_id}'",
+                correlation_id=data.get("correlationId"),
+            )
+        return {"request_id": request_id, "accepted": True}
 
     async def _resolve_context(
         self,
@@ -863,14 +1146,55 @@ class WsConnector(WsHandler):
                     f"[a0-connector] failed to emit connector_context_complete to {target_sid}: {exc}"
                 )
 
-    def _start_streaming(self, sid: str, context_id: str, *, from_sequence: int) -> None:
+    async def _emit_context_snapshot(
+        self,
+        sid: str,
+        *,
+        context_id: str,
+        events: list[dict[str, Any]],
+        last_sequence: int,
+        context: AgentContext | None = None,
+        correlation_id: str | None = None,
+        history_before: int | None = None,
+        has_more_history: bool | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {
+            "context_id": context_id,
+            "events": events,
+            "last_sequence": last_sequence,
+            "message_queue": self._queue_items_for_context(context),
+        }
+        if history_before is not None:
+            payload["history_before"] = history_before
+        if has_more_history is not None:
+            payload["has_more_history"] = has_more_history
+        await self.emit_to(
+            sid,
+            "connector_context_snapshot",
+            payload,
+            correlation_id=correlation_id,
+        )
+
+    def _start_streaming(
+        self,
+        sid: str,
+        context_id: str,
+        *,
+        from_sequence: int,
+        replay_history: bool = False,
+    ) -> None:
         key = (sid, context_id)
         task = self._streaming_tasks.get(key)
         if task is not None and not task.done():
             return
 
         task = asyncio.create_task(
-            self._stream_events(sid, context_id, from_sequence=from_sequence)
+            self._stream_events(
+                sid,
+                context_id,
+                from_sequence=from_sequence,
+                replay_history=replay_history,
+            )
         )
         self._streaming_tasks[key] = task
 
@@ -885,14 +1209,26 @@ class WsConnector(WsHandler):
         context_id: str,
         *,
         from_sequence: int,
+        replay_history: bool = False,
     ) -> None:
         # `from_sequence` is a log-output cursor (not an event sequence number).
         cursor = max(int(from_sequence or 0), 0)
         last_queue_signature, _ = self._queue_state_for_context_id(context_id)
         was_running = self._context_is_running(context_id)
         try:
+            if replay_history:
+                cursor = await self._replay_history_snapshots(
+                    sid,
+                    context_id,
+                    from_sequence=cursor,
+                )
+
             while context_id in subscribed_contexts_for_sid(sid):
-                events, next_cursor = get_context_log_entries(context_id, after=cursor)
+                events, next_cursor = get_context_log_entries(
+                    context_id,
+                    after=cursor,
+                    limit=_LIVE_STREAM_PAGE_SIZE,
+                )
                 for event in events:
                     await self.emit_to(sid, "connector_context_event", event)
                 cursor = max(cursor, int(next_cursor or cursor))
@@ -918,7 +1254,7 @@ class WsConnector(WsHandler):
                         },
                     )
                 was_running = is_running
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0 if events else 0.5)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -927,3 +1263,41 @@ class WsConnector(WsHandler):
             )
         finally:
             self._streaming_tasks.pop((sid, context_id), None)
+
+    async def _replay_history_snapshots(
+        self,
+        sid: str,
+        context_id: str,
+        *,
+        from_sequence: int,
+    ) -> int:
+        cursor = max(int(from_sequence or 0), 0)
+
+        while context_id in subscribed_contexts_for_sid(sid):
+            events, next_cursor = get_context_log_entries(
+                context_id,
+                after=cursor,
+                limit=_SNAPSHOT_REPLAY_PAGE_SIZE,
+            )
+            next_cursor = max(cursor, int(next_cursor or cursor))
+            if not events:
+                return next_cursor
+
+            _, queue_items = self._queue_state_for_context_id(context_id)
+            await self.emit_to(
+                sid,
+                "connector_context_snapshot",
+                {
+                    "context_id": context_id,
+                    "events": events,
+                    "last_sequence": next_cursor,
+                    "message_queue": queue_items,
+                },
+            )
+
+            if next_cursor == cursor:
+                return cursor + len(events)
+            cursor = next_cursor
+            await asyncio.sleep(0)
+
+        return cursor

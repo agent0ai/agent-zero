@@ -36,7 +36,7 @@ DEFAULT_HEALTH_URL = os.environ.get(
     "http://127.0.0.1:80/api/health",
 )
 DEFAULT_HEALTH_TIMEOUT_SECONDS = int(
-    os.environ.get("A0_SELF_UPDATE_HEALTH_TIMEOUT_SECONDS", "120")
+    os.environ.get("A0_SELF_UPDATE_HEALTH_TIMEOUT_SECONDS", "600")
 )
 DEFAULT_HEALTH_POLL_INTERVAL_SECONDS = float(
     os.environ.get("A0_SELF_UPDATE_HEALTH_POLL_INTERVAL_SECONDS", "2")
@@ -46,6 +46,11 @@ DEFAULT_BACKUP_CONFLICT_POLICY = "rename"
 BACKUP_CONFLICT_POLICIES = {"rename", "overwrite", "fail"}
 MIN_SELECTOR_VERSION = (1, 0)
 LATEST_SELECTOR_TAG = "latest"
+DESKTOP_PROFILE_STATE_RELATIVE_DIRS = (
+    Path("usr/plugins/_desktop/profiles"),
+    Path("usr/_desktop/profiles"),
+    Path("tmp/_office/desktop/profiles"),
+)
 
 
 def now_iso() -> str:
@@ -361,7 +366,8 @@ def create_usr_backup(
             temporary_backup,
             "w",
             compression=zipfile.ZIP_DEFLATED,
-            compresslevel=6,
+            compresslevel=1,
+            strict_timestamps=False,
         ) as archive:
             for root, dirs, files in os.walk(usr_dir):
                 root_path = Path(root)
@@ -400,6 +406,11 @@ def should_exclude_from_usr_backup(
     logger: AttemptLogger,
 ) -> bool:
     parts = relative_dir.parts
+    if parts and parts[0] == ".time_travel":
+        logger.log(
+            f"Skipping Time Travel history during usr backup: {Path('usr') / relative_dir}"
+        )
+        return True
     if (
         len(parts) >= 6
         and parts[0] == "plugins"
@@ -448,6 +459,138 @@ def should_include_usr_backup_entry(source_file: Path, logger: AttemptLogger) ->
     return True
 
 
+def clean_transient_desktop_agent_state(
+    repo_dir: Path,
+    logger: AttemptLogger,
+) -> None:
+    profile_roots = 0
+    removed = 0
+    for relative_root in DESKTOP_PROFILE_STATE_RELATIVE_DIRS:
+        profile_root = repo_dir / relative_root
+        if not _is_cleanup_directory(
+            profile_root,
+            logger,
+            "Desktop profile state",
+            missing_ok=True,
+        ):
+            continue
+        profile_roots += 1
+        try:
+            profiles = list(profile_root.iterdir())
+        except OSError as exc:
+            logger.log(f"Desktop profile state could not be listed: {profile_root}: {exc}")
+            continue
+        for profile_dir in profiles:
+            if not _is_cleanup_directory(profile_dir, logger, "Desktop profile"):
+                continue
+            removed += _clean_directory_entries(
+                profile_dir / ".ssh" / "agent",
+                logger,
+                label="desktop SSH agent",
+            )
+            removed += _clean_gnupg_agent_entries(profile_dir / ".gnupg", logger)
+
+    if removed:
+        logger.log(f"Removed {removed} transient desktop agent entries.")
+    elif profile_roots:
+        logger.log("Transient desktop agent state already clean.")
+    else:
+        logger.log("No desktop profile runtime state found, skipping transient agent cleanup.")
+
+
+def _clean_gnupg_agent_entries(gnupg_dir: Path, logger: AttemptLogger) -> int:
+    if not _is_cleanup_directory(gnupg_dir, logger, "desktop GnuPG state", missing_ok=True):
+        return 0
+    try:
+        entries = list(gnupg_dir.iterdir())
+    except OSError as exc:
+        logger.log(f"Desktop GnuPG state could not be listed: {gnupg_dir}: {exc}")
+        return 0
+
+    removed = 0
+    for entry in entries:
+        if not entry.name.startswith("S.gpg-agent"):
+            continue
+        try:
+            entry_stat = entry.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.log(f"Skipping transient desktop GnuPG agent entry after stat error: {entry}: {exc}")
+            continue
+        if stat.S_ISREG(entry_stat.st_mode):
+            continue
+        if _remove_cleanup_entry(entry, entry_stat, logger, label="desktop GnuPG agent"):
+            removed += 1
+    return removed
+
+
+def _clean_directory_entries(directory: Path, logger: AttemptLogger, *, label: str) -> int:
+    if not _is_cleanup_directory(directory, logger, label, missing_ok=True):
+        return 0
+    try:
+        entries = list(directory.iterdir())
+    except OSError as exc:
+        logger.log(f"Transient {label} directory could not be listed: {directory}: {exc}")
+        return 0
+
+    removed = 0
+    for entry in entries:
+        try:
+            entry_stat = entry.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.log(f"Skipping transient {label} entry after stat error: {entry}: {exc}")
+            continue
+        if _remove_cleanup_entry(entry, entry_stat, logger, label=label):
+            removed += 1
+    return removed
+
+
+def _is_cleanup_directory(
+    directory: Path,
+    logger: AttemptLogger,
+    label: str,
+    *,
+    missing_ok: bool = False,
+) -> bool:
+    try:
+        directory_stat = directory.lstat()
+    except FileNotFoundError:
+        if not missing_ok:
+            logger.log(f"{label} directory not found, skipping: {directory}")
+        return False
+    except OSError as exc:
+        logger.log(f"{label} directory could not be inspected: {directory}: {exc}")
+        return False
+
+    if stat.S_ISLNK(directory_stat.st_mode) or not stat.S_ISDIR(directory_stat.st_mode):
+        logger.log(f"{label} path is not a directory, skipping: {directory}")
+        return False
+    return True
+
+
+def _remove_cleanup_entry(
+    entry: Path,
+    entry_stat: os.stat_result,
+    logger: AttemptLogger,
+    *,
+    label: str,
+) -> bool:
+    try:
+        if stat.S_ISDIR(entry_stat.st_mode):
+            shutil.rmtree(entry)
+        else:
+            entry.unlink(missing_ok=True)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        logger.log(f"Skipping transient {label} entry after error: {entry}: {exc}")
+        return False
+
+
 def run_command(
     command: list[str],
     *,
@@ -493,13 +636,36 @@ def clean_uv_cache(logger: AttemptLogger) -> None:
         logger.log(f"uv cache clean skipped after error: {exc}")
 
 
+def refresh_codex_cli(logger: AttemptLogger) -> None:
+    codex_path = shutil.which("codex")
+    if not codex_path:
+        logger.log("Codex CLI not installed, skipping Codex refresh.")
+        return
+
+    npm_path = shutil.which("npm")
+    if not npm_path:
+        logger.log("npm executable not found, skipping Codex refresh.")
+        return
+
+    logger.log("Refreshing the installed Codex CLI after self-update.")
+    try:
+        run_command(
+            [npm_path, "install", "--global", "@openai/codex@latest"],
+            cwd=None,
+            logger=logger,
+            error_message="Failed to refresh the installed Codex CLI.",
+        )
+    except Exception as exc:
+        logger.log(f"Codex CLI refresh skipped after error: {exc}")
+
+
 def has_local_rollback_changes(repo_dir: Path) -> bool:
     status = git_output(repo_dir, "status", "--porcelain=v1", "--untracked-files=all")
     return bool(status.strip())
 
 
-def get_top_stash_ref(repo_dir: Path) -> str:
-    return git_optional_output(repo_dir, "stash", "list", "--format=%gd", "-n", "1")
+def get_top_stash_oid(repo_dir: Path) -> str:
+    return git_optional_output(repo_dir, "stash", "list", "--format=%H", "-n", "1")
 
 
 def create_rollback_stash(repo_dir: Path, logger: AttemptLogger) -> str | None:
@@ -507,7 +673,7 @@ def create_rollback_stash(repo_dir: Path, logger: AttemptLogger) -> str | None:
         logger.log("No tracked or non-ignored untracked changes need rollback protection.")
         return None
 
-    previous_top = get_top_stash_ref(repo_dir)
+    previous_top = get_top_stash_oid(repo_dir)
     message = f"a0-self-update rollback snapshot {now_iso()}"
     run_command(
         [
@@ -524,7 +690,7 @@ def create_rollback_stash(repo_dir: Path, logger: AttemptLogger) -> str | None:
         logger=logger,
         error_message="Failed to save local tracked/untracked changes before updating.",
     )
-    stash_ref = get_top_stash_ref(repo_dir)
+    stash_ref = get_top_stash_oid(repo_dir)
     if not stash_ref or stash_ref == previous_top:
         raise RuntimeError("Failed to create the pre-update rollback stash.")
     logger.log(
@@ -537,12 +703,18 @@ def create_rollback_stash(repo_dir: Path, logger: AttemptLogger) -> str | None:
 def drop_stash(repo_dir: Path, stash_ref: str, logger: AttemptLogger) -> None:
     if not stash_ref:
         return
-    run_command(
-        ["git", "-C", str(repo_dir), "stash", "drop", stash_ref],
-        cwd=None,
-        logger=logger,
-        error_message=f"Failed to drop temporary rollback stash {stash_ref}.",
-    )
+    # Git accepts an object ID for apply, but drop requires a current reflog selector.
+    for entry in git_output(repo_dir, "stash", "list", "--format=%H %gd").splitlines():
+        oid, selector = entry.split(" ", 1)
+        if oid == stash_ref:
+            run_command(
+                ["git", "-C", str(repo_dir), "stash", "drop", selector],
+                cwd=None,
+                logger=logger,
+                error_message=f"Failed to drop temporary rollback stash {stash_ref}.",
+            )
+            return
+    logger.log(f"Rollback stash {stash_ref} is no longer listed; other stashes were kept.")
 
 
 def apply_stash(repo_dir: Path, stash_ref: str, logger: AttemptLogger) -> None:
@@ -1006,6 +1178,7 @@ def execute_pending_update(
             logger=logger,
         )
         if healthy:
+            refresh_codex_cli(logger)
             record_result(
                 status="success",
                 message=f"Updated Agent Zero to branch {branch}, {resolved_target['target_description']}.",
@@ -1266,6 +1439,10 @@ def docker_run_ui() -> int:
         logger.log(f"Consumed update file at {TRIGGER_FILE}")
         logger.log_block("Trigger file content", raw_text)
         clean_uv_cache(logger)
+        try:
+            clean_transient_desktop_agent_state(REPO_DIR, logger)
+        except Exception as exc:
+            logger.log(f"Transient desktop agent cleanup skipped after error: {exc}")
 
         try:
             current = get_repo_version_info(REPO_DIR)
@@ -1279,6 +1456,7 @@ def docker_run_ui() -> int:
                 logger.log(
                     "Requested tag already matches the installed version, skipping file replacement."
                 )
+                refresh_codex_cli(logger)
                 record_result(
                     status="skipped",
                     message="Requested tag already matches the installed version.",
@@ -1322,8 +1500,11 @@ def main(argv: list[str] | None = None) -> int:
         return docker_run_ui()
     if args[0] == "trigger-update":
         return trigger_update_command(args[1:])
+    if args[0] == "refresh-codex":
+        refresh_codex_cli(AttemptLogger(LOG_FILE))
+        return 0
     if args[0] in {"-h", "--help"}:
-        print("Usage: self_update_manager.py [docker-run-ui | trigger-update ...]")
+        print("Usage: self_update_manager.py [docker-run-ui | trigger-update ... | refresh-codex]")
         return 0
     print(f"Unknown command: {args[0]}", file=sys.stderr)
     return 1

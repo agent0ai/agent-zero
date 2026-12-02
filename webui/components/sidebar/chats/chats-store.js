@@ -10,15 +10,19 @@ import {
   getConnectionStatus,
 } from "/index.js";
 import { store as notificationStore } from "/components/notifications/notification-store.js";
-import { store as tasksStore } from "/components/sidebar/tasks/tasks-store.js";
+import { store as sidebarStore } from "/components/sidebar/sidebar-store.js";
+import { store as tasksStore } from "/plugins/_scheduler/webui/sidebar/tasks-store.js";
 import { store as syncStore } from "/components/sync/sync-store.js";
 import { store as chatInputStore } from "/components/chat/input/input-store.js";
 
 const model = {
   contexts: [],
+  contextsJson: "",
   selected: "",
   selectedContext: null,
   loggedIn: false,
+  expandedParents: {},
+  deletedContextIds: {},
 
   // for convenience
   getSelectedChatId() {
@@ -50,12 +54,34 @@ const model = {
     }
   },
 
-  // Update contexts from polling
+  // Update contexts from sync snapshots
   applyContexts(contextsList) {
+    const incomingContexts = Array.isArray(contextsList) ? contextsList : [];
+
     // Sort by created_at time (newer first)
-    this.contexts = contextsList.sort(
-      (a, b) => (b.created_at || 0) - (a.created_at || 0)
-    );
+    const nextContexts = incomingContexts
+      .filter((context) => !this.deletedContextIds[context?.id])
+      .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+    const contextsJson = JSON.stringify(nextContexts);
+    if (contextsJson !== this.contextsJson) {
+      this.contextsJson = contextsJson;
+      const sameRows =
+        nextContexts.length === this.contexts.length &&
+        nextContexts.every((context, index) => context?.id === this.contexts[index]?.id);
+
+      if (sameRows) {
+        nextContexts.forEach((context, index) => {
+          const current = this.contexts[index];
+          if (JSON.stringify(current) === JSON.stringify(context)) return;
+          Object.keys(current).forEach((key) => {
+            if (!(key in context)) delete current[key];
+          });
+          Object.assign(current, context);
+        });
+      } else {
+        this.contexts = nextContexts;
+      }
+    }
 
     // Keep selectedContext in sync when the currently selected context's
     // metadata changes (e.g. project activation/deactivation).
@@ -63,15 +89,76 @@ const model = {
       const selectedId = this.selected;
       const updated = this.contexts.find((ctx) => ctx.id === selectedId);
       if (updated) {
-        this.selectedContext = updated;
+        if (this.selectedContext !== updated) this.selectedContext = updated;
+        this.expandAncestors(updated);
+        if (
+          this.hasChildren(selectedId) &&
+          this.expandedParents[selectedId] === undefined
+        ) {
+          this.expandedParents = {
+            ...this.expandedParents,
+            [selectedId]: true,
+          };
+        }
       }
     }
   },
 
+  topLevelContexts() {
+    return sidebarStore.sortRows(
+      "chat",
+      this.contexts.filter((ctx) => !ctx?.parent_context_id),
+    );
+  },
+
+  childContexts(parentId) {
+    return sidebarStore.sortRows(
+      "chat",
+      this.contexts.filter((ctx) => ctx?.parent_context_id === parentId),
+    );
+  },
+
+  hasChildren(parentId) {
+    return this.contexts.some((context) => context.parent_context_id === parentId);
+  },
+
+  expandAncestors(context) {
+    const seen = new Set();
+    while (context?.parent_context_id && !seen.has(context.parent_context_id)) {
+      const parentId = context.parent_context_id;
+      seen.add(parentId);
+      if (!this.expandedParents[parentId]) this.expandedParents[parentId] = true;
+      context = this.contexts.find((row) => row.id === parentId);
+    }
+  },
+
+  isExpanded(parentId) {
+    return Boolean(this.expandedParents?.[parentId]);
+  },
+
+  toggleChildren(parentId) {
+    if (!parentId || !this.hasChildren(parentId)) return;
+    this.expandedParents = {
+      ...this.expandedParents,
+      [parentId]: !this.expandedParents?.[parentId],
+    };
+  },
+
+  displayName(context) {
+    if (!context) return "";
+    return context.parent_context_label || context.name || `Chat #${context.no}`;
+  },
+
   // Select a chat
   async selectChat(id) {
+    // The row may still have a queued click while Alpine removes it.
+    if (!id || this.deletedContextIds[id]) return;
+
     const currentContext = getContext();
-    if (id === currentContext) return; // already selected
+    if (id === currentContext) {
+      this.setSelected(id);
+      return;
+    }
 
     // Proceed with context selection
     setContext(id);
@@ -98,24 +185,41 @@ const model = {
       console.error("No chat ID provided for deletion");
       return;
     }
+    if (this.deletedContextIds[id]) return;
+
+    const removedContext = this.contexts.find((context) => context.id === id);
+    const deletingSelectedContext = this.selected === id || getContext() === id;
+
+    // Remove first, before selecting the fallback chat. Alpine batches both
+    // state changes into one render so the old row cannot remain above the new
+    // selection while the HTTP request is in flight.
+    this.deletedContextIds = { ...this.deletedContextIds, [id]: true };
+    this.contexts = this.contexts.filter((context) => context.id !== id);
 
     try {
       // Switch to another context if deleting current
-      if (this.selected === id) {
+      if (deletingSelectedContext) {
         await this.switchFromContext(id);
       }
 
       // Delete the chat on the server
       await sendJsonData("/chat_remove", { context: id });
 
-      // Update the UI - remove from contexts
-      const updatedContexts = this.contexts.filter((ctx) => ctx.id !== id);
-      // Force UI update by creating a new array
-      this.contexts = [...updatedContexts];
-
       // Show success notification
       justToast("Chat deleted successfully", "success", 1000, "chat-removal");
     } catch (e) {
+      const deletedContextIds = { ...this.deletedContextIds };
+      delete deletedContextIds[id];
+      this.deletedContextIds = deletedContextIds;
+
+      // Roll back the optimistic row removal without disturbing any chat the
+      // user selected while the request was pending.
+      if (removedContext && !this.contexts.some((context) => context.id === id)) {
+        this.contexts = [...this.contexts, removedContext].sort(
+          (a, b) => (b.created_at || 0) - (a.created_at || 0),
+        );
+      }
+
       console.error("Error deleting chat:", e);
       toastFetchError("Error deleting chat", e);
     }
@@ -159,23 +263,25 @@ const model = {
   },
 
   // Create new chat
-  async newChat() {
+  async newChat(projectName = undefined) {
     try {
 
       // first create a new chat on the backend
       const response = await sendJsonData("/chat_create", {
-        current_context: this.selected
+        current_context: this.selected,
+        ...(projectName !== undefined ? { project_name: projectName } : {}),
       });
 
       if (response.ok) {
         await this.selectChat(response.ctxid);
         document.dispatchEvent(new CustomEvent("chat-created", { detail: { ctxid: response.ctxid } }));
-        return;
+        return response.ctxid;
       }
 
     } catch (e) {
       toastFetchError("Error creating new chat", e);
     }
+    return null;
   },
 
   deselectChat(){
@@ -193,6 +299,7 @@ const model = {
   async loadChats() {
     try {
       const fileContents = await this.readJsonFiles();
+      if (!fileContents.length) return;
       const response = await sendJsonData("/chat_load", { chats: fileContents });
 
       if (!response) {
@@ -209,10 +316,10 @@ const model = {
     }
   },
 
-  // Save current chat
-  async saveChat() {
+  // Save the supplied chat, or the current chat when omitted
+  async saveChat(ctxid = null) {
     try {
-      const context = this.selected || getContext();
+      const context = ctxid || this.selected || getContext();
       const response = await sendJsonData("/chat_export", { ctxid: context });
 
       if (!response) {
@@ -233,6 +340,7 @@ const model = {
       input.type = "file";
       input.accept = ".json";
       input.multiple = true;
+      input.oncancel = () => resolve([]);
 
       input.click();
 
@@ -292,6 +400,7 @@ const model = {
     this.selectedContext = this.contexts.find((ctx) => ctx.id === this.selected);
     // if not found in contexts, try to find in tasks < not nice, will need refactor later
     if(!this.selectedContext) this.selectedContext = tasksStore.tasks.find((ctx) => ctx.id === this.selected);
+    this.expandAncestors(this.selectedContext);
     if (this.selected) {
       sessionStorage.setItem("lastSelectedChat", this.selected);
     } else {

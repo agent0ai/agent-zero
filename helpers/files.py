@@ -433,7 +433,14 @@ def find_existing_paths_by_pattern(pattern: str):
     return matches
 
 
-def remove_code_fences(text):
+def remove_code_fences(text, language: str | None = None):
+    if language:
+        pattern = (
+            rf"(?ims)^[ \t]*(```|~~~)[ \t]*{re.escape(language)}[ \t]*\r?\n"
+            r"(.*?)^[ \t]*\1[ \t]*\r?$"
+        )
+        return re.sub(pattern, lambda match: match.group(2), text)
+
     # Pattern to match code fences with optional language specifier
     pattern = r"(```|~~~)(.*?\n)(.*?)(\1)"
 
@@ -602,9 +609,8 @@ def fix_dev_path(path: str):
     "On dev environment, convert /a0/... paths to local absolute paths"
     from helpers.runtime import is_development
 
-    if is_development():
-        if path.startswith("/a0/"):
-            path = path.replace("/a0/", "")
+    if is_development() and path.startswith("/a0/") and not is_in_base_dir(path):
+        path = path.removeprefix("/a0/")
     return get_abs_path(path)
 
 

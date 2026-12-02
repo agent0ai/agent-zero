@@ -25,9 +25,11 @@ class _TestAgentContext:
 sys.modules.setdefault("agent", SimpleNamespace(AgentContext=_TestAgentContext))
 
 from api.load_webui_extensions import LoadWebuiExtensions
+from helpers.extension import get_webui_extension_manifest
 
 
 SURFACE_SCENARIOS: list[tuple[str, str]] = [
+    ("notification-header-actions-start", "webui/components/notifications/notification-modal.html"),
     ("sidebar-start", "webui/components/sidebar/left-sidebar.html"),
     ("sidebar-end", "webui/components/sidebar/left-sidebar.html"),
     ("sidebar-top-wrapper-start", "webui/components/sidebar/top-section/sidebar-top.html"),
@@ -37,9 +39,13 @@ SURFACE_SCENARIOS: list[tuple[str, str]] = [
     ("sidebar-quick-actions-dropdown-start", "webui/components/sidebar/top-section/quick-actions.html"),
     ("sidebar-quick-actions-dropdown-end", "webui/components/sidebar/top-section/quick-actions.html"),
     ("sidebar-chats-list-start", "webui/components/sidebar/chats/chats-list.html"),
+    ("sidebar-chats-list-view", "webui/components/sidebar/chats/chats-list.html"),
     ("sidebar-chats-list-end", "webui/components/sidebar/chats/chats-list.html"),
-    ("sidebar-tasks-list-start", "webui/components/sidebar/tasks/tasks-list.html"),
-    ("sidebar-tasks-list-end", "webui/components/sidebar/tasks/tasks-list.html"),
+    ("sidebar-tasks-list-start", "plugins/_scheduler/webui/sidebar/tasks-list.html"),
+    ("sidebar-tasks-list-view", "plugins/_scheduler/webui/sidebar/tasks-list.html"),
+    ("sidebar-tasks-list-end", "plugins/_scheduler/webui/sidebar/tasks-list.html"),
+    ("sidebar-extensions", "webui/components/sidebar/left-sidebar.html"),
+    ("sidebar-row-actions-menu", "webui/components/sidebar/left-sidebar.html"),
     ("sidebar-bottom-wrapper-start", "webui/components/sidebar/bottom/sidebar-bottom.html"),
     ("sidebar-bottom-wrapper-end", "webui/components/sidebar/bottom/sidebar-bottom.html"),
     ("chat-input-start", "webui/components/chat/input/chat-bar.html"),
@@ -52,6 +58,7 @@ SURFACE_SCENARIOS: list[tuple[str, str]] = [
     ("chat-input-bottom-actions-end", "webui/components/chat/input/bottom-actions-bar.html"),
     ("chat-top-start", "webui/components/chat/top-section/chat-top.html"),
     ("chat-top-end", "webui/components/chat/top-section/chat-top.html"),
+    ("sync-status-end", "webui/components/sync/sync-status.html"),
     ("welcome-screen-start", "webui/components/welcome/welcome-screen.html"),
     ("welcome-screen-end", "webui/components/welcome/welcome-screen.html"),
     ("welcome-actions-start", "webui/components/welcome/welcome-screen.html"),
@@ -87,7 +94,7 @@ def anyio_backend():
 def _assert_surface_anchor_in_template(surface: str, template_rel_path: str) -> None:
     template_path = PROJECT_ROOT / template_rel_path
     template_html = template_path.read_text(encoding="utf-8")
-    assert f'<x-extension id="{surface}"></x-extension>' in template_html
+    assert f'<x-extension id="{surface}"' in template_html
 
 
 @contextmanager
@@ -166,3 +173,18 @@ async def test_webui_surface_extension_point_end_to_end(
         ]
 
         assert any(path.endswith(expected_suffix) for path in extension_paths)
+
+
+def test_webui_extension_manifest_groups_plugin_assets_by_type_and_surface() -> None:
+    surface = "manifest-probe"
+    with _temporary_probe_plugin(surface) as (plugin_id, probe_file_name):
+        manifest = get_webui_extension_manifest(agent=None)
+        expected_suffix = (
+            f"/{plugin_id}/extensions/webui/{surface}/{probe_file_name}"
+        )
+
+        assert any(
+            path.endswith(expected_suffix)
+            for path in manifest["html"].get(surface, [])
+        )
+        assert surface not in manifest["js"]

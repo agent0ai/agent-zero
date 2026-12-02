@@ -1,4 +1,9 @@
 import json
+import re
+
+# A strict JSON escape of a UTF-16 low surrogate (DC00-DFFF): four ASCII hex digits.
+_LOW_SURROGATE_ESCAPE = re.compile(r"\\u([dD][c-fC-F][0-9a-fA-F]{2})")
+
 
 def try_parse(json_string: str):
     try:
@@ -214,7 +219,7 @@ class DirtyJson:
     def _parse_key(self):
         self._skip_whitespace()
         if self.current_char in ['"', "'"]:
-            return self._parse_string()
+            return self._parse_string(is_key=True)
         else:
             return self._parse_unquoted_key()
 
@@ -260,11 +265,18 @@ class DirtyJson:
                 self._pop_stack()
                 return
 
-    def _parse_string(self):
+    def _parse_string(self, is_key: bool = False):
         result = ""
         quote_char = self.current_char
         self._advance()  # Skip opening quote
-        while self.current_char is not None and self.current_char != quote_char:
+        while self.current_char is not None:
+            if self.current_char == quote_char:
+                if self._is_closing_quote(is_key):
+                    break
+                result += self.current_char
+                self._advance()
+                continue
+
             if self.current_char == "\\":
                 self._advance()
                 if self.current_char in ['"', "'", "\\", "/", "b", "f", "n", "r", "t"]:
@@ -286,7 +298,7 @@ class DirtyJson:
                         unicode_char += self.current_char
                         self._advance()
                     try:
-                        result += chr(int(unicode_char, 16))
+                        result += self._decode_unicode_escape(int(unicode_char, 16))
                     except ValueError:
                         # If invalid hex value, treat as literal
                         result += "\\u" + unicode_char
@@ -297,6 +309,82 @@ class DirtyJson:
         if self.current_char == quote_char:
             self._advance()  # Skip closing quote
         return result
+
+    def _decode_unicode_escape(self, code_unit: int) -> str:
+        """Decode an escaped UTF-16 code unit, joining a surrogate pair like json.loads.
+
+        A lone surrogate cannot be encoded as UTF-8, so it becomes U+FFFD.
+        """
+        if 0xD800 <= code_unit <= 0xDBFF:
+            low_escape = _LOW_SURROGATE_ESCAPE.match(self.json_string, self.index)
+            if low_escape:
+                self._advance(len(low_escape.group()))
+                low_unit = int(low_escape.group(1), 16)
+                return chr(0x10000 + ((code_unit - 0xD800) << 10) + (low_unit - 0xDC00))
+        if 0xD800 <= code_unit <= 0xDFFF:
+            return "\ufffd"
+        return chr(code_unit)
+
+    def _is_closing_quote(self, is_key: bool) -> bool:
+        next_index = self._skip_padding_from(self.index + 1)
+        if next_index >= len(self.json_string):
+            return True
+
+        next_char = self.json_string[next_index]
+        if is_key:
+            return next_char in [":", ",", "}", "]"]
+
+        if next_char in [",", "}", "]"]:
+            return True
+
+        return self._looks_like_missing_comma_before_key(next_index)
+
+    def _looks_like_missing_comma_before_key(self, index: int) -> bool:
+        if not self.stack or not isinstance(self.stack[-1], dict):
+            return False
+        if index >= len(self.json_string) or self.json_string[index] not in ['"', "'"]:
+            return False
+
+        quote_char = self.json_string[index]
+        index += 1
+        while index < len(self.json_string):
+            char = self.json_string[index]
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote_char:
+                next_index = self._skip_padding_from(index + 1)
+                return (
+                    next_index < len(self.json_string)
+                    and self.json_string[next_index] == ":"
+                )
+            if char in ["\n", "\r", "{", "}", "[", "]", ","]:
+                return False
+            index += 1
+
+        return False
+
+    def _skip_padding_from(self, index: int) -> int:
+        while index < len(self.json_string):
+            char = self.json_string[index]
+            if char.isspace():
+                index += 1
+            elif char == "/" and index + 1 < len(self.json_string):
+                next_char = self.json_string[index + 1]
+                if next_char == "/":
+                    index += 2
+                    while index < len(self.json_string) and self.json_string[index] != "\n":
+                        index += 1
+                elif next_char == "*":
+                    end = self.json_string.find("*/", index + 2)
+                    if end == -1:
+                        return len(self.json_string)
+                    index = end + 2
+                else:
+                    break
+            else:
+                break
+        return index
 
     def _parse_multiline_string(self):
         result = ""

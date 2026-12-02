@@ -1,32 +1,168 @@
 # Installation Guide
 
-## **Goal:** Go from zero to a first working chat with minimal setup.
-
----
+Install Agent Zero, connect a model, and get your first reply. On a desktop,
+start with Launcher. For a terminal or server, use [A0 Install or Docker](#a0-install).
 
 ## Quick Start (Recommended)
 
-The install script is the fastest way to get Agent Zero running. It handles Docker, image pulling, and container setup automatically.
+You need a supported AI account, a provider API key, or a local model server.
+Launcher helps set up Docker, which runs Agent Zero's Linux workspace.
 
-**macOS / Linux:**
+### A0 Launcher
+
+**1. Download and open Launcher.** Choose your operating system, then your
+processor type. Apple Silicon means an M-series Mac; most other desktop and
+laptop computers use x64.
+
+#### Downloads
+
+| Your computer | Download Launcher v1.11 |
+| --- | --- |
+| Windows | [x64](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-windows-x64.exe) · [ARM64](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-windows-arm64.exe) |
+| macOS | [Apple Silicon](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-macos-arm64.dmg) · [Intel](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-macos-x64.dmg) |
+| Linux | [x64](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-linux-x64.AppImage) · [ARM64](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-linux-arm64.AppImage) |
+
+On Linux, you may need to allow the AppImage to run as a program in its file
+properties first. See the [v1.11 release notes](https://github.com/agent0ai/a0-launcher/releases/tag/v1.11).
+
+**2. Create and open Agent Zero.** An **Instance** is a separate Agent Zero
+setup with its own chats, settings, and workspace. Follow any Docker setup
+prompt, then choose **Download Agent Zero** or **Run Agent Zero**. Keep
+**latest** and the persistent workspace selected, then click **Create**. Wait
+for **Running**, then click **Open UI**. Optional Host access can stay off.
+
+See the [Launcher guide](../guides/launcher.md) for screenshots and storage options.
+
+### Send your first message
+
+**3. Send a small task** from the welcome message box. Agent Zero creates the
+chat for you. Try:
+
+```text
+Create a one-page Markdown plan for a 15-minute team kickoff.
+Include a goal, three agenda items, and next steps.
+Save it as /a0/usr/workdir/docs-demo-20261030/kickoff-plan.md.
+```
+
+![Welcome screen with a message box and Quick Actions](../res/usage/webui/welcome-start.png)
+
+### Connect a model
+
+**4. Choose how to connect.** If no model is configured, the chat holds your
+message and shows these choices:
+
+![Chat model gate with Cloud, account, local and provider-plugin choices](../res/usage/opencode/model-gate.png)
+
+- **Cloud provider:** connect with a provider API key.
+- **AI account:** sign in to a supported account. The [Codex guide](../guides/codex.md)
+  walks through ChatGPT account setup.
+- **Local model:** connect Ollama, LM Studio, or another model server. See
+  [local server addresses](#local-model-server-addresses-from-docker) before connecting from Docker.
+
+If your provider is missing, click the provider-plugin link below the choices,
+or **Didn't find your provider? Click to look in the Plugin Hub** under a grid.
+The [OpenCode Go guide](../guides/opencode.md) shows how to install a provider
+plugin, refresh the page, and choose its models.
+
+Select the **Main model** for conversations and the **Utility model** for
+tasks such as summaries and chat names. You can use the same provider for both.
+Leave other settings at their defaults to begin with. Click **Finish setup**,
+then **Continue** on the final screen to close the wizard. The integrations
+offered there are optional.
+
+### Open your first result
+
+**5. Continue in the same chat.** Your original message resumes when setup is
+saved; do not send it again. For the kickoff task, look for a reply and a link
+to `kickoff-plan.md`. Open the file to check it. Your plan may differ from this
+example.
+
+![Completed kickoff plan with tool activity and a link to the Markdown file](../res/usage/webui/first-task-current.png)
+
+- **No reply?** Check that setup finished and both models are available through
+  your provider. Read any connection or account error shown in the chat.
+- **A reply, but no file?** Ask the agent to save the plan at the requested
+  path and return a link.
+- **Still stuck?** Open the [Troubleshooting guide](../guides/troubleshooting.md).
+
+Next, explore [Browser](../guides/browser.md), [Desktop and documents](../guides/desktop.md),
+or [Projects](../guides/projects.md). You can also [import chats from Pi, Hermes,
+or Claude Code](../guides/migrate-agents.md).
+
+### Optional: work on your own computer
+
+Agent Zero can work in its Linux workspace without access to the rest of your
+computer. When you want local files, commands, or a host browser, use Launcher
+[Host access](../guides/launcher.md#host-access). Launcher maintains the supporting
+CLI for you. Choose the permissions you need.
+
+For terminal chat or a connection from another computer, install
+[A0 CLI](../guides/a0-cli-connector.md) on that computer and run `a0`.
+For a shared folder alone, see [Use Local Folders](../guides/local-folders.md).
+
+## Terminal and Docker installation
+
+### A0 Install
+
+Use **A0 Install** when you want the command-line path. The installer creates a
+Dockerized Agent Zero instance, mounts user data to `/a0/usr`, and tries to
+reuse an existing Docker-compatible runtime before setting one up.
+
+#### macOS / Linux
 ```bash
 curl -fsSL https://bash.agent-zero.ai | bash
 ```
 
-**Windows (PowerShell):**
+#### Windows PowerShell
 ```powershell
 irm https://ps.agent-zero.ai | iex
 ```
 
-**Docker (run directly):**
+#### Headless / scripted
+
+For servers and automation, Quick Start mode creates one instance and exits
+without opening menus:
+
 ```bash
-docker run -p 80:80 agent0ai/agent-zero
+curl -fsSL https://bash.agent-zero.ai | bash -s -- --quick-start --name agent-zero --port 5080
 ```
 
-Once the install completes, open the URL shown in your terminal to access the Web UI. Follow the prompts in the CLI to set your port and authentication, complete onboarding, add your API key, then continue to [Step 3: Configure Agent Zero](#step-3-configure-agent-zero).
+```powershell
+& ([scriptblock]::Create((irm https://ps.agent-zero.ai))) -QuickStart -Name agent-zero -Port 5080
+```
 
-> [!TIP]
-> Need Agent Zero to reach host-machine files, shell, or a host browser? Install the optional [A0 CLI Connector](../guides/a0-cli-connector.md), then run `a0` to connect your terminal to this Agent Zero instance.
+Use `--skip-runtime-setup` / `-SkipRuntimeSetup` when Docker must already be
+working and the installer should not try to set up a runtime. See the
+[A0 Install repository](https://github.com/agent0ai/a0-install) for all
+installer flags.
+
+Open the URL printed by the installer. With port `5080` on your own computer,
+it is `http://localhost:5080`. For a remote server, follow the
+[VPS guide](vps-deployment.md) for access and authentication.
+
+### Docker already installed? Run this directly
+
+```bash
+docker run -d -p 127.0.0.1:5080:80 -v a0_usr:/a0/usr agent0ai/agent-zero
+```
+
+Open `http://localhost:5080` on the Docker host, then [send your first message](#send-your-first-message).
+If the port is occupied, replace `5080` with a free port and use it in your URL.
+This command makes the Web UI available only on that computer.
+
+### Persistent storage and backups
+
+The command above uses the named Docker volume `a0_usr` for settings, chats,
+memory, projects, and custom plugins. Reuse that volume when replacing the
+container, and keep it separate from other running Instances. In Launcher,
+keep **Persistent workspace** selected, or choose a Docker volume in
+[Workspace storage](../guides/launcher.md#workspace-storage).
+
+Persistent storage keeps data when a container is replaced. A backup gives
+you a separate copy to restore after mistakes or loss. Use both. Create a
+backup from **Settings -> Check for Updates -> Backup & Restore**, or from
+the Launcher Instance menu. See [Use Local Folders](../guides/local-folders.md)
+if you want to use a host folder instead of a Docker volume.
 
 ---
 
@@ -43,6 +179,54 @@ Use the built-in updater in the Web UI:
 You'll also be prompted through the UI when a new A0 version is released. Backups are automatically managed internally during this process.
 
 For technical details of the updater, see [Self Update](../guides/self-update.md).
+
+### Updating from v1.20 to v2.0
+
+Agent Zero v2.0 starts a new major release line. If your instance is on v1.20,
+the in-app Self Update can show the newer v2.x line, but it will not apply that
+jump inside the existing v1 Docker image. The safe path is:
+
+1. Create a backup zip from the old v1.20 instance.
+2. Pull the new `agent0ai/agent-zero:latest` Docker image. For the v2.0 release,
+   `latest` is the v2.0 image.
+3. Start a new container from that image.
+4. Restore the backup zip into the new v2.0 instance.
+
+![Self Update warning for a newer major release line](../res/usage/updating/self-update-v1-to-v2-warning.png)
+
+#### Without Agent Zero Launcher
+
+Use this path if you manage Agent Zero directly from Docker Desktop or Docker
+CLI.
+
+1. Open your old v1.20 Web UI and create a backup from **Settings -> Check for Updates -> Backup & Restore -> Create Backup**. Keep the downloaded `.zip` file.
+2. Pull the v2.0 image. In **Docker Desktop**, search for `agent0ai/agent-zero:latest` and pull that image. In **Docker CLI**, run:
+   ```bash
+   docker pull agent0ai/agent-zero:latest
+   ```
+3. Start a new v2.0 container on a different host port so the old instance stays available:
+   ```bash
+   docker run -d -p 50081:80 --name agent-zero-v2 -v a0_v2_usr:/a0/usr agent0ai/agent-zero:latest
+   ```
+4. Open the new v2.0 instance, complete any first-run prompts, then restore the downloaded `.zip` from **Settings -> Check for Updates -> Backup & Restore -> Restore Backup**.
+5. Verify chats, projects, memory, settings, and custom plugins before removing the old v1.20 container.
+
+#### With Agent Zero Launcher
+
+Launcher gives you the same backup/restore idea from the **Instances** page.
+
+1. Open **Instances**, choose the old v1.20 Instance, and use **Backup `/a0/usr`**.
+2. Open **Installs**, use the **latest** card, then **Install** or **Run** the image. For the v2.0 release, **latest** is the v2.0 image.
+3. Return to **Instances**, choose the new v2.0 Instance, and use **Restore `/a0/usr`** with the backup zip.
+4. Open the new Instance and verify it before deleting or stopping the old v1.20 container.
+
+Launcher keeps old and new Instances visible separately, which makes it easier
+to compare them before cleanup.
+
+> [!CAUTION]
+> Do not try to solve the v1.20 -> v2.0 jump by bind-mounting the whole old
+> `/a0` directory into a new container. Keep user data under `/a0/usr`, use the
+> backup/restore flow, and let the new image provide the v2.0 system files.
 
 ### Updating from Pre-v0.9.8
 
@@ -61,9 +245,9 @@ If you are upgrading from Agent Zero v0.9.8 or earlier to v1.1 or newer, use the
 
 1. Keep the current container running
 2. `docker pull agent0ai/agent-zero:latest`
-3. Start a **new** container on a different host port, for example: `docker run -d -p 50081:80 --name agent-zero-new agent0ai/agent-zero`
-4. On the **old** instance: **Settings -> Backup & Restore -> Create Backup**
-5. On the **new** instance: **Restore** the backup
+3. Start a **new** container on a different host port, for example: `docker run -d -p 50081:80 --name agent-zero-new agent0ai/agent-zero:latest`
+4. On the **old** instance: **Settings -> Check for Updates -> Backup & Restore -> Create Backup**
+5. On the **new** instance: restore the downloaded backup zip
 6. Verify chats and data, then remove the old container
 
 > [!CAUTION]
@@ -238,22 +422,23 @@ docker pull agent0ai/agent-zero
 
 #### 2.2. (Optional) Map Folders for Persistence
 
-Choose or create a folder on your computer where Agent Zero will save its data. 
+Create a dedicated folder on the Docker host, such as
+`/home/user/agent-zero-data`, and map it to **`/a0/usr`** inside the container.
+Docker calls this a **bind mount**. It keeps settings, chats, memory, projects,
+and custom plugins in that host folder even after you delete the container.
 
-Setting up persistence is needed only if you want your data and files to remain available even after you delete the container.
-
-You can pick any location you find convenient:
-
-- **Windows:** `C:\agent-zero-data`
-- **macOS/Linux:** `/home/user/agent-zero-data`
-
-You can map just the `/a0/usr` directory (recommended) or individual subfolders of `/a0` to a local directory.
+The two paths show the same files: `/home/user/agent-zero-data/reports` on the
+host is `/a0/usr/reports` to Agent Zero. Edits and deletions affect both sides.
+Without persistent storage, stopping the container keeps data, but deleting
+the container loses it. A named Docker volume is another persistence option,
+as used by the quick-start command above.
 
 > [!CAUTION]
 > Do **not** map the entire `/a0` directory: it contains the application code and can break upgrades.
 
-> [!TIP]
-> Choose a location that's easy to access and backup. All your Agent Zero data will be directly accessible in this directory.
+See [Use Local Folders With Agent Zero](../guides/local-folders.md) for Docker
+CLI, Docker Desktop, Compose, read-only access, and adding a separate work
+folder. In Launcher, use [Workspace storage](../guides/launcher.md#workspace-storage).
 
 #### 2.3. Run the Container
 
@@ -263,10 +448,23 @@ You can map just the `/a0/usr` directory (recommended) or individual subfolders 
 - Click the `Run` button next to the `agent0ai/agent-zero` image
 - Open the "Optional settings" menu
 - **Ensure at least one host port is mapped to container port `80`** (set host port to `0` for automatic assignment)
+- To use the folder from step 2.2, add it under **Volumes**: **Host path** = your local data folder, **Container path** = `/a0/usr`
 - Click the `Run` button
 
 ![docker port mapping](../res/setup/2-docker-image-run.png)
 ![docker volume mapping](../res/setup/2-docker-image-run-3.png)
+
+**Using Terminal:**
+
+```bash
+mkdir -p /home/user/agent-zero-data
+docker run -d -p 127.0.0.1:5080:80 \
+  --mount type=bind,source=/home/user/agent-zero-data,target=/a0/usr \
+  agent0ai/agent-zero
+```
+
+Replace the host path with your own. This example opens at
+`http://localhost:5080`; choose another host port if it is already in use.
 
 The container will start and show in the "Containers" tab:
 
@@ -286,24 +484,19 @@ Open `http://localhost:<PORT>` in your browser. The Web UI will open - Agent Zer
 > You can also access the Web UI by clicking the port link directly under the container ID in Docker Desktop.
 
 > [!NOTE]
-> After starting the container, you'll find all Agent Zero files in your chosen directory. You can access and edit these files directly on your machine, and the changes will be immediately reflected in the running container.
-
-**Running A0 using Terminal?**
-
-```bash
-docker run -p 0:80 -v /path/to/your/work_dir:/a0/usr agent0ai/agent-zero
-```
-
-- Replace `0` with a fixed port if you prefer (e.g., `50080:80`)
+> If you mapped `/a0/usr`, the chosen host folder contains Agent Zero user
+> data. Application code remains inside the container. Local file edits are
+> visible through the mount; settings changes may still require a reload or
+> restart.
 
 ---
 
 ## Step 3: Configure Agent Zero
 
-The UI will show a welcome banner when model setup is missing. Click
-**Start Onboarding** to choose Cloud or Local, add a provider key or account
-connection, and select your main and utility models. For the screenshot
-walkthrough, see the [First-Run Onboarding guide](../guides/onboarding.md).
+For your first chat, follow [Connect a model](#connect-a-model) above. The
+[First-Run Onboarding guide](../guides/onboarding.md) shows the complete wizard.
+The settings below are available when you want to change or fine-tune your
+setup later; you do not need to configure every section to get started.
 
 ### Settings Configuration
 
@@ -316,13 +509,14 @@ Agent Zero provides a comprehensive settings interface to customize various aspe
 - **Memory Subdirectory:** Select the subdirectory for agent memory storage, allowing separation between different instances.
 - **Knowledge Subdirectory:** Specify the location of custom knowledge files to enhance the agent's understanding.
 
-See the [Agent Profiles guide](../guides/agent-profiles.md) for the chat menu,
-profile switching, and guided profile creation.
+See the [Agent Profiles guide](../guides/agent-profiles.md) for profile
+switching, the Easy and Advanced editors, capability policy, and project
+availability.
 
 > [!NOTE]
 > Since v0.9.7, custom prompts belong inside a specific agent profile rather
-> than a shared `/prompts` folder. Most users should create profiles from the
-> chat profile menu.
+> than a shared `/prompts` folder. Most users should use **Manage agents** and
+> the Agent Editor instead of editing files directly.
 
 > [!NOTE]
 > The Hacker profile is included in the main image. After launch, choose the **hacker** agent profile in Settings to make it the default for new chats, or switch the selected chat from the composer profile selector. The "hacker" branch is deprecated.
@@ -354,7 +548,7 @@ Use `claude-sonnet-4-5` for Anthropic, but use `anthropic/claude-sonnet-4-5` for
 - **Temperature:** Adjust the determinism of utility responses
 
 > [!NOTE]
-> Utility models need to be strong enough to extract and consolidate memory reliably. Very small models (e.g., 4B) often fail at this; 70B-class models or high-quality cloud "flash/mini" models work best.
+> Choose a Utility model that handles summaries and memory tasks reliably. Test it with your own work before switching to a smaller local model just to save resources.
 
 ### Embedding Model Settings [Optional]
 
@@ -408,20 +602,22 @@ Learn more about Remote Function Calls in the [Development Setup guide](dev-setu
 
 ---
 
-## Choosing Your LLMs
+<a id="choosing-your-llms"></a>
 
-The Settings page is the control center for selecting the Large Language Models (LLMs) that power Agent Zero. You can choose different LLMs for different roles:
+## Choosing your models
 
-| LLM Role | Description |
+In Settings, you can choose different models for different jobs:
+
+| Model | What it does |
 | --- | --- |
-| `chat_llm` | This is the primary LLM used for conversations, agent reasoning, and tool use. Vision support controls image understanding. |
-| `utility_llm` | This LLM handles internal tasks like summarizing messages, managing memory, and processing internal prompts. Using a smaller, less expensive model here can improve efficiency. |
-| `embedding_llm` | The embedding model shipped with A0 runs on CPU and is responsible for generating embeddings used for memory retrieval and knowledge base lookups. Changing the `embedding_llm` will re-index all of A0's memory. |
+| Main | Handles your conversations and uses tools to do the work. Choose a model with image support if you want it to understand pictures. |
+| Utility | Handles summaries, chat names, and memory tasks. |
+| Embedding | Helps find relevant memory and knowledge. The default runs locally on the CPU. Changing it requires rebuilding the memory index. |
 
 **How to Change:**
 
 1. Open Settings page in the Web UI.
-2. Choose the provider for the LLM for each role (Main Model, Utility Model, Embedding Model) and write the model name.
+2. Choose the provider and model for Main, Utility, or Embedding.
 3. Click "Save" to apply the changes.
 
 > [!NOTE]
@@ -431,16 +627,26 @@ The Settings page is the control center for selecting the Large Language Models 
 
 #### Model Naming by Provider
 
-Use the naming format required by your selected provider:
+Use the naming format required by your selected provider. These are naming
+examples, not model recommendations:
 
 | Provider | Model Name Format | Example |
 | --- | --- | --- |
-| OpenAI | Model name only | `claude-sonnet-4-5` |
+| Anthropic | Model name only | `claude-sonnet-4-5` |
 | OpenRouter | Provider prefix mostly required | `anthropic/claude-sonnet-4-5` |
 | Ollama | Model name only | `gpt-oss:20b` |
+| oMLX | API-visible model name from `/v1/models` | `Qwen3-0.6B-4bit` |
+| llama.cpp | API-visible model name from `/v1/models` or `--alias` | `local-gguf` |
+| vLLM | Hugging Face model ID or served model alias | `Qwen/Qwen2.5-1.5B-Instruct` |
 
 > [!TIP]
 > If you see "Invalid model ID," verify the provider and naming format on the provider website, or search the web for "<name-of-ai-model> model naming".
+
+#### Local Model Server Addresses From Docker
+
+When Agent Zero runs in Docker, `localhost` and `127.0.0.1` inside an API base URL mean the Agent Zero container, not your host machine. For a model server running on the host, use `http://host.docker.internal:<port>` when available, or the Docker host gateway address such as `http://172.17.0.1:<port>` on the default Linux bridge.
+
+If the model server only listens on host loopback, for example `127.0.0.1:<port>`, the container still cannot reach it through the gateway. Configure the local server to listen on a Docker-reachable address such as `0.0.0.0`, and keep that port limited to trusted clients.
 
 #### Context Window & Memory Split
 
@@ -451,13 +657,120 @@ Use the naming format required by your selected provider:
 #### Utility Model Guidance
 
 - Utility models handle summarization and memory extraction.
-- Very small models (about 4B) usually fail at reliable context extraction.
-- Aim for ~70B class models or strong cloud "flash/mini" models for better results.
+- Check that your chosen model produces useful summaries and memories with your own work.
+- A smaller local model may use fewer resources, but loading successfully does not establish that it can handle those tasks.
 
 #### Reasoning/Thinking Models
 
 - Reasoning can increase cost and latency. Some models perform better **without** reasoning.
 - If a model supports it, disable reasoning via provider-specific parameters (e.g., Venice `disable_thinking=true`).
+
+---
+
+## Installing and Using oMLX (Apple Silicon Local Models)
+
+oMLX is a local inference server for Apple Silicon Macs. It serves MLX models through an OpenAI-compatible API and supports chat, embeddings, and model listing endpoints.
+
+> [!NOTE]
+> oMLX requires Apple Silicon and macOS 15+. On 16 GB machines, start with small quantized MLX models.
+
+### macOS oMLX Installation
+
+**Using Homebrew:**
+
+```bash
+brew tap jundot/omlx https://github.com/jundot/omlx
+brew install omlx
+omlx start
+```
+
+**Using the macOS App:**
+
+Download the oMLX app from the [official website](https://omlx.ai/) and follow the welcome flow to choose a model directory, start the server, and download or discover models.
+
+By default, oMLX serves its OpenAI-compatible API at `http://localhost:8000/v1`.
+
+To run a foreground server with oMLX's paged SSD cache enabled:
+
+```bash
+omlx serve --model-dir ~/.omlx/models --paged-ssd-cache-dir ~/.omlx/cache
+```
+
+### Configuring oMLX in Agent Zero
+
+1. Start oMLX and make sure at least one model is available in the oMLX dashboard or model directory.
+2. In Agent Zero Settings, choose **oMLX** as the Chat model, Utility model, or Embedding model provider.
+3. Use the model name shown by oMLX's model list or dashboard.
+4. Agent Zero includes Docker-friendly defaults for oMLX on the host at `http://host.docker.internal:8000/v1`. Override the API base URL only if your oMLX server runs somewhere else.
+5. Click `Save` to confirm your settings.
+
+> [!NOTE]
+> If Agent Zero runs in Docker and oMLX runs on the Mac host, ensure port **8000** is reachable from the container. The shipped Docker Compose file maps `host.docker.internal` to the host gateway for Linux Docker. Docker Desktop for macOS provides this hostname automatically.
+
+---
+
+## Installing and Using llama.cpp (GGUF Local Models)
+
+llama.cpp provides `llama-server`, a lightweight OpenAI-compatible HTTP server for GGUF models. Agent Zero talks to it through the same `/v1` API used by OpenAI-compatible clients.
+
+### macOS llama.cpp Installation
+
+**Using Homebrew:**
+
+```bash
+brew install llama.cpp
+```
+
+Start a server with a downloaded GGUF model:
+
+```bash
+llama-server -m ~/models/model.gguf --port 8080 --alias local-gguf
+```
+
+By default, Agent Zero expects llama.cpp at `http://host.docker.internal:8080/v1`. The model name can be the model path returned by `/v1/models`, but using `--alias` gives you a short stable name such as `local-gguf`.
+
+### Configuring llama.cpp in Agent Zero
+
+1. Start `llama-server` and confirm `http://localhost:8080/v1/models` returns your model.
+2. In Agent Zero Settings, choose **llama.cpp** as the Chat model, Utility model, or Embedding model provider.
+3. Use the model ID shown by `/v1/models`, or the alias you passed with `--alias`.
+4. Override the API base URL only if you started `llama-server` on another host or port.
+5. Click `Save` to confirm your settings.
+
+> [!NOTE]
+> If Agent Zero runs in Docker and cannot reach a host-side `llama-server`, start the server on an address Docker can reach, for example `--host 0.0.0.0`, and keep the port firewalled to trusted clients.
+
+---
+
+## Installing and Using vLLM (Local OpenAI-Compatible Serving)
+
+vLLM is a high-throughput local inference server with an OpenAI-compatible API. It is most common on Linux GPU hosts, and can also run on Apple Silicon through the vLLM Apple Silicon path or vLLM-Metal.
+
+For Apple Silicon Macs, install and activate vLLM-Metal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vllm-project/vllm-metal/main/install.sh | bash
+source ~/.venv-vllm-metal/bin/activate
+```
+
+Start a basic OpenAI-compatible server:
+
+```bash
+vllm serve Qwen/Qwen2.5-1.5B-Instruct --host 0.0.0.0 --port 8000
+```
+
+By default, Agent Zero expects vLLM at `http://host.docker.internal:8000/v1`, matching vLLM's default HTTP port. If another local provider already uses port 8000, start vLLM on another port and update Agent Zero's API base, for example `http://host.docker.internal:8001/v1`.
+
+### Configuring vLLM in Agent Zero
+
+1. Start vLLM and confirm `http://localhost:8000/v1/models` returns the served model.
+2. In Agent Zero Settings, choose **vLLM** as the Chat model, Utility model, or Embedding model provider.
+3. Use the model ID returned by vLLM's model list endpoint.
+4. If you started vLLM with `--api-key`, enter the same key in the advanced provider settings or environment.
+5. Click `Save` to confirm your settings.
+
+> [!NOTE]
+> vLLM serves one model at a time by default. Use a generation model for Chat and Utility slots, and a separate embedding-capable vLLM server if you want vLLM embeddings.
 
 ---
 
@@ -527,13 +840,13 @@ Replace `<model-name>` with the name of the model you want to use. For example: 
 1. Once you've downloaded your model(s), select it in the Settings page of the GUI.
 2. Within the Chat model, Utility model, or Embedding model section, choose **Ollama** as provider.
 3. Write your model code as expected by Ollama, in the format `llama3.2` or `qwen2.5:7b`
-4. Provide your API base URL to your Ollama API endpoint, usually `http://host.docker.internal:11434`
+4. Agent Zero includes Docker-friendly defaults for Ollama on the host at `http://host.docker.internal:11434`. Override the API base URL only if your Ollama server runs somewhere else.
 5. Click `Save` to confirm your settings.
 
 ![ollama](../res/setup/settings/4-local-models.png)
 
 > [!NOTE]
-> If Agent Zero runs in Docker and Ollama runs on the host, ensure port **11434** is reachable from the container. If both services are in the same Docker network, you can use `http://<container_name>:11434` instead of `host.docker.internal`.
+> If Agent Zero runs in Docker and Ollama runs on the host, ensure port **11434** is reachable from the container. The shipped Docker Compose file maps `host.docker.internal` to the host gateway for Linux Docker. If both services are in the same Docker network, you can use `http://<container_name>:11434` instead of `host.docker.internal`.
 
 ### Managing Downloaded Models
 
@@ -622,7 +935,7 @@ A0_SET_agent_memory_subdir=production
 When running Docker, you can pass these as environment variables:
 
 ```bash
-docker run -p 50080:80 \
+docker run -d -p 127.0.0.1:5080:80 -v a0_usr:/a0/usr \
   -e A0_SET_chat_model_provider=anthropic \
   -e A0_SET_chat_model_name=claude-3-5-sonnet-20241022 \
   agent0ai/agent-zero
@@ -630,6 +943,7 @@ docker run -p 50080:80 \
 
 **Notes:**
 
+- Open `http://localhost:5080` on the Docker host after startup. This example binds to that computer only.
 - These provide initial default values when settings.json doesn't exist or when new settings are added to the application. Once a value is saved in settings.json, it takes precedence over these environment variables.
 - Sensitive settings (API keys, passwords) use their existing environment variables
 - Container/process restart required for changes to take effect

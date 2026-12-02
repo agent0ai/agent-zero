@@ -5,7 +5,6 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -23,7 +22,7 @@ from plugins._desktop.helpers import desktop_state
 from plugins._office.helpers import document_store, libreoffice
 
 
-OFFICIAL_EXTENSIONS = {"odt", "ods", "odp", "docx", "xlsx", "pptx", "txt"}
+OFFICIAL_EXTENSIONS = {"odt", "ods", "odp", "docx", "xlsx", "pptx"}
 PLUGIN_NAME = "_desktop"
 SYSTEM_SESSION_ID = "agent-zero-desktop"
 SYSTEM_FILE_ID = "system-desktop"
@@ -78,6 +77,8 @@ DESKTOP_FOLDER_LINKS = (
 URL_INTENT_MAX_ITEMS = 50
 URL_INTENT_MAX_LENGTH = 8192
 URL_HANDLER_DESKTOP_ID = "agent-zero-browser.desktop"
+EDITOR_HANDLER_DESKTOP_ID = "agent-zero-editor.desktop"
+WRITER_HANDLER_DESKTOP_ID = "libreoffice-writer.desktop"
 SHUTDOWN_HANDLER_DESKTOP_ID = "agent-zero-shutdown.desktop"
 SHUTDOWN_PANEL_LAUNCHER_ID = SHUTDOWN_HANDLER_DESKTOP_ID
 SHUTDOWN_CONFIRM_SECONDS = 8
@@ -221,39 +222,69 @@ class DesktopSessionManager:
             return {"ok": True, "refreshed": refreshed, "desktop": session.public(doc)}
 
     def save(self, session_id: str, file_id: str = "") -> dict[str, Any]:
-        session = self.require(session_id)
-        doc = self._document_for_save(session, file_id)
-        xdotool = shutil.which("xdotool")
-        if not xdotool:
-            updated = document_store.register_document(doc["path"]) if doc else None
-            return {
-                "ok": False,
-                "error": "xdotool is not installed; use LibreOffice's Save control inside the canvas.",
-                "document": _public_doc(updated) if updated else None,
-            }
+        with self._lock:
+            session = self.require(session_id)
+            doc = self._document_for_save(session, file_id)
+            if not doc:
+                return {
+                    "ok": True,
+                    "session_id": session.session_id,
+                    "document": None,
+                    "changed": False,
+                }
 
-        result = subprocess.run(
-            [xdotool, "key", "--clearmodifiers", "ctrl+s"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=8,
-            env=self._display_env(session),
-        )
-        time.sleep(0.8)
-        updated = document_store.register_document(doc["path"]) if doc else None
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
+            xdotool = shutil.which("xdotool")
+            if not xdotool:
+                updated = document_store.register_document(doc["path"])
+                return {
+                    "ok": False,
+                    "error": "xdotool is not installed; use LibreOffice's Save control inside the canvas.",
+                    "document": _public_doc(updated),
+                }
+
+            window_id = self._office_window_id_locked(
+                session,
+                title=str(doc.get("basename") or Path(doc["path"]).name),
+                fallback=False,
+            )
+            if not window_id:
+                return {
+                    "ok": False,
+                    "error": f"LibreOffice window not found for {doc['basename']}.",
+                    "document": _public_doc(doc),
+                }
+
+            result = subprocess.run(
+                [
+                    xdotool,
+                    "windowactivate",
+                    "--sync",
+                    window_id,
+                    "key",
+                    "--clearmodifiers",
+                    "ctrl+s",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=8,
+                env=self._display_env(session),
+            )
+            time.sleep(0.8)
+            updated = document_store.register_document(doc["path"])
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                return {
+                    "ok": False,
+                    "error": detail or "LibreOffice desktop save shortcut failed.",
+                    "document": _public_doc(updated),
+                }
             return {
-                "ok": False,
-                "error": detail or "LibreOffice desktop save shortcut failed.",
-                "document": _public_doc(updated) if updated else None,
+                "ok": True,
+                "session_id": session.session_id,
+                "document": _public_doc(updated),
+                "changed": updated.get("sha256") != doc.get("sha256"),
             }
-        return {
-            "ok": True,
-            "session_id": session.session_id,
-            "document": _public_doc(updated) if updated else None,
-        }
 
     def sync(self, session_id: str = "", file_id: str = "") -> dict[str, Any]:
         session = self.get(session_id) if session_id else self._find_by_file_id(file_id)
@@ -345,6 +376,34 @@ class DesktopSessionManager:
             "source": source,
             "save": save_result,
         }
+
+    def rename_open_document(self, source: Path, target: Path) -> bool:
+        with self._lock:
+            session = self.get(SYSTEM_SESSION_ID)
+            if not session:
+                session = self._load_system_desktop_from_manifest_locked()
+                if session:
+                    self._sessions[session.session_id] = session
+                    self._register_virtual_desktop(session)
+            if not session or not self._office_window_id_locked(session, title=source.name, fallback=False):
+                return False
+            result = subprocess.run(
+                [
+                    "/usr/bin/python3",
+                    str(Path(__file__).with_name("rename_office_document.py")),
+                    libreoffice.find_soffice(),
+                    str(session.profile_dir),
+                    str(source),
+                    str(target),
+                ],
+                env=self._display_env(session),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip() or "LibreOffice could not rename the open document.")
+            return json.loads(result.stdout)["renamed"]
 
     def retarget_document(self, file_id: str, doc: dict[str, Any]) -> dict[str, Any]:
         session = self._find_by_file_id(file_id)
@@ -666,7 +725,7 @@ class DesktopSessionManager:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            env=self._display_env(session),
+            env={**virtual_desktop.XPRA_START_ENV, **self._display_env(session)},
         )
         _wait_for_port(
             "127.0.0.1",
@@ -686,7 +745,7 @@ class DesktopSessionManager:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            env=self._display_env(session),
+            env={**virtual_desktop.XPRA_START_ENV, **self._display_env(session)},
         )
         _wait_for_port(
             "127.0.0.1",
@@ -816,57 +875,48 @@ class DesktopSessionManager:
             return ""
         env = self._display_env(session)
         title = str(title or "").strip()
-        searches: list[list[str]] = []
+        try:
+            result = subprocess.run(
+                [xdotool, "search", "--onlyvisible", "--class", "libreoffice"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=2,
+                env=env,
+            )
+            window_ids = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        except (OSError, subprocess.TimeoutExpired):
+            window_ids = []
         if title:
-            escaped_title = re.escape(title)
-            searches.append([
-                xdotool,
-                "search",
-                "--onlyvisible",
-                "--name",
-                escaped_title,
-            ])
-            for window_class in (
-                "libreoffice",
-                "libreoffice-writer",
-                "libreoffice-calc",
-                "libreoffice-impress",
-            ):
-                searches.append([
-                    xdotool,
-                    "search",
-                    "--onlyvisible",
-                    "--class",
-                    window_class,
-                    "--name",
-                    escaped_title,
-                ])
+            for window_id in reversed(window_ids):
+                try:
+                    result = subprocess.run(
+                        [xdotool, "getwindowname", window_id],
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                        timeout=2,
+                        env=env,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    continue
+                if title.casefold() in result.stdout.strip().casefold():
+                    return window_id
+        if fallback and window_ids:
+            return window_ids[-1]
         if fallback:
-            for window_class in (
-                "libreoffice",
-                "libreoffice-writer",
-                "libreoffice-calc",
-                "libreoffice-impress",
-            ):
-                searches.append([xdotool, "search", "--onlyvisible", "--class", window_class])
-            searches.append([xdotool, "search", "--onlyvisible", "--name", "LibreOffice"])
-        for command in searches:
             try:
                 result = subprocess.run(
-                    command,
+                    [xdotool, "search", "--onlyvisible", "--name", "LibreOffice"],
                     check=False,
                     capture_output=True,
                     text=True,
                     timeout=2,
                     env=env,
                 )
+                window_ids = [line.strip() for line in result.stdout.splitlines() if line.strip()]
             except (OSError, subprocess.TimeoutExpired):
-                continue
-            window_ids = [
-                line.strip()
-                for line in result.stdout.splitlines()
-                if line.strip()
-            ]
+                window_ids = []
             if window_ids:
                 return window_ids[-1]
         return ""
@@ -1133,6 +1183,7 @@ class DesktopSessionManager:
         applications_dir.mkdir(parents=True, exist_ok=True)
 
         browser_bridge = _write_url_bridge_script(session)
+        editor_bridge = _write_editor_bridge_script(session)
         shutdown_bridge = _write_shutdown_bridge_script(session)
         helpers_rc = config_dir / "xfce4" / "helpers.rc"
         helpers_rc.parent.mkdir(parents=True, exist_ok=True)
@@ -1151,8 +1202,12 @@ class DesktopSessionManager:
             config_dir / "xfce4" / "helpers" / "agent-zero-browser.desktop",
             browser_bridge,
         )
-        _write_mimeapps_defaults(config_dir / "mimeapps.list", URL_HANDLER_DESKTOP_ID)
-        _write_mimeapps_defaults(data_dir / "applications" / "mimeapps.list", URL_HANDLER_DESKTOP_ID)
+        _write_mimeapps_defaults(config_dir / "mimeapps.list", URL_HANDLER_DESKTOP_ID, EDITOR_HANDLER_DESKTOP_ID)
+        _write_mimeapps_defaults(
+            data_dir / "applications" / "mimeapps.list",
+            URL_HANDLER_DESKTOP_ID,
+            EDITOR_HANDLER_DESKTOP_ID,
+        )
         _write_desktop_launcher(
             applications_dir / URL_HANDLER_DESKTOP_ID,
             name="Agent Zero Browser",
@@ -1162,6 +1217,15 @@ class DesktopSessionManager:
             try_exec=str(browser_bridge),
             mime_types=_url_handler_mime_types(),
             no_display=True,
+        )
+        _write_desktop_launcher(
+            applications_dir / EDITOR_HANDLER_DESKTOP_ID,
+            name="Agent Zero Editor",
+            exec_line=_desktop_exec(editor_bridge, "%F"),
+            icon="accessories-text-editor",
+            categories="Utility;TextEditor;",
+            try_exec=str(editor_bridge),
+            mime_types=_editor_text_handler_mime_types(),
         )
         _write_desktop_launcher(
             applications_dir / SHUTDOWN_HANDLER_DESKTOP_ID,
@@ -1187,6 +1251,14 @@ class DesktopSessionManager:
             icon="web-browser",
             categories="Network;WebBrowser;",
             try_exec=str(browser_bridge),
+        )
+        _write_desktop_launcher(
+            desktop_dir / "Editor.desktop",
+            name="Editor",
+            exec_line=_desktop_exec(editor_bridge),
+            icon="accessories-text-editor",
+            categories="Utility;TextEditor;",
+            try_exec=str(editor_bridge),
         )
         self._trust_desktop_launchers(session, desktop_dir)
 
@@ -1547,14 +1619,20 @@ fi
                 self._remove_manifest(session_id)
 
     def _wait_for_display(self, session: DesktopSession) -> None:
-        marker = Path(f"/tmp/.X11-unix/X{session.display}")
         deadline = time.time() + DISPLAY_START_TIMEOUT_SECONDS
         while time.time() < deadline:
             process = session.processes.get("xvfb") or session.processes.get("xpra")
             if process and process.poll() is not None:
                 raise RuntimeError("The LibreOffice X display exited before it was ready.")
-            if marker.exists():
-                return
+            try:
+                if virtual_desktop.current_display_size(
+                    session.display,
+                    xauthority=self._xauthority(session),
+                    home=str(session.profile_dir),
+                ):
+                    return
+            except (OSError, subprocess.TimeoutExpired):
+                pass
             time.sleep(0.1)
         raise TimeoutError("Timed out waiting for the LibreOffice X display.")
 
@@ -1563,7 +1641,7 @@ fi
         while time.time() < deadline:
             process = session.processes.get("xfce")
             if process and process.poll() is not None:
-                return
+                raise RuntimeError("The XFCE desktop session exited before it was ready.")
             if virtual_desktop.has_window(
                 display=session.display,
                 name="xfce4-panel",
@@ -1593,7 +1671,13 @@ fi
             "owner_pid": os.getpid(),
             "pids": pids,
         }
-        (SESSION_DIR / f"{session.session_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+        manifest = SESSION_DIR / f"{session.session_id}.json"
+        tmp = manifest.with_name(f".{manifest.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(tmp, manifest)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def _remove_manifest(self, session_id: str) -> None:
         (SESSION_DIR / f"{session_id}.json").unlink(missing_ok=True)
@@ -1771,6 +1855,7 @@ def _xpra_shadow_command(xpra: str, session: DesktopSession) -> list[str]:
         f":{session.display}",
         "--daemon=no",
         "--mdns=no",
+        "--mmap=no",
         "--html=on",
         "--tray=no",
         "--system-tray=no",
@@ -1828,6 +1913,10 @@ def _url_bridge_script_path(session: DesktopSession) -> Path:
     return _url_bridge_dir(session) / "open-url"
 
 
+def _editor_bridge_script_path(session: DesktopSession) -> Path:
+    return _url_bridge_dir(session) / "open-editor"
+
+
 def _url_bridge_queue_path(session: DesktopSession) -> Path:
     return _url_bridge_dir(session) / "browser-url-intents.jsonl"
 
@@ -1880,6 +1969,64 @@ def main():
                     "url": url,
                     "created_at": time.time(),
                     "source": "desktop",
+                }}, ensure_ascii=True) + "\\n")
+            queue_file.flush()
+            os.fsync(queue_file.fileno())
+        fcntl.flock(lock_file, fcntl.LOCK_UN)
+
+
+if __name__ == "__main__":
+    main()
+""",
+        encoding="utf-8",
+    )
+    try:
+        script.chmod(0o755)
+    except OSError:
+        pass
+    return script
+
+
+def _write_editor_bridge_script(session: DesktopSession) -> Path:
+    bridge_dir = _url_bridge_dir(session)
+    bridge_dir.mkdir(parents=True, exist_ok=True)
+    script = _editor_bridge_script_path(session)
+    queue = _url_bridge_queue_path(session)
+    lock = _url_bridge_lock_path(session)
+    script.write_text(
+        f"""#!/usr/bin/env python3
+import fcntl
+import json
+import os
+import sys
+import time
+from urllib.parse import quote
+
+QUEUE_PATH = {str(queue)!r}
+LOCK_PATH = {str(lock)!r}
+MAX_URL_LENGTH = {URL_INTENT_MAX_LENGTH}
+
+
+def editor_url(path):
+    path = str(path or "").strip()
+    if not path:
+        return "a0-editor://open"
+    return "a0-editor://open?path=" + quote(path[:MAX_URL_LENGTH], safe="/:")
+
+
+def main():
+    urls = [editor_url(arg) for arg in sys.argv[1:] if str(arg or "").strip()]
+    if not urls:
+        urls = [editor_url("")]
+    os.makedirs(os.path.dirname(QUEUE_PATH), exist_ok=True)
+    with open(LOCK_PATH, "a+", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        with open(QUEUE_PATH, "a", encoding="utf-8") as queue_file:
+            for url in urls:
+                queue_file.write(json.dumps({{
+                    "url": url,
+                    "created_at": time.time(),
+                    "source": "desktop-editor",
                 }}, ensure_ascii=True) + "\\n")
             queue_file.flush()
             os.fsync(queue_file.fileno())
@@ -2100,14 +2247,29 @@ def _url_handler_mime_types() -> tuple[str, ...]:
     )
 
 
-def _write_mimeapps_defaults(path: Path, desktop_id: str) -> None:
-    associations = ";".join([desktop_id, ""])
+def _editor_text_handler_mime_types() -> tuple[str, ...]:
+    return (
+        "text/markdown",
+        "text/x-markdown",
+        "text/plain",
+    )
+
+
+def _write_mimeapps_defaults(path: Path, url_desktop_id: str, editor_desktop_id: str) -> None:
+    url_associations = ";".join([url_desktop_id, ""])
+    # LibreOffice Writer stays the default so double-clicks keep the user (and
+    # agents) inside the Desktop; the Agent Zero Editor remains an "Open With"
+    # option. When Writer's desktop entry is missing, xdg falls back through
+    # the added associations to the editor.
+    text_associations = ";".join([WRITER_HANDLER_DESKTOP_ID, editor_desktop_id, ""])
     lines = [
         "[Default Applications]",
-        *(f"{mime_type}={desktop_id}" for mime_type in _url_handler_mime_types()),
+        *(f"{mime_type}={url_desktop_id}" for mime_type in _url_handler_mime_types()),
+        *(f"{mime_type}={WRITER_HANDLER_DESKTOP_ID}" for mime_type in _editor_text_handler_mime_types()),
         "",
         "[Added Associations]",
-        *(f"{mime_type}={associations}" for mime_type in _url_handler_mime_types()),
+        *(f"{mime_type}={url_associations}" for mime_type in _url_handler_mime_types()),
+        *(f"{mime_type}={text_associations}" for mime_type in _editor_text_handler_mime_types()),
         "",
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
