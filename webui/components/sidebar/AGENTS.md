@@ -15,6 +15,7 @@
 ## Local Contracts
 
 - Preserve responsive sidebar behavior and collapsed/expanded state.
+- The shared chat row accepts passive subtitles at `chat-row-metadata` using the row's Alpine `context`. Keep the slot below `.chat-list-button` so plugins can continue decorating the title and pin together.
 - Keep chat and task list updates compatible with WebSocket state sync.
 - Contexts with `parent_context_id` render as indented children beneath their parent chat; they must remain selectable while hidden from the top-level chat list.
 - The shared chat tree recurses through every subordinate level, mounting children only while expanded. Selecting or restoring a descendant expands all ancestors in both list views.

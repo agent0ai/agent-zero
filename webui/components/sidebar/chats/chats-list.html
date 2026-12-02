@@ -153,7 +153,8 @@
       font-size: 18px;
     }
 
-    .chat-container.chat-has-children .chat-list-button {
+    .chat-container.chat-has-children .chat-list-button,
+    .chat-container.chat-has-children .chat-row-label > x-extension {
       padding-left: calc(var(--spacing-md) + var(--spacing-xs));
     }
 
@@ -195,6 +196,18 @@
         border-radius: 50%;
         transform: rotate(405deg) scale(1);
       }
+    }
+
+    .chat-row-label {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .chat-row-label > x-extension:not(:empty) {
+      display: block;
+      margin-left: 1em;
+      padding-left: var(--spacing-xs);
+      overflow-wrap: anywhere;
     }
 
     .chat-name {
