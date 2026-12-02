@@ -17,7 +17,7 @@ def _read(path: Path) -> str:
 def test_outer_image_uses_tuxee_and_official_trixie_runtimes() -> None:
     dockerfile = _read(DOCKERFILE)
 
-    assert "FROM agent0ai/tuxee@sha256:" in dockerfile
+    assert "FROM agent0ai/tuxee:latest" in dockerfile
     assert "FROM python:3.12-slim-trixie AS python-runtime" in dockerfile
     assert "from=python-runtime,source=/usr/local" in dockerfile
     assert "FROM node:22-trixie-slim AS node-runtime" in dockerfile

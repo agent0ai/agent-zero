@@ -36,7 +36,7 @@ RUN --mount=type=bind,from=node-runtime,source=/usr/local,target=/node \
     --mount=type=bind,source=docker/sandbox/install.sh,target=/tmp/install-sandbox.sh \
     sh /tmp/install-sandbox.sh
 
-FROM agent0ai/tuxee@sha256:4582d609640b6ab43772e6d4e8db5fab7bbf84351cc1fe1a7bb817aa0419a256
+FROM agent0ai/tuxee:latest
 ENV UV_SYSTEM_PYTHON=1 PIP_ROOT_USER_ACTION=ignore \
     PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC A0_TUXEE_IMAGE=1 \
     HF_HUB_CACHE=/opt/agent-zero/hf-hub TIKTOKEN_CACHE_DIR=/opt/agent-zero/tiktoken
