@@ -499,7 +499,8 @@ def connect_repo_origin(path: Path, url: str, *, exclude: str) -> None:
         except InvalidGitRepositoryError:
             pass
         with TemporaryDirectory(prefix=".git-init-", dir=path) as staging:
-            with Repo.init(staging, template="", expand_vars=False) as repo:
+            Git(staging).init("--template=")
+            with Repo(staging, expand_vars=False) as repo:
                 info = Path(repo.git_dir) / "info"
                 info.mkdir(exist_ok=True)
                 (info / "exclude").write_text(f"/{exclude}/\n", encoding="utf-8")

@@ -26,6 +26,10 @@ def _git(path: Path, *args: str) -> str:
 def test_project_git_connect_preserves_files_and_only_sets_local_origin(monkeypatch, tmp_path):
     _prepare_project_tree(monkeypatch, tmp_path)
     _git(tmp_path, "init", "--quiet")
+    template = tmp_path / "git-template"
+    template.mkdir()
+    (template / "template-marker").touch()
+    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(template))
     projects.create_project("demo", {"title": "Demo"})
     path = Path(projects.get_project_folder("demo"))
     (path / "draft.md").write_text("My work", encoding="utf-8")
@@ -44,6 +48,7 @@ def test_project_git_connect_preserves_files_and_only_sets_local_origin(monkeypa
     assert _git(path, "remote", "get-url", "origin") == url
     assert _git(path, "ls-files") == ""
     assert _git(path, "check-ignore", ".a0proj/project.json") == ".a0proj/project.json"
+    assert not (path / ".git" / "template-marker").exists()
     assert _git(tmp_path, "remote") == ""
     assert header.read_bytes() == saved_settings
     assert (path / "draft.md").read_text(encoding="utf-8") == "My work"
