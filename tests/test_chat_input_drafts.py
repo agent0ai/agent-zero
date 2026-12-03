@@ -129,6 +129,42 @@ model.unmountEditor(editor);
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
+def test_sidebar_files_entry_navigates_files_with_the_chat_home_path() -> None:
+    run_module("webui/components/chat/input/input-store.js", """
+const createStore = (_name, model) => model;
+const calls = [];
+let context = 'chat-a';
+let selected = true;
+const shortcuts = { getCurrentContextId: () => context };
+const fileBrowserStore = {
+  chatHomePath: async () => '/a0/usr/projects/demo',
+  open: async path => calls.push(['open', path]),
+};
+const messageQueueStore = {hasQueue: false};
+const attachmentsStore = {attachments: []};
+const chatsStore = {selected: 'chat-a', selectedContext: null};
+const selectSurface = async (id, payload) => {
+  calls.push(['select', id, payload]);
+  return selected;
+};
+""", """
+await store.browseFiles();
+assert.deepEqual(calls, [['select', 'files', {path: '/a0/usr/projects/demo', source: 'sidebar'}]]);
+
+context = '';
+await store.browseFiles();
+assert.deepEqual(calls.at(-1), ['select', 'files', {path: undefined, source: 'sidebar'}]);
+
+selected = false;
+await store.browseFiles('/a0/other');
+assert.deepEqual(calls.slice(-2), [
+  ['select', 'files', {path: '/a0/other', source: 'sidebar'}],
+  ['open', '/a0/other'],
+]);
+""")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
 def test_welcome_send_serializes_chat_creation_and_dispatch() -> None:
     run_module("webui/components/chat/input/input-store.js", """
 const createStore = (_name, model) => model;

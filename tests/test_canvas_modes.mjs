@@ -182,6 +182,31 @@ test('session reload restores one workspace with its mode and active tab', async
   }
 });
 
+test('sidebar Files navigation keeps an open sidebar host and reaches the retained panel', async () => {
+  const t = setup();
+  const source = readFileSync(new URL('../webui/js/surfaces.js', import.meta.url), 'utf8')
+    .replace(/^import\b[\s\S]*?;\n/gm, '')
+    .replace(/export /g, '')
+    .replaceAll('await import("/components/canvas/right-canvas-store.js")', '({ store: canvas })');
+  const api = vm.runInNewContext(source + '\n({select})', {
+    canvas: t.store, store: t.store, document: { addEventListener() {} },
+  });
+  const payload = { path: '/a0/usr/projects/demo', source: 'sidebar' };
+
+  await t.store.openFromRail('editor');
+  await api.select('files', payload);
+  assert.equal(t.store.isOpen, true);
+  assert.equal(t.store.isDetached, false, 'an open sidebar must not become a fullscreen modal');
+  assert.equal(t.stack.length, 0);
+  assert.equal(t.store.activeSurfaceId, 'files');
+  assert.deepEqual(t.opens.at(-1), ['files', payload]);
+
+  await t.store.close();
+  await api.select('files', payload);
+  assert.equal(t.store.isDetached, true, 'a closed sidebar still uses the shared modal');
+  assert.equal(t.stack.length, 1);
+});
+
 test('all external surface opens use one modal even when the sidebar was open', async () => {
   const { store, stack } = setup();
   for (const id of ['files', 'browser', 'editor', 'desktop']) {

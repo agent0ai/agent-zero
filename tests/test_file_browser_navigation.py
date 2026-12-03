@@ -32,13 +32,15 @@ def run_store_check(checks: str) -> None:
 import assert from 'node:assert/strict';
 const window = globalThis;
 const createStore = (_name, model) => model;
-const getStore = () => null;
+let chats = null;
+const getStore = name => name === 'chats' ? chats : null;
 const createFileTree = () => ({ shown: false, follow: async () => {} });
 const localStorage = { getItem: () => null, setItem: () => {} };
 let surface = null;
 const document = Object.assign(new EventTarget(), { querySelector: () => surface, querySelectorAll: () => [], activeElement: null });
 const requestAnimationFrame = callback => callback();
-const callJsonApi = async () => ({settings: {}});
+let jsonApi = async () => ({settings: {}});
+const callJsonApi = (...args) => jsonApi(...args);
 const formatDateTime = () => '';
 const openSurface = async () => {};
 const selectSurface = openSurface;
@@ -382,6 +384,37 @@ assert.equal(store.browser.currentPath, '/docked', 'docking does not cancel the 
 ''')
 
 
+def test_home_folder_opens_the_active_chat_project_folder():
+    toolbar = read("webui", "components", "modals", "file-browser", "file-commandbar.html")
+    assert '@click="fb.navigateHome()"' in toolbar
+
+    run_store_check('''
+const requested = [];
+fetcher = async url => {
+  const path = new URL(url, 'http://local').searchParams.get('path');
+  requested.push(path);
+  return listing(path);
+};
+jsonApi = async (endpoint, payload) => {
+  requested.push(`${endpoint}:${payload.ctxid}`);
+  return {ok: true, path: '/a0/usr/projects/demo'};
+};
+chats = {selected: 'chat-a'};
+assert.equal(await store.navigateHome(), true);
+assert.deepEqual(requested, ['/chat_files_path_get:chat-a', '/a0/usr/projects/demo']);
+assert.equal(store.browser.currentPath, '/a0/usr/projects/demo');
+
+chats = null;
+await store.navigateHome();
+assert.equal(requested.at(-1), '$WORK_DIR', 'no chat keeps the default Files root');
+
+chats = {selected: 'chat-b'};
+jsonApi = async () => { throw new Error('offline'); };
+await store.navigateHome();
+assert.equal(requested.at(-1), '$WORK_DIR', 'a failed lookup keeps the default Files root');
+''')
+
+
 def test_file_browser_remember_last_directory_defaults_enabled() -> None:
     settings_source = read("helpers", "settings.py")
 
@@ -544,7 +577,7 @@ def test_file_browser_empty_api_path_uses_default_workdir_contract() -> None:
     api_dox = read("api", "get_work_dir_files.py.dox.md")
 
     assert 'current_path = request.args.get("path", "") or "$WORK_DIR"' in api_source
-    assert 'current_path = "/a0"' in api_source
+    assert 'workdir = settings.get_settings()["workdir_path"]' in api_source
     assert "Empty `path` requests and explicit `$WORK_DIR` requests resolve" in api_dox
 
 
@@ -573,12 +606,17 @@ def test_file_browser_is_registered_as_right_canvas_surface() -> None:
     assert "setupFloatingSurfaceModalChrome" in store
     assert 'focusButtonClass: "file-browser-modal-focus-button"' in store
     assert "beginSurfaceHandoff()" in store
+    assert 'const targetPath = explicitPath || rememberedPath || (await this.chatHomePath());' in store
     assert "finishSurfaceHandoff()" in store
     assert 'id: "files"' in register
     assert "fileBrowserStore.openSurface" in register
     assert 'data-surface-id="files"' in panel
     assert 'path="modals/file-browser/file-browser.html" mode="canvas"' in panel
-    assert 'openLatestSurface("files"' in input_store
+    assert 'selectSurface("files"' in input_store
+    assert "fileBrowserStore.chatHomePath()" in input_store
+    header_icons = read("webui", "components", "sidebar", "top-section", "header-icons.html")
+    assert 'id="sidebar-files-dropdown"' in header_icons
+    assert '$store.chatInput.browseFiles()' in header_icons
     assert 'import { store as fileBrowserStore } from "/components/modals/file-browser/file-browser-store.js";' in welcome_store
     assert "fileBrowserStore.open()" in welcome_store
     assert "chatInputStore.browseFiles" not in welcome_store

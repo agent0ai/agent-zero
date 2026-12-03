@@ -12,7 +12,7 @@
           @click="fb.navigateUp()" :disabled="!fb.browser.parentPath || fb.isLoading"
           :data-file-drop="fb.browser.parentPath"><x-icon name="arrow_upward"></x-icon></button>
         <button type="button" class="surface-control" title="Home folder" aria-label="Home folder"
-          @click="fb.navigateToFolder('$WORK_DIR')" :disabled="fb.isLoading"><x-icon name="home"></x-icon></button>
+          @click="fb.navigateHome()" :disabled="fb.isLoading"><x-icon name="home"></x-icon></button>
         <button type="button" class="surface-control" title="Trash" aria-label="Open Trash" :hidden="fb.isPickerMode() || fb.isRemote()" @click="showDialog('Trash')"><x-icon name="restore_from_trash"></x-icon></button>
         <button type="button" class="surface-control" title="Refresh files" aria-label="Refresh files"
           @click="fb.fetchFiles(fb.browser.currentPath, { preserveOnError: true })" :disabled="fb.isLoading || fb.isBulkBusy"><x-icon name="refresh"></x-icon></button>

@@ -28,8 +28,9 @@
 - Directory path links, Quick Actions, settings and other external Files actions use the shared modal. File clicks originating in Files preserve the canvas host; embedded Welcome file clicks open the modal.
 - Editor Open reuses the Files tab in its existing host and returns to the prior tab/listing on completion or cancellation. Explicit external navigation cancels an old picker without restoring its location. Workspace closure retains Files state.
 - Keep `openSurface(path, options)` as the retained Files panel entry point; it must load files without opening or awaiting a modal. Reopening during loading, rename/create, or bulk operations must preserve pending state without starting another load.
-- Preserve remembered-directory behavior: explicit paths win, then remembered path, then `$WORK_DIR`.
-- Empty mounted startup states must self-heal to the `$WORK_DIR` default instead of rendering a blank path and empty list.
+- Preserve remembered-directory behavior: explicit paths win, then the remembered path, then the active chat's project folder through `chatHomePath()`, then `$WORK_DIR`.
+- Home resolves the active chat's project folder through `/chat_files_path_get` and falls back to `$WORK_DIR` without a chat or when the lookup fails.
+- Empty mounted startup states must self-heal through `loadOpeningPath` instead of rendering a blank path and empty list.
 - Preserve picker modes for Editor Open and Save As: Editor Open selects one or more text or code files with a pinned primary action, and Save As selects the current folder plus a text-file name (including extensionless names).
 - Editor Open omits folder checkboxes while retaining folder navigation. Save As uses a plain filename input filling the footer space before its action buttons.
 - Single-entry extensions mount only for one selected item. Built-in batch actions apply to the full selection. Each row exposes one More actions button and the same menu on right-click or Shift+F10. Keep the filename wide on compact screens.
