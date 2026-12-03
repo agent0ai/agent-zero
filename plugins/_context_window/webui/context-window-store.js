@@ -93,14 +93,14 @@ function buildUsage(data = {}) {
     const rowPercent = contextWindow > 0 ? (rowTokens / contextWindow) * 100 : 0;
     return {
       ...row,
+      tokens: rowTokens,
       tokensLabel: formatTokens(rowTokens),
       percentLabel: formatPercent(rowPercent),
     };
-  });
-  const hasBreakdown = display.show_breakdown !== false
-    && rows.some(row => Number(breakdown[row.key]) > 0);
+  }).filter(row => row.tokens > 0);
+  const hasBreakdown = display.show_breakdown !== false && rows.length > 0;
+  const freeTokens = Math.max(contextWindow - tokens, 0);
   if (hasBreakdown) {
-    const freeTokens = Math.max(contextWindow - tokens, 0);
     const freePercent = contextWindow > 0 ? (freeTokens / contextWindow) * 100 : 0;
     rows.push({
       key: "free_space",

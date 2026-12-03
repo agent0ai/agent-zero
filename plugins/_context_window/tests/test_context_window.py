@@ -262,7 +262,8 @@ for (let mask = 0; mask < 16; mask++) {{
   payload.display = Object.fromEntries(keys.map((key, i) => [key, Boolean(mask & (1 << i))]));
   const value = await store.refresh("chat-1");
   assert.equal(value.hasBreakdown, Boolean(mask & 1));
-  assert.equal(value.rows.length, mask & 1 ? 8 : 0);
+  assert.equal(value.rows.length, mask & 1 ? 2 : 0);
+  assert.deepEqual(value.rows.map(row => row.key), mask & 1 ? ["messages", "free_space"] : []);
   assert.equal(value.missingBreakdown, false);
   assert.equal(value.provider.price.hasData, Boolean(mask & 2));
   assert.equal(value.provider.cache.hasData, Boolean(mask & 4));
@@ -273,7 +274,15 @@ for (let mask = 0; mask < 16; mask++) {{
 }}
 delete payload.display;
 let value = await store.refresh("chat-1");
-assert.equal(value.rows.length, 8);
+assert.equal(value.rows.length, 2);
+payload.usage = {{ messages: 42, skills: 7, mcp_tools: 0 }};
+payload.tokens = 1000;
+value = await store.refresh("chat-1");
+assert.deepEqual(value.rows.map(row => row.key), ["messages", "skills", "free_space"]);
+payload.tokens = 120;
+value = await store.refresh("chat-1");
+assert.deepEqual(value.rows.map(row => row.key), ["messages", "skills", "free_space"]);
+payload.usage = {{ messages: 42 }};
 assert.equal(value.provider.price.label, "$0.0275");
 assert.equal(value.provider.cache.label, "98%");
 assert.equal(value.provider.tokens, "100 → 10");
