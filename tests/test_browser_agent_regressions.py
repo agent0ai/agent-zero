@@ -1788,7 +1788,7 @@ def test_browser_annotate_mode_ui_and_prompt_hooks():
     assert "options.sendImmediately" in browser_store
     assert "clampAnnotationTrayPosition" in browser_store
     assert '"browser_viewer_annotation"' in browser_store
-    assert 'event?.key === "." && (event.metaKey || event.ctrlKey)' in browser_store
+    assert 'matchesChordKey(event, ".") && (event.metaKey || event.ctrlKey)' in browser_store
     assert "Browser annotations" in browser_store
     assert "Instruction:" in browser_store
     assert "Page ${pageIndex + 1}" in browser_store
