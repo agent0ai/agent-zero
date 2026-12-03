@@ -270,31 +270,59 @@ async def test_dom_rpc_binds_responses_to_requested_frame_and_operation(browser_
     assert 'FORGED_SNAPSHOT' not in snapshot['targets']['#frame']
 
 
-async def test_dom_rpc_upgrade_requires_reload(browser_context):
+@pytest.mark.parametrize("old_version", ["1", "2"])
+async def test_dom_rpc_upgrade_requires_reload(browser_context, old_version):
     from plugins._browser.sandbox.runtime import _BrowserRuntimeCore
 
     page = await browser_context.new_page()
     await page.goto('http://victim.test/')
-    await page.evaluate("""() => {
-        globalThis.__spaceBrowserDomHelper__ = {version: '1', captureDocument() {}};
+    await page.evaluate("""version => {
+        globalThis.__spaceBrowserDomHelper__ = {version, captureDocument() {}, elementForNode() {}};
         globalThis.legacyRequests = 0;
         addEventListener('message', event => {
             if (event.data?.channel === 'a0.browser.dom_helper') globalThis.legacyRequests++;
         });
-    }""", isolated_context=True)
+    }""", old_version, isolated_context=True)
     core = _BrowserRuntimeCore('dom-rpc-upgrade-test')
     with pytest.raises(RuntimeError, match='Reload the browser page'):
         await core._ensure_dom_helper(await page.document_frames())
     with pytest.raises(CDPError, match='Reload the browser page'):
         await page.evaluate(INSTALL_HELPER, isolated_context=True)
-    assert await page.evaluate('() => globalThis.__spaceBrowserDomHelper__.version', isolated_context=True) == '1'
+    assert await page.evaluate('() => globalThis.__spaceBrowserDomHelper__.version', isolated_context=True) == old_version
     await page.reload()
     child = await add_frame(page, 'attacker')
     await core._ensure_dom_helper(await page.document_frames())
-    assert await page.evaluate('() => globalThis.__spaceBrowserDomHelper__.version', isolated_context=True) == '2'
+    assert await page.evaluate('() => globalThis.__spaceBrowserDomHelper__.version', isolated_context=True) == '3'
     assert await attack(page, child, 'parent', True) == []
     assert await page.evaluate('() => typeof globalThis.legacyRequests', isolated_context=True) == 'undefined'
     assert await page.evaluate(STATE, isolated_context=False) == {'value': 'private@example.test', 'clicks': 0, 'submits': 0}
+
+
+@pytest.mark.parametrize("kind", ["srcdoc", "opaque", "attacker"])
+async def test_closed_shadow_capture_preserves_frame_origin_boundary(browser_context, kind):
+    from plugins._browser.sandbox.runtime import _BrowserRuntimeCore
+
+    page = await browser_context.new_page()
+    await page.goto("http://victim.test/")
+    child = await add_frame(page, kind)
+    await child.evaluate("""() => {
+        const host = document.body.appendChild(document.createElement('div'));
+        const root = host.attachShadow({mode: 'closed'});
+        root.innerHTML = '<button>Frame shadow action</button>';
+        root.querySelector('button').onclick = () => { document.body.dataset.shadowClicks = '1'; };
+    }""", isolated_context=False)
+    core = _BrowserRuntimeCore("closed-frame")
+    core.context = browser_context
+    tab = (await core._register_page(page)).id
+    text = (await core.content(tab))["document"]
+    ref = re.search(r" (\d+)\] Frame shadow action", text)
+    if kind == "srcdoc":
+        assert ref and len((await core.detail(tab, ref[1]))["frameChain"]) == 2
+        await core.click(tab, ref[1])
+        assert await child.evaluate("() => document.body.dataset.shadowClicks", isolated_context=False) == "1"
+    else:
+        assert "Frame shadow action" not in text
+    await child.session.detach()
 
 
 @pytest.mark.parametrize('nested', [False, True])

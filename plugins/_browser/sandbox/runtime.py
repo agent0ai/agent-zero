@@ -35,6 +35,7 @@ from plugins._browser.helpers.calls import run_browser_calls, multi_group_key
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 DOM_HELPER_PATH = PLUGIN_DIR / "assets" / "browser-dom-helper.js"
+DOM_HELPER_VERSION = "3"
 CONTENT_HELPER_PATH = PLUGIN_DIR / "assets" / "browser-page-content.js"
 DEFAULT_VIEWPORT = {"width": 1024, "height": 768}
 CHROME_SINGLETON_FILES = ("SingletonLock", "SingletonCookie", "SingletonSocket")
@@ -1246,7 +1247,11 @@ class _BrowserRuntimeCore:
         await self.ensure_started()
         resolved_id = self._resolve_browser_id(browser_id)
         page = self._page(resolved_id)
-        await self._ensure_content_helper(page)
+        frames = await self._ensure_content_helper(page)
+        try:
+            await page.register_closed_shadow_roots(frames)
+        except (CDPError, TimeoutError):
+            PrintStyle.debug("Closed shadow roots unavailable during browser capture", exc_info=True)
         result = await page.evaluate(
             "(payload) => globalThis.__spaceBrowserPageContent__.capture(payload || null)",
             payload or None,
@@ -2452,18 +2457,19 @@ class _BrowserRuntimeCore:
         for stream_id in list(self.screencasts):
             await self.stop_screencast(stream_id)
 
-    async def _ensure_content_helper(self, page: CDPPage) -> None:
-        await self._ensure_dom_helper(await page.document_frames())
+    async def _ensure_content_helper(self, page: CDPPage) -> list[CDPFrame]:
+        frames = await page.document_frames()
+        await self._ensure_dom_helper(frames)
         has_helper = await page.evaluate(
-            "() => globalThis.__spaceBrowserPageContent__?.version === '14' && "
+            "() => globalThis.__spaceBrowserPageContent__?.version === '15' && "
             "globalThis.__spaceBrowserPageContent__.ready?.()",
             isolated_context=True,
         )
-        if has_helper:
-            return
-        if self._content_helper_source is None:
-            self._content_helper_source = CONTENT_HELPER_PATH.read_text(encoding="utf-8")
-        await page.evaluate(self._content_helper_source, isolated_context=True)
+        if not has_helper:
+            if self._content_helper_source is None:
+                self._content_helper_source = CONTENT_HELPER_PATH.read_text(encoding="utf-8")
+            await page.evaluate(self._content_helper_source, isolated_context=True)
+        return frames
 
     async def _ensure_dom_helper(self, frames: list[CDPFrame]) -> None:
         if self._dom_helper_source is None:
@@ -2472,17 +2478,19 @@ class _BrowserRuntimeCore:
             try:
                 state = await target.evaluate(
                     "() => ({version: globalThis.__spaceBrowserDomHelper__?.version || '',"
-                    " ready: Boolean(globalThis.__spaceBrowserDomHelper__?.captureDocument && globalThis.__spaceBrowserDomHelper__?.elementForNode)})",
+                    " ready: Boolean(globalThis.__spaceBrowserDomHelper__?.captureDocument && "
+                    "globalThis.__spaceBrowserDomHelper__?.elementForNode && "
+                    "globalThis.__spaceBrowserDomHelper__?.registerClosedShadowRoots)})",
                     isolated_context=True,
                 )
             except Exception:
                 continue
-            if state["version"] and (state["version"] != "2" or not state["ready"]):
-                raise RuntimeError(
-                    "Reload the browser page before updating the DOM helper "
-                    "to remove legacy message listeners."
-                )
-            if state["version"] == "2" and state["ready"]:
+            if state["version"]:
+                if state["version"] != DOM_HELPER_VERSION or not state["ready"]:
+                    raise RuntimeError(
+                        "Reload the browser page before updating the DOM helper "
+                        "to remove legacy message listeners."
+                    )
                 continue
             with contextlib.suppress(Exception):
                 await target.evaluate(self._dom_helper_source, isolated_context=True)

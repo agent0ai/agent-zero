@@ -19,6 +19,7 @@ from plugins._browser.sandbox.raw_cdp import RawCDPClient
 
 
 _SHUTDOWN_GRACE_SECONDS = 5
+_SHADOW_DISCOVERY_TIMEOUT_SECONDS = 2
 
 
 class CDPError(RuntimeError):
@@ -59,6 +60,7 @@ class CDPContext:
         self.closed = False
         self.closing = False
         self.next_id = 0
+        self._shadow_html_supported: bool | None = None
         self.reader = asyncio.create_task(self._read())
 
     @classmethod
@@ -547,13 +549,79 @@ class CDPPage:
         collect(tree["frameTree"])
         return frames
 
+    async def _isolated_world(self, session: CDPSession, frame_id: str | None = None) -> int:
+        world = await session.send("Page.createIsolatedWorld", {
+            "frameId": frame_id or self._frame_id, "worldName": "agent-zero-browser",
+        })
+        return world["executionContextId"]
+
+    async def register_closed_shadow_roots(self, frames: list[CDPFrame]) -> None:
+        session = await self.session()
+        group = uuid.uuid4().hex
+        try:
+            async with asyncio.timeout(_SHADOW_DISCOVERY_TIMEOUT_SECONDS):
+                for frame in frames:
+                    with contextlib.suppress(CDPError):
+                        world = await self._isolated_world(session, frame.frame_id)
+                        await self._register_frame_closed_shadow_roots(session, world, group)
+        finally:
+            with contextlib.suppress(CDPError, ConnectionError, TimeoutError):
+                await session.send("Runtime.releaseObjectGroup", {"objectGroup": group}, timeout=1)
+
+    async def _register_frame_closed_shadow_roots(self, session: CDPSession, world: int, group: str) -> None:
+        async def object_id(expression):
+            remote = self._remote(await session.send("Runtime.evaluate", {
+                "expression": expression, "contextId": world, "objectGroup": group,
+            }))
+            return remote["objectId"]
+
+        async def shadow_html(node_id):
+            result = await session.send("DOM.getOuterHTML", {"objectId": node_id, "includeShadowDOM": True})
+            return result["outerHTML"]
+
+        if self.context._shadow_html_supported is None:
+            # Older Chromium builds silently ignore includeShadowDOM.
+            probe = await object_id("(() => { const host = document.createElement('div');"
+                                    " host.attachShadow({mode: 'open'}); return host; })()")
+            self.context._shadow_html_supported = '<template shadowrootmode="open"' in await shadow_html(probe)
+
+        document_id = await object_id("document")
+        if self.context._shadow_html_supported and '<template shadowrootmode="closed"' not in await shadow_html(document_id):
+            return
+
+        # Bound each tree's nesting to Chromium's JSON depth limit.
+        options = {"depth": 32, "pierce": True}
+        stack = [(await session.send("DOM.describeNode", {"objectId": document_id, **options}))["node"]]
+        handles = []
+        while stack:
+            node = stack.pop()
+            if node.get("shadowRootType") == "closed":
+                with contextlib.suppress(CDPError):
+                    resolved = await session.send("DOM.resolveNode", {
+                        "backendNodeId": node["backendNodeId"], "executionContextId": world, "objectGroup": group,
+                    })
+                    if handle := resolved["object"].get("objectId"):
+                        handles.append({"objectId": handle})
+            if node.get("childNodeCount") and "children" not in node:
+                try:
+                    node = (await session.send("DOM.describeNode", {"backendNodeId": node["backendNodeId"], **options}))["node"]
+                except CDPError:
+                    continue
+            stack.extend(node.get("children", ()))
+            stack.extend(root for root in node.get("shadowRoots", ()) if root.get("shadowRootType") in {"closed", "open"})
+
+        if handles:
+            self._remote(await session.send("Runtime.callFunctionOn", {
+                "executionContextId": world, "arguments": handles,
+                "functionDeclaration": "function(...roots) {"
+                " globalThis.__spaceBrowserDomHelper__?.registerClosedShadowRoots(...roots); }",
+            }))
+
     async def _evaluate(self, script, arg, isolated, frame_id=None):
         session = await self.session()
         params = {"awaitPromise": True, "returnByValue": True, "userGesture": True}
         if isolated:
-            world = await session.send("Page.createIsolatedWorld", {
-                "frameId": frame_id or self._frame_id, "worldName": "agent-zero-browser"})
-            params["contextId"] = world["executionContextId"]
+            params["contextId"] = await self._isolated_world(session, frame_id)
         elif frame_id and frame_id != self._frame_id:
             raise ValueError("Only the main document supports page-world evaluation")
         source = script.strip()
