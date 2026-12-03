@@ -16,7 +16,8 @@ import {
 } from "/components/messages/action-buttons/simple-action-buttons.js";
 
 export default function (extData) {
-  if (extData.type !== "text_editor") return;
+  if (extData.type !== "text_editor" &&
+      !["text_editor", "text_editor_remote"].includes(extData.tool_name)) return;
 
   extData.handler = function ({ id, content, kvps, heading, timestamp, agentno = 0, ...rest }) {
     const title = cleanStepTitle(heading);

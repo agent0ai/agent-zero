@@ -19,7 +19,7 @@
 
 - `priority` advertises `normal` and `high` names and also accepts legacy numeric values `10` and `20`, mapping both forms to `NotificationPriority`; unknown names and types return tool errors instead of raising.
 - The tool uses the shared `AgentContext.get_notification_manager()`; it owns no notification storage of its own.
-- The WebUI handler registers only for `notify_user` and reuses `drawMessageToolSimple` with code `NTF`. It keeps the message, priority, and delivery result visible.
+- The WebUI handler uses `drawMessageToolSimple` with code `NTF` for current and saved `notify_user` tool rows. It keeps the recorded action, message, priority, and delivery result visible. Other recorded fields stay in View details.
 - Agent notifications use the longer 30 second display time so they survive brief chat switches.
 - `prompts/agent.system.tool.notify_user.md` gates sends to a false or stale user picture: a dropped, replaced, or contradicted strategy, plan, or assumption the user has seen; start, resume, continue, attempt, task end, and goal completion are excluded, and delegated work reports to its parent.
 

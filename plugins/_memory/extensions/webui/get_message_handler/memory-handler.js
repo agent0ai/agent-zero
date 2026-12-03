@@ -6,8 +6,11 @@ export default async function registerMemoryHandler(extData) {
     extData.handler = (log) => {
       let displayKvps;
       let content = log.content;
-      if (["load", "search"].includes(log.kvps?.action) && log.content) {
-        const { limit, ...fields } = log.kvps;
+      const recall = extData.tool_name === "memory_load" ||
+        log.heading?.startsWith("icon://saved_search ") ||
+        ["load", "search"].includes(log.kvps?.action);
+      if (recall && content) {
+        const { limit, _tool_name, ...fields } = log.kvps || {};
         const matches = [...log.content.matchAll(/^Content:[ \t]*(.+)$/gm)];
         displayKvps = fields;
         content = log.content.split("\n", 1)[0];

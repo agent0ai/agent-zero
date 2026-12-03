@@ -14,7 +14,8 @@
 - Preserve mutable context contracts used by `/js/messages.js`.
 - The default function receives `{ type, handler }` and may assign a handler returning `{ element, ... }`. Register custom process-step types through the sibling `get_process_step_types` hook; standalone types are omitted.
 - Pass the original handler argument as `log` to `drawProcessStep`. Keep each type's process/standalone role consistent when replacing a handler.
-- The skills handler keeps the load description or a short match list in chat. The vision handler uses the tool's loaded-image summary for full paths and avoids repeating them in the fields above it.
+- The skills handler uses result headers to show the skill description, reference path, or a short list of matches, including catalogue calls with no recorded action. Recorded bodies stay in View details.
+- The vision handler shows full paths from the loaded-image summary. For configured vision analysis it keeps the analysis count, query, and requested paths visible and the recorded analysis in View details.
 - Do not render unsanitized model or user content.
 
 ## Work Guidance
