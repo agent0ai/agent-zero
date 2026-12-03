@@ -1672,7 +1672,6 @@ def test_browser_viewer_defaults_to_interactive_with_screencast_and_snapshot_fal
     assert "imageViewerStore.open(src, { name: \"Browser screenshot\" });" in browser_tool_handler
     assert "if (staticUri) {" in browser_tool_handler
     assert "openStaticScreenshot(staticUri);" in browser_tool_handler
-    assert "delete displayKvps[BROWSER_SNAPSHOT_META_KEY];" in browser_tool_handler
     assert "startBrowserScreenshotPreview(button, image, resolveBrowserPayload)" in browser_tool_handler
     assert "FRAME_FALLBACK_SCREENSHOT_SECONDS" not in ws_browser
     assert '"browser_viewer_state"' in ws_browser

@@ -6,6 +6,8 @@ If the Browser warns that the tab limit has been reached, close some tabs or rai
 
 The agent can call `list` to find a tab you opened, then select its `browser_id`. It can also open a tab in a specific `window_id` or request a new window. Resetting a chat preserves the shared browser. Bring Your Own Browser uses the host connector. On Chromium, enabling Browser in Host Access grants the same raw CDP commands and events as Container mode. Screenshots and uploads also retain their Agent Zero artifact and file handling.
 
+Browser cards in the chat show the action, relevant URL, and screenshot preview when available. Open **View details** for the recorded arguments and result, including tab IDs.
+
 PRoot presents the internal browser as root, so the guest launches Chromium with
 `--no-sandbox`. Chromium’s renderer sandbox is disabled. A managed policy inside
 the Browser guest hides command-line flag warnings in the viewer. You can inspect
