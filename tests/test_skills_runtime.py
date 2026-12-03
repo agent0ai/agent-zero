@@ -497,7 +497,36 @@ def test_skill_search_does_not_score_description_terms_alone(monkeypatch):
     assert runtime.search_skills("Open a browser screenshot?", limit=1) == [browser_automation]
 
 
-def test_skill_search_is_accent_insensitive_on_both_sides(monkeypatch):
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("a\u0301\u0327", "a"),
+        ("café", "cafe"),
+        ("verificación", "verificacion"),
+        ("ελληνικά", "ελληνικά"),
+        ("日本語", "日本語"),
+        ("हिन्दी", "हिन्दी"),
+        ("ASCII", "ascii"),
+        ("русский", "русский"),
+        ("всё", "всё"),
+        ("ёлка", "ёлка"),
+        ("мёд", "мёд"),
+    ],
+)
+def test_search_fold_is_latin_only_and_idempotent(value, expected):
+    folded = runtime._search_fold(value)
+
+    assert folded == expected
+    assert runtime._search_fold(folded) == folded
+
+
+def test_search_fold_preserves_mixed_scripts():
+    value = "café ελληνικά 日本語 हिन्दी всё"
+
+    assert runtime._search_fold(value) == "cafe ελληνικά 日本語 हिन्दी всё"
+
+
+def test_skill_search_is_accent_insensitive_on_both_sides_and_ranks_matches(monkeypatch):
     ascii_skill = runtime.Skill(
         name="legal-citation-finder",
         description="Verificacion de citas y parrafos de sentencias",
@@ -511,14 +540,28 @@ def test_skill_search_is_accent_insensitive_on_both_sides(monkeypatch):
         skill_md_path=Path("/skills/legal-pack/SKILL.md"),
         triggers=["citación"],
     )
-    monkeypatch.setattr(runtime, "list_skills", lambda *args, **kwargs: [ascii_skill, accented_skill])
+    exact_skill = runtime.Skill(
+        name="citación",
+        description="Búsqueda de citas",
+        path=Path("/skills/citación"),
+        skill_md_path=Path("/skills/citación/SKILL.md"),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "list_skills",
+        lambda *args, **kwargs: [ascii_skill, accented_skill, exact_skill],
+    )
 
     assert ascii_skill in runtime.search_skills("verificación de citas")
     assert accented_skill in runtime.search_skills("citacion")
     assert runtime._search_tokens(runtime._search_fold("revisión")) == ["revision"]
+    assert [skill.name for skill in runtime.search_skills("citación", limit=3)] == [
+        "legal-pack",
+        "citación",
+    ]
 
 
-def test_skill_search_preserves_non_latin_combining_marks(monkeypatch):
+def test_skill_search_preserves_non_latin_scripts(monkeypatch):
     hindi_skill = runtime.Skill(
         name="language-help",
         description="हिन्दी लेखन सहायता",
@@ -528,6 +571,41 @@ def test_skill_search_preserves_non_latin_combining_marks(monkeypatch):
     monkeypatch.setattr(runtime, "list_skills", lambda *args, **kwargs: [hindi_skill])
 
     assert runtime.search_skills("हिन्दी") == [hindi_skill]
+
+
+@pytest.mark.parametrize(
+    ("query", "matching_name", "non_matching_name"),
+    [
+        ("всё", "всё", "все"),
+        ("все", "все", "всё"),
+        ("ёлка", "ёлка", "елка"),
+        ("елка", "елка", "ёлка"),
+        ("мёд", "мёд", "мед"),
+        ("мед", "мед", "мёд"),
+    ],
+)
+def test_skill_search_keeps_explicit_cyrillic_distinctions(
+    monkeypatch, query, matching_name, non_matching_name
+):
+    matching_skill = runtime.Skill(
+        name=matching_name,
+        description="Cyrillic distinction",
+        path=Path(f"/skills/{matching_name}"),
+        skill_md_path=Path(f"/skills/{matching_name}/SKILL.md"),
+    )
+    non_matching_skill = runtime.Skill(
+        name=non_matching_name,
+        description="Cyrillic distinction",
+        path=Path(f"/skills/{non_matching_name}"),
+        skill_md_path=Path(f"/skills/{non_matching_name}/SKILL.md"),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "list_skills",
+        lambda *args, **kwargs: [matching_skill, non_matching_skill],
+    )
+
+    assert runtime.search_skills(query) == [matching_skill]
 
 
 def test_host_computer_use_ranks_before_linux_desktop_for_host_screen_queries(monkeypatch):
