@@ -33,9 +33,26 @@ _LATIN_DIACRITICS_RE = re.compile(r"[\u0300-\u036f]")
 
 
 def _search_fold(value: Any) -> str:
-    """Casefold and strip Latin diacritics for accent-insensitive search."""
+    """Casefold Latin diacritics without changing other scripts."""
     decomposed = unicodedata.normalize("NFKD", str(value or ""))
-    return _LATIN_DIACRITICS_RE.sub("", decomposed).casefold()
+    folded: list[str] = []
+    latin_base = False
+    for char in decomposed:
+        if _LATIN_DIACRITICS_RE.fullmatch(char):
+            if not latin_base:
+                folded.append(char)
+            continue
+
+        if unicodedata.combining(char):
+            folded.append(char)
+            continue
+
+        latin_base = unicodedata.name(char, "").startswith("LATIN ")
+        folded.append(char)
+
+    # Recompose preserved non-Latin sequences such as Cyrillic ё and Greek ά
+    # so their marks remain part of the searchable token.
+    return unicodedata.normalize("NFC", "".join(folded)).casefold()
 
 
 def _search_tokens(text: str) -> list[str]:

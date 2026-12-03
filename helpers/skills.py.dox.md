@@ -72,7 +72,7 @@
 - Legacy `hidden_skills` remains default-allow with blocked exceptions; a chat
   visibility override cannot bypass profile visibility policy.
 - `build_active_skills_prompt()` returns empty because selected skills are loaded through history, not prompt protocol.
-- `search_skills()` casefolds and strips Latin diacritics from queries and skill metadata, preserves hyphen/underscore compounds, scores normal terms against skill names, and scores only long terms against tags/triggers; descriptions match only full query phrases so generic prose does not produce irrelevant suggestions.
+- `search_skills()` casefolds queries and skill metadata, strips U+0300–036F marks only when attached to a Latin base, recomposes preserved non-Latin sequences, preserves hyphen/underscore compounds, scores normal terms against skill names, and scores only long terms against tags/triggers; descriptions match only full query phrases so generic prose does not produce irrelevant suggestions.
 - `find_skill(validate=False)` lets validation tooling resolve a skill with incomplete metadata while preserving runtime validation by default.
 - Slash command discovery is delegated to the built-in `_commands` helper through a local import, preserving its project/global/bundled/plugin precedence and avoiding its `split_frontmatter` import cycle. Picker-hidden commands remain hidden from Skills; reading a command returns its definition without executing it.
 - Invalid `SKILL.md` frontmatter emits a once-per-path scan warning with the skipped skill path/name and a line number when the parser can identify one directly.
