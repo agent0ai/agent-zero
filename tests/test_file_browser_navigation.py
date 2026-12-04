@@ -474,7 +474,7 @@ def test_file_browser_compact_controls_and_narrow_layout_contract() -> None:
         assert f'title="{action}"' in toolbar
         assert f'aria-label="{action}"' in toolbar
     assert '@click="fb.navigateUp()"' in toolbar
-    assert "editor ? 'Download file' : 'Download selected'" in toolbar
+    assert 'title="Download selected" aria-label="Download selected"' in toolbar
     assert 'aria-label="Filter by name"' in html
     tree = read("webui", "components", "modals", "file-browser", "file-tree.html")
     assert 'container: file-browser / inline-size;' not in html
@@ -548,7 +548,8 @@ def test_file_browser_extract_and_editor_download_actions() -> None:
     assert "async extractArchive(file = {})" in browser_store
     assert "<span>Extract</span>" in browser_html
     assert "downloadActiveFile()" in editor_store
-    assert "editor ? editor.downloadActiveFile() : fb.bulkDownloadFiles()" in toolbar
+    assert "fb.bulkDownloadFiles()" in toolbar
+    assert "editor" not in toolbar
 
 
 def test_file_browser_dropdown_escapes_scroll_container_and_header_is_opaque() -> None:

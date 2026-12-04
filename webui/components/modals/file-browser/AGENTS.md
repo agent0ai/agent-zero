@@ -7,7 +7,7 @@
 ## Ownership
 
 - `file-browser.html` owns file list markup, path controls, scoped styles, and modal/canvas footer behavior.
-- `file-commandbar.html` owns the shared Files and Editor file-action row, including its narrow-width overflow.
+- `file-commandbar.html` owns the Files file-action row, including its narrow-width overflow.
 - `../../settings/file-browser/file-browser-settings.html` owns the shared Settings fields for default sort, list/icon view, tree visibility and starting folder, plus the saved remote connection list/form and per-connection permissions.
 - `file-browser-store.js` owns the reusable view factory, shared configuration, directory loading, remembered locations, selection, file actions and surface handoff. Its `fileBrowser` facade preserves existing callers while selecting the active chat view.
 - `file-gestures.js` owns internal pointer dragging, marquee and checkbox sweep selection, touch hold and device drops. Releasing a touch hold keeps focus in the open menu. Mount it once per host, resolve the current view on each gesture and tear it down with the host.

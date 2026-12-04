@@ -240,6 +240,15 @@ function mountOverflow(row) {
       overflowed.unshift(record);
       item.classList.add("overflow-hidden");
     }
+    // dividers follow visible adjacency: a section edge shows only when another section stays visible before it
+    let section = null;
+    for (const item of items) {
+      if (item.classList.contains("overflow-hidden")) continue;
+      const owner = item.closest?.("[data-overflow-section]");
+      const next = owner ? owner.dataset.overflowSection : section;
+      item.classList.toggle("overflow-divider", section !== null && next !== section);
+      section = next;
+    }
     for (const record of records.values()) {
       if (!overflowed.includes(record)) record.entry.remove();
     }

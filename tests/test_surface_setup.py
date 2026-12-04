@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -8,6 +9,26 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 def read(*parts: str) -> str:
     return (PROJECT_ROOT.joinpath(*parts)).read_text(encoding="utf-8")
+
+
+def editor_action_group(toolbar: str) -> str:
+    start = toolbar.index("editor-file-tools")
+    depth = 0
+    for tag in re.finditer(r"<div\b|</div>", toolbar[start:]):
+        depth += 1 if tag.group(0) == "<div" else -1
+        if depth == 0:
+            return toolbar[start:start + tag.end()]
+    return toolbar[start:]
+
+
+def editor_history_group(toolbar: str) -> str:
+    start = toolbar.index("editor-history-tools")
+    depth = 0
+    for tag in re.finditer(r"<div\b|</div>", toolbar[start:]):
+        depth += 1 if tag.group(0) == "<div" else -1
+        if depth == 0:
+            return toolbar[start:start + tag.end()]
+    return toolbar[start:]
 
 
 def test_modals_are_generic_and_surfaces_own_live_surface_paths():
@@ -123,7 +144,8 @@ def test_right_canvas_registers_desktop_and_keeps_editor_controls():
     assert "editor-source-editor" in editor_web_panel
     assert "data-editor-source" in editor_web_panel
     assert "editor-tabs" in editor_web_panel
-    assert 'path="modals/file-browser/file-commandbar.html" data-commandbar-owner="editor"' in editor_web_panel
+    assert 'data-commandbar-owner="editor"' not in editor_web_panel
+    assert "editor-file-commands" in editor_web_panel
     assert "editor-new-tab" in editor_web_panel
     assert 'aria-label="New Markdown"' in editor_web_panel
     assert "editor-close-confirm" in editor_web_panel
@@ -295,26 +317,37 @@ def test_editor_open_file_browser_prefers_context_home_before_workdir_fallback()
     assert "fileBrowserStore.normalizePath(file.path)" in open_file_browser
 
 
-def test_editor_toolbar_places_preview_toggle_left_and_save_on_right():
+def test_editor_toolbar_keeps_preview_toggle_left_and_editor_actions_in_one_group():
     editor_panel = read("plugins", "_editor", "webui", "editor-panel.html")
     editor_store = read("plugins", "_editor", "webui", "editor-store.js")
     toolbar_start = editor_panel.index('<div class="editor-toolbar surface-toolbar"')
     toolbar_end = editor_panel.index('<div class="editor-search-bar"', toolbar_start)
     toolbar = editor_panel[toolbar_start:toolbar_end]
 
-    mode_toggle = toolbar.index("editor-mode-toggle")
+    assert "editor-file-commands" in toolbar
     history_tools = toolbar.index("editor-history-tools")
+    commands = toolbar.index("editor-file-commands")
+    mode_toggle = toolbar.index("editor-mode-toggle")
     source_tools = toolbar.index("editor-source-tools")
     preview_tools = toolbar.index("editor-preview-tools")
     spacer = toolbar.index("editor-toolbar-spacer")
-    save_button = toolbar.index("editor-save-button")
-    save_as_button = toolbar.index("editor-save-as-button")
-    file_actions = toolbar.index("editor-file-actions")
-    file_menu = toolbar.index("editor-file-menu")
+    file_tools = toolbar.index("editor-file-tools")
+    action_group = editor_action_group(toolbar)
 
-    assert mode_toggle < history_tools < source_tools
-    assert history_tools < preview_tools
-    assert spacer < save_button < save_as_button < file_actions < file_menu
+    assert history_tools < commands < mode_toggle < source_tools < preview_tools < spacer < file_tools
+    assert toolbar.count("surface-toolbar-group") == 5
+    assert "<div class=\"editor-toolbar surface-toolbar\">" in toolbar
+    assert 'class="editor-toolbar-row" x-overflow' in toolbar
+    assert toolbar.count("data-overflow-section=") == 6
+    assert toolbar.count('x-show="$store.editor.session"') == 2
+    history_group = editor_history_group(toolbar)
+    assert history_group.index('title="Undo"') < history_group.index('title="Redo"')
+    assert action_group.index("editor-save-button") < action_group.index("editor-save-as-button")
+    assert action_group.index("editor-save-as-button") < action_group.index('title="Rename"')
+    assert action_group.index('title="Rename"') < action_group.index('title="Close File"') < action_group.index('title="Close All"')
+    assert "editor-file-menu-button" not in toolbar and "editor-file-menu" not in toolbar
+    assert history_group.count('x-show="$store.editor.isTextDocument()"') == 2
+    assert action_group.count('x-show="$store.editor.isTextDocument()"') == 0
     assert "@click=\"$store.editor.save()\"" in toolbar
     assert "@click=\"$store.editor.saveAs()\"" in toolbar
     assert "async saveAs()" in editor_store
@@ -323,10 +356,7 @@ def test_editor_toolbar_places_preview_toggle_left_and_save_on_right():
     assert "isTextDocument()" in toolbar
     assert 'data-editor-new-action="text"' in editor_store
 
-    file_menu_markup = toolbar[file_menu:]
-    assert "<span>Save</span>" not in file_menu_markup
-    assert "<span>Rename</span>" in file_menu_markup
-    assert "<span>Close File</span>" in file_menu_markup
+    assert "editor-file-actions" not in toolbar
 
 
 def test_editor_uses_full_document_preview_and_matching_markdown_text_tools():
@@ -357,14 +387,21 @@ def test_editor_history_shortcuts_and_toolbar_controls_cover_markdown_and_text()
     editor_store = read("plugins", "_editor", "webui", "editor-store.js")
 
     assert '@keydown.capture="$store.editor.handleEditorKeydown($event)"' in editor_panel
-    history_start = editor_panel.index('class="editor-tool-group surface-toolbar-group editor-history-tools"')
-    source_start = editor_panel.index('class="editor-tool-group surface-toolbar-group editor-source-tools"')
-    history_tools = editor_panel[history_start:source_start]
-    assert 'x-show="$store.editor.isTextDocument()"' in history_tools
-    assert 'title="Undo"' in history_tools
-    assert 'title="Redo"' in history_tools
-    assert "$store.editor.previewEditing || !$store.editor.canUndo()" in history_tools
-    assert "$store.editor.previewEditing || !$store.editor.canRedo()" in history_tools
+    toolbar_start = editor_panel.index('<div class="editor-toolbar surface-toolbar"')
+    toolbar_end = editor_panel.index('<div class="editor-search-bar"', toolbar_start)
+    history_group = editor_history_group(editor_panel[toolbar_start:toolbar_end])
+    undo_start = history_group.index("<button")
+    redo_start = history_group.rindex("<button", 0, history_group.index('title="Redo"'))
+    undo_button = history_group[undo_start:redo_start]
+    redo_button = history_group[redo_start:]
+    assert undo_start < redo_start
+    assert 'title="Undo"' in undo_button
+    assert 'title="Redo"' in redo_button
+    assert 'x-show="$store.editor.isTextDocument()"' in undo_button
+    assert 'x-show="$store.editor.isTextDocument()"' in redo_button
+    assert "$store.editor.previewEditing || !$store.editor.canUndo()" in undo_button
+    assert "$store.editor.previewEditing || !$store.editor.canRedo()" in redo_button
+    assert 'x-show="$store.editor.session"' in history_group
 
     keydown_start = editor_store.index("handleEditorKeydown(event)")
     create_start = editor_store.index("\n  async create", keydown_start)

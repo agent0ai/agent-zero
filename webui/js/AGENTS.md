@@ -18,6 +18,7 @@
 - Desktop's core and plugin registrations use the `tuxee` icon name; `surfaces.css` owns its theme-aware emblem mask.
 - `initFw.js` owns Alpine bootstrap and custom lifecycle directives such as `x-create`, `x-destroy`, and periodic `x-every-*` hooks.
 - `overflow.js` owns the reusable `x-overflow` directive for constrained flex rows. It observes layout and late plugin content, collapses trailing controls behind `more_horiz`, and opens their original panels without moving or reinitializing Alpine nodes.
+- The directive draws `overflow-divider` borders from `data-overflow-section` adjacency, so hidden entries never leave a stray divider.
 - `icons.js` owns `<x-icon>`, icon-name validation, the name property/attribute bridge, and helpers that read or update both the first-party custom element and legacy plugin ligature spans.
 - `messages.js` owns native message/process-step rendering, safe Markdown and HTML conversion, and KaTeX delimiter handling.
 - Tool handlers can pass `displayKvps` and optional display content to `drawMessageToolSimple`. View details and copy still use the recorded arguments and output. Keep logged actions and tool headings.
