@@ -42,11 +42,14 @@ export const PROCESS_STEP_TYPES = new Set([
   "info",
 ]);
 
+// utility types join groups only when followed by a substantive step and hide without showUtils
+export const UTILITY_LOG_TYPES = new Set(["util", "parallel"]);
+
 function hasUpcomingProcessStep(messages, startIndex, processStepTypes) {
   for (let index = startIndex + 1; index < messages.length; index++) {
     const message = messages[index];
     const type = String(message?.type || "");
-    if (type === "util") continue;
+    if (UTILITY_LOG_TYPES.has(type)) continue;
     if (processStepTypes.has(type)) return true;
     if (type === "warning" || type === "rate_limit") return true;
     if (type === "response" && Number(message?.agentno || 0) > 0) {
@@ -91,17 +94,7 @@ export function classifyMessageRenderUnits(messages = [], processStepTypes = PRO
       isStep: false,
     };
 
-    if (processStepTypes.has(type)) {
-      activeGroup ||= startGroup(message, index);
-      const unit = assignGroup(activeGroup, true);
-      if (type === "info" && message?.kvps?.finished) {
-        activeGroup.complete = true;
-        activeGroup = null;
-      }
-      return unit;
-    }
-
-    if (type === "util") {
+    if (UTILITY_LOG_TYPES.has(type)) {
       if (activeGroup || hasUpcomingProcessStep(messages, index, processStepTypes)) {
         activeGroup ||= startGroup(message, index);
         return assignGroup(activeGroup, true);
@@ -113,6 +106,16 @@ export function classifyMessageRenderUnits(messages = [], processStepTypes = PRO
       activeGroup = null;
       lastUnitType = "standalone";
       return standalone;
+    }
+
+    if (processStepTypes.has(type)) {
+      activeGroup ||= startGroup(message, index);
+      const unit = assignGroup(activeGroup, true);
+      if (type === "info" && message?.kvps?.finished) {
+        activeGroup.complete = true;
+        activeGroup = null;
+      }
+      return unit;
     }
 
     if (type === "response" && Number(message?.agentno || 0) > 0) {

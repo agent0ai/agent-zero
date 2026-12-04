@@ -167,6 +167,27 @@ assert(
   "orphan utilities must not create or reopen a process group around a response",
 );
 
+const parallelUtilityUnits = classifyMessageRenderUnits([
+  {{ no: 40, type: "parallel" }},
+  {{ no: 41, type: "response", id: "response-after-parallel", agentno: 0 }},
+  {{ no: 42, type: "user", id: "next-user" }},
+], new Set([...PROCESS_STEP_TYPES, "parallel"]));
+assert(
+  parallelUtilityUnits.every((unit) => unit.group === null && !unit.isStep),
+  "parallel utility rows must not create or reopen a process group around a response",
+);
+
+const parallelStepUnits = classifyMessageRenderUnits([
+  {{ no: 50, type: "parallel" }},
+  {{ no: 51, type: "tool", id: "tool-after-parallel" }},
+], new Set([...PROCESS_STEP_TYPES, "parallel"]));
+assert(
+  parallelStepUnits.every(
+    (unit) => unit.group === parallelStepUnits[0].group && unit.isStep,
+  ),
+  "parallel utility rows must join the group when a substantive step follows",
+);
+
 const sharedIdGroup = new MessageWindow({{ initialLimit: 60 }});
 const sharedIdKeys = sharedIdGroup.merge([
   {{ no: 1, id: "shared-run-id", type: "agent", content: "final generation" }},
@@ -435,7 +456,7 @@ def test_process_groups_are_atomic_and_page_steps_in_fifties():
     assert 'button.className = "process-group-show-more"' in messages
     assert "current + PROCESS_GROUP_STEP_PAGE_SIZE" in messages
     assert "group.dataset.fullStartTimestamp" in messages
-    assert 'else if (log.type === "util")' in messages
+    assert 'else if (UTILITY_LOG_TYPES.has(log.type))' in messages
     assert 'group?.classList.contains("utility-only")' in messages
     assert "allowCompletedGroup: false" in messages
     assert ".process-group.utility-only {" in group_css

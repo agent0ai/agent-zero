@@ -21,6 +21,7 @@ import { Scroller, cancelPendingScroll } from "./scroller.js";
 import {
   MessageWindow,
   PROCESS_STEP_TYPES,
+  UTILITY_LOG_TYPES,
   classifyMessageRenderUnits,
   getMessageCacheKey,
 } from "./message-window.js";
@@ -1373,7 +1374,7 @@ export function drawProcessStep({
     // A later process step can promote a previously standalone live utility
     // into a substantive unit when the full cache is reclassified.
     group.classList.remove("utility-only");
-  } else if (log.type === "util") {
+  } else if (UTILITY_LOG_TYPES.has(log.type)) {
     // Standalone utilities are not part of a substantive render unit. Mark
     // them directly from the full-log classifier instead of inferring group
     // visibility from whichever child steps happen to be mounted so far.
@@ -2326,6 +2327,7 @@ export function drawMessageToolSimple({
   agentno = 0,
   code,
   displayKvps,
+  classes,
   ...additional
 }, displayContent = content) {
   const title = cleanStepTitle(heading);
@@ -2350,7 +2352,7 @@ export function drawMessageToolSimple({
     id,
     title,
     code: code || "USE",
-    classes: undefined,
+    classes,
     kvps: displayKvps,
     content: displayContent,
     // contentClasses: [],

@@ -33,7 +33,10 @@
 - Legacy action values `background` (start with `wait=false`) and `wait` (same as `await`) still resolve; prompts document only canonical `start`/`await`/`collect`/`cancel`.
 - Recursive use of `parallel` from inside a direct background tool worker is blocked before execution; numbered subordinate child chats can use normal child-chat tools, including `parallel`, to create their next-level descendants.
 - Wrapped `call_subordinate` uses the same lifecycle as a top-level call. `job_id` identifies one parallel invocation, while its returned `context_id` identifies the reusable child agent for later `reset=false` calls.
-- The wrapper tool does not create its own visible process-step log; each wrapped child call owns the visible log row, and the wrapper result is recorded only in model history.
+- The wrapper tool logs no process step when it starts jobs successfully; each wrapped child call owns the visible log row, and the wrapper result is recorded only in model history.
+- Actions on existing jobs (`await`, `collect`, `cancel`) and every error log one `parallel` process step with the `PRL` badge and `message-util` class by `extensions/webui/get_message_handler/parallel-handler.js`, so it hides unless Show utility messages is enabled.
+- A blocking `await`/`wait` on existing jobs first logs a pending process step whose heading leads with the action label (`Awaiting parallel jobs`, `Collecting parallel jobs`) and finishes the same log item in place with the matching heading when the wait resolves; a failed wait updates the same row into the error process step instead of leaving a lingering active row; pending and finished process steps carry the resolved action (`await` when the request named none), while error process steps leave `action` out of their kvps when the request named none.
+- Step logging stays best-effort: a failed log or update call warns through `PrintStyle` instead of failing the tool or staying silent.
 - A parent waiting on jobs polls `agent.handle_intervention()` between polls, so queued interventions and pauses reach the parent while jobs run.
 - Terminal direct jobs are collected after the wrapper result enters model history. Any explicitly queued parent-history messages are appended next, preserving result-before-content ordering for native multimodal tools.
 
