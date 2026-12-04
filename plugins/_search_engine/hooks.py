@@ -13,6 +13,13 @@ SEARCH_OPTIONS = {
     'deepseek': ('deepseek_result_text', ('snippet', 'summary', 'content')),
 }
 API_KEY_PATTERN = re.compile(r'[A-Za-z0-9._~+/=-]+')
+QUERY_LIMIT = 8192
+QUERY_ERROR = 'Search query must contain between 1 and 8192 characters'
+
+
+def validate_query(query):
+    if not isinstance(query, str) or not query.strip() or len(query) > QUERY_LIMIT:
+        raise ValueError(QUERY_ERROR)
 
 
 def provider_label(provider):

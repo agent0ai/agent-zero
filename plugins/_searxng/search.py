@@ -78,8 +78,9 @@ def _execute(manager, argv, timeout, *, proxy_auth=None):
 
 
 def search(query, manager, settings=None):
-    if not isinstance(query, str) or not query.strip() or len(query) > 8192:
-        raise ValueError('Search query must contain between 1 and 8192 characters')
+    from plugins._search_engine.hooks import validate_query
+
+    validate_query(query)
     argv = ['python', '/plugin/sandbox/search.py', query]
     settings = settings or {}
     options = get_search_options(settings)

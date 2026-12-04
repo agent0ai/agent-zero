@@ -1,7 +1,14 @@
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
-from helpers import skills
+import pytest
+
+from agent import Agent
+from helpers import responses_tools, skills, tool_policy
+from tools.skills_tool import SkillsTool
+from tools.unknown import Unknown
+from plugins._tool_access.extensions.python.tool_execute_before._10_enforce_tool_policy import EnforceToolPolicy
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,11 +66,66 @@ def test_index_discovery_example_handles_nulls_and_bounds_output(capsys):
     assert "search_24" not in capsys.readouterr().out
 
 
-def test_web_search_skill_is_discoverable_and_links_to_cli(monkeypatch):
+def test_web_search_skill_is_discoverable_without_a_cli_section(monkeypatch):
     path = ROOT / 'plugins/_search_engine/skills/web-search/SKILL.md'
     skill = skills.skill_from_markdown(path)
     assert skill and skill.name == 'web-search'
     monkeypatch.setattr(skills, 'list_skills', lambda *args, **kwargs: [skill])
     assert skills.search_skills('search the web', limit=1)[0].name == 'web-search'
-    assert '[search CLI](../../search.py)' in path.read_text()
-    assert (path.parent / '../../search.py').resolve().is_file()
+    text = path.read_text()
+    assert '## Direct CLI' not in text
+    assert text.rstrip().endswith('do not repeatedly retry blocked engines.')
+
+
+@pytest.mark.asyncio
+async def test_web_search_skill_declares_the_search_engine_tool(monkeypatch):
+    state = {}
+    agent = object.__new__(Agent)
+    agent.config = SimpleNamespace(profile="web-search-binding")
+    agent.context = SimpleNamespace(id="web-search-binding", get_data=state.get, set_data=state.__setitem__)
+    agent.data = {}
+    agent.loop_data = SimpleNamespace(current_tool=None)
+    paths = {
+        ("skills",): [str(ROOT / "plugins/_search_engine/skills")],
+        ("extensions/python", "skill_tools"): [str(ROOT / "plugins/_search_engine/extensions/python/skill_tools")],
+        ("extensions/python", "_functions/agent/Agent/get_tool/end"): [
+            str(ROOT / "extensions/python/_functions/agent/Agent/get_tool/end")
+        ],
+    }
+    monkeypatch.setattr(tool_policy.subagents, "get_paths", lambda _agent, *parts, **_: paths.get(parts, []))
+    monkeypatch.setattr(responses_tools, "_mcp_tools", lambda _agent: [])
+    monkeypatch.setattr(responses_tools, "_vision_tool_prompt", lambda _agent: "")
+    monkeypatch.setattr(skills, "get_visibility_policy", lambda _agent: skills.normalize_visibility_policy(None))
+    monkeypatch.setattr(tool_policy, "get_policy", lambda _agent: tool_policy.normalize_policy(None))
+
+    # before the skill is loaded there is no declaration, and a call loads the skill instead of running the tool
+    assert responses_tools.build_responses_function_tools(agent) == ([], {})
+    early = agent.get_tool("search_engine", None, {}, "", agent.loop_data)
+    assert type(early).__name__ == "SkillLoaded"
+    assert skills.get_loaded_skill_names(agent) == ["web-search"]
+    early_response = await early.execute()
+    assert not early_response.message.startswith("Error")
+    assert "search_engine" in early_response.message and "web-search" in early_response.message
+    assert early_response.additional["skill_instructions"]["name"] == "web-search"
+
+    # a denied tool neither loads the skill nor dispatches
+    skills.set_loaded_skill_names(agent, [])
+    blocked = tool_policy.normalize_policy(
+        {"mode": "custom", "default": "allow", "blocked": ["plugin:_search_engine:search_engine"]}
+    )
+    monkeypatch.setattr(tool_policy, "get_policy", lambda _agent: blocked)
+    assert isinstance(agent.get_tool("search_engine", None, {}, "", agent.loop_data), Unknown)
+    assert skills.get_loaded_skill_names(agent) == []
+    monkeypatch.setattr(tool_policy, "get_policy", lambda _agent: tool_policy.normalize_policy(None))
+
+    loader = SkillsTool(agent, "skills_tool", None, {}, "", agent.loop_data)
+    loaded = loader._load("web-search")
+    assert not loaded.message.startswith("Error")
+
+    schemas, names = responses_tools.build_responses_function_tools(agent)
+    assert names == {"search_engine": "search_engine"}
+    assert schemas[0]["parameters"]["properties"]["query"] == {"type": "string"}
+    tool = agent.get_tool("search_engine", None, {"query": "agent zero docs"}, "", agent.loop_data)
+    assert type(tool).__name__ == "SearchEngine"
+    agent.loop_data.current_tool = tool
+    await EnforceToolPolicy(agent).execute(tool_name="search_engine", tool_args={"query": "agent zero docs"})
