@@ -298,6 +298,7 @@ async def await_parallel_jobs(
             wait_timed_out_job_ids = {job.id for job in active}
             break
 
+        await agent.handle_intervention()
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
     snapshots = []

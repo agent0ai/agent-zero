@@ -47,6 +47,7 @@
 - Job IDs are stable handles for later await, collect, or cancel operations. Local code jobs keep their worker until the command completes; reject new-worker output/reset requests.
 - `get_parallel_worker_job(...)` resolves only a registered direct worker. A stateful tool may publish its own model-facing progress to that job while retaining its original resource/event-loop owner; do not substitute arbitrary UI logs for model output.
 - Prompt extras must stay bounded and expose only job IDs, tool names, status, and compact result/error summaries.
+- A parent waiting on jobs polls `agent.handle_intervention()` before each sleep, so queued interventions reach the parent while jobs run.
 
 ## Key Concepts
 

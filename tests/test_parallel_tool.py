@@ -62,6 +62,10 @@ class _FakeAgent:
         self.context = _FakeContext()
         self.agent_name = "A0"
         self.number = 0
+        self.interventions = 0
+
+    async def handle_intervention(self) -> None:
+        self.interventions += 1
 
 
 @pytest.fixture(autouse=True)
@@ -288,6 +292,46 @@ async def test_parallel_await_timeout_keeps_running_jobs_awaitable(monkeypatch) 
     assert "await" in payload["instruction"]
     assert task.killed == 0
     assert agent.context.get_data(parallel_tools.PARALLEL_JOBS_KEY)[job.id] is job
+
+
+@pytest.mark.asyncio
+async def test_parallel_await_polls_interventions_while_jobs_run(monkeypatch) -> None:
+    agent = _FakeAgent()
+    task = _FakeDeferredTask(alive=True)
+    job = parallel_tools.ParallelJob(
+        id="wait-intervene",
+        parent_context_id="ctx",
+        index=0,
+        tool_name="wait",
+        tool_args={"seconds": 60},
+        kind="tool",
+        state="running",
+        deferred_task=task,  # type: ignore[arg-type]
+    )
+    agent.context.set_data(parallel_tools.PARALLEL_JOBS_KEY, {job.id: job})
+    times = iter([100.0, 100.0, 100.0, 103.0])
+    monkeypatch.setattr(
+        parallel_tools.time,
+        "time",
+        lambda: next(times, 103.0),
+    )
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(parallel_tools.asyncio, "sleep", fake_sleep)
+
+    results = await parallel_tools.await_parallel_jobs(  # type: ignore[arg-type]
+        agent,
+        [job.id],
+        timeout=1,
+        collect=False,
+        wait=True,
+    )
+
+    assert results[0]["state"] == "running"
+    assert agent.interventions == len(sleeps) >= 1
 
 
 @pytest.mark.asyncio
