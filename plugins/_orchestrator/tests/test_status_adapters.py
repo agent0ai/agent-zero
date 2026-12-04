@@ -58,6 +58,22 @@ def test_adapters_are_status_only():
         assert not hasattr(adapter, "format_output")
 
 
+def test_opencode_reference_uses_supported_noninteractive_commands():
+    reference = (
+        repo_root
+        / "plugins"
+        / "_orchestrator"
+        / "skills"
+        / "orchestrator"
+        / "references"
+        / "opencode.md"
+    )
+    text = reference.read_text(encoding="utf-8")
+    assert "--dir" not in text
+    assert "</dev/null" in text
+    assert "opencode run --auto" in text
+
+
 def test_tool_runner_files_are_removed():
     plugin_root = Path(__file__).resolve().parents[1]
     assert not (plugin_root / "tools" / "terminal_agent.py").exists()
