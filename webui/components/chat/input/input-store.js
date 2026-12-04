@@ -170,8 +170,14 @@ const model = {
       if (attachmentsStore.pendingFiles && !(await this.waitForPendingFiles(pendingMessage))) return;
 
       if (!chatsStore.selected && (this.message.trim() || attachmentsStore?.attachments?.length > 0)) {
-        const ctxid = await chatsStore.newChat();
-        if (!ctxid && !chatsStore.selected) return;
+        attachmentsStore.carryDraftAttachments();
+        try {
+          const ctxid = await chatsStore.newChat();
+          if (!ctxid && !chatsStore.selected) return;
+          attachmentsStore.adoptCarriedAttachments(ctxid || chatsStore.selected);
+        } finally {
+          attachmentsStore.stopCarryingDraftAttachments();
+        }
         this.message = pendingMessage;
       }
 
@@ -442,8 +448,8 @@ const model = {
     if (nextCtxid === this._draftCtxid) return;
     if (this._draftCtxid !== null) {
       this._syncMessageFromEditor();
-      attachmentsStore.cancelPendingFiles();
     }
+    attachmentsStore.setDraftContext(nextCtxid);
 
     this._draftCtxid = nextCtxid;
     this._historyIndex = null;
@@ -456,6 +462,12 @@ const model = {
     this._message = draft;
     this._renderEditorFromText(draft);
     queueMicrotask(() => this.adjustTextareaHeight());
+  },
+
+  forgetDraftContext(ctxid) {
+    if (!ctxid) return;
+    try { attachmentsStore.forgetDraftContext(ctxid); } catch (_e) { /* ignore */ }
+    try { sessionStorage.removeItem(DRAFT_STORAGE_PREFIX + ctxid); } catch (_e) { /* ignore unavailable storage */ }
   },
 
   _saveDraft() {

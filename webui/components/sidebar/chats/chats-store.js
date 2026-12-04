@@ -224,6 +224,10 @@ const model = {
       console.error("Error deleting chat:", e);
       toastFetchError("Error deleting chat", e);
     }
+
+    // a draft cleanup failure must never roll back a delete the server already accepted
+    if (!this.deletedContextIds[id]) return;
+    try { chatInputStore.forgetDraftContext?.(id); } catch (_e) { /* ignore */ }
   },
 
   // Switch from a context that's being deleted
