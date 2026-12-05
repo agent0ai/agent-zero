@@ -64,3 +64,12 @@ def test_sign_in_and_missing_agents_are_reported(tmp_path, capsys):
     acp_agent.run("x", "hi", command=["definitely-not-installed-acp"])
     out = capsys.readouterr().out
     assert "Unknown agent 'ghost'" in out and "definitely-not-installed-acp is not installed" in out
+
+
+def test_login_shell_path_survives_rc_banners(tmp_path, monkeypatch):
+    shell = tmp_path / "shell"
+    shell.write_text('#!/bin/sh\necho "welcome banner"\nPATH=/from/rc/bin\neval "$2"\n')
+    shell.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(shell))
+
+    assert acp_agent._login_path() == "/from/rc/bin"

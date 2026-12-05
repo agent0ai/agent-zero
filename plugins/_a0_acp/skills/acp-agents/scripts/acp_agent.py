@@ -16,7 +16,7 @@ AGENTS = {
     "pi": ("Pi", ["npx", "-y", "pi-acp@0.0.35"], {}, ["pi"]),
     "opencode": ("OpenCode", ["opencode", "acp"], {}, []),
     "copilot": ("GitHub Copilot", ["copilot", "--acp"], {}, []),
-    "cursor": ("Cursor", ["agent", "acp"], {}, []),
+    "cursor": ("Cursor CLI", ["agent", "acp"], {}, []),
     "antigravity": ("Antigravity", ["agy", "acp"], {}, []),
     "grok": ("Grok Build", ["npx", "-y", "@xai-official/grok@1.0.104", "agent", "stdio"], {}, []),
     "a0": ("Agent Zero", ["a0", "acp"], {}, []),
@@ -38,7 +38,10 @@ def run(agent, message, cwd=None, session=None, permissions="all", command=None,
     if not argv:
         return print(f"Unknown agent {agent!r}. Known: {', '.join(AGENTS)}; pass command=[...] for others.")
     env = {**os.environ, **extra_env, **(env or {})}
-    for name in [argv[0], *([] if command else needs)]:
+    names = [argv[0], *([] if command else needs)]
+    if os.name != "nt" and not all(shutil.which(name, path=env.get("PATH")) for name in names):
+        env["PATH"] = os.pathsep.join(filter(None, [_login_path(), env.get("PATH")]))
+    for name in names:
         if not shutil.which(name, path=env.get("PATH")):
             return print(f"{title} is not available here: {name} is not installed. Ask the user to install it.")
     argv[0] = shutil.which(argv[0], path=env.get("PATH"))
@@ -144,6 +147,18 @@ class _Client:
                 if option.get("kind") == option_kind:
                     return {"outcome": "selected", "optionId": option["optionId"]}
         return {"outcome": "cancelled"}
+
+
+def _login_path():
+    """PATH from the user's login shell: hosts started from a GUI miss what shell rc files add."""
+    try:
+        out = subprocess.run(
+            [os.environ.get("SHELL") or "/bin/sh", "-ilc", 'printf "\\n__A0_PATH__%s" "$PATH"'],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.rpartition("__A0_PATH__")[2].strip() if "__A0_PATH__" in out else ""
 
 
 def _inside(root, path):
