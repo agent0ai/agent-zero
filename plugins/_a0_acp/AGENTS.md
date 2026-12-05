@@ -1,0 +1,36 @@
+# Agent Client Protocol Plugin DOX
+
+## Purpose
+
+- Own Agent Zero's Agent Client Protocol (ACP) support in both directions: editors driving Agent Zero through `a0 acp`, and Agent Zero delegating to external ACP agents such as Claude Code or Codex.
+
+## Ownership
+
+- `api/session.py` owns ACP session metadata (cwd, mode, history) for editor sessions; the connector owns the ACP wire protocol for that direction.
+- `skills/acp-agents/SKILL.md` owns delegation instructions and account rules; `skills/acp-agents/scripts/acp_agent.py` owns the ACP client, the agent table, permission policy and session continuation.
+- `default_config.yaml` owns editor-session defaults.
+- `webui/config.html` owns the settings screen.
+
+## Local Contracts
+
+- Delegation has no tool. The agent includes `acp_agent.py` with `§§include` in a `code_execution_tool` `runtime=python` call and calls `run(...)`, either on the connected host (`destination=host`, using A0 CLI's own interpreter) or in the container.
+- `acp_agent.py` is self-contained and standard library only, because it runs on any A0 CLI host. It advertises no fs or terminal client capability, so agents use their own tools where they run.
+- Claude Code runs through `claude-agent-acp` with `CLAUDE_CODE_EXECUTABLE=claude`, so the user's own install and sign-in are used. A missing `claude` is reported, never installed.
+- Permission policy: `edits` approves read/edit/search/think requests whose locations are inside `cwd`, taking locations from the request or from the earlier tool call. `all` approves everything.
+- `auth_required` (-32000) prints a request for the user to sign in with the agent's own login. Agent stderr is shown only when a run fails.
+- `session=` continues through `session/resume`, then `session/load` with replay suppressed, else a new session. Output ends with `[<title> session <id>, stop reason: <reason>]`.
+- The skill's account rules (no sign-in, credentials, vendor calls or account switching; whole tasks only) bind every delegation.
+
+## Work Guidance
+
+- Keep vendor-specific behavior in the `AGENTS` table, not in code paths.
+- Pin npx agent packages to versions from the ACP registry and review them on upgrade.
+
+## Verification
+
+- `python -m pytest plugins/_a0_acp/tests -q` covers sessions, legacy migration and `acp_agent.py` against a fake ACP subprocess: policy, continuation, sign-in and missing agents.
+- Live: an editor `a0 acp` session asking Agent Zero to delegate to `claude` exercises the skill, host code execution and Claude Code end to end.
+
+## Child DOX Index
+
+No child DOX files.

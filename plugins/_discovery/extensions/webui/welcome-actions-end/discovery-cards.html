@@ -93,15 +93,13 @@
 
                             <div class="discovery-account-usage" x-show="(card.usage_windows || []).length > 0">
                                 <template x-for="window in card.usage_windows || []" :key="window.key || window.title">
-                                    <div class="discovery-account-usage-row" :class="{ 'is-message': window.message }">
+                                    <div class="discovery-account-usage-row">
                                         <div class="discovery-account-usage-label">
                                             <span x-text="window.title"></span>
                                             <small x-show="$store.discoveryStore.formatReset(window)"
                                                    x-text="`Resets in ${$store.discoveryStore.formatReset(window)}`"></small>
-                                            <small x-show="window.detail" x-text="window.detail"></small>
-                                            <small x-show="window.message" x-text="window.message"></small>
                                         </div>
-                                        <div class="discovery-account-usage-meter" x-show="!window.message">
+                                        <div class="discovery-account-usage-meter">
                                             <span class="discovery-account-usage-track">
                                                 <span class="discovery-account-usage-fill"
                                                       :style="`width: ${$store.discoveryStore.usageWidth(window)}`"></span>
@@ -402,14 +400,6 @@
             gap: 1rem;
             align-items: center;
             min-width: 0;
-        }
-
-        .discovery-account-usage-row.is-message {
-            grid-template-columns: minmax(0, 1fr);
-        }
-
-        .discovery-account-usage-row.is-message small {
-            white-space: normal;
         }
 
         .discovery-account-usage-label {

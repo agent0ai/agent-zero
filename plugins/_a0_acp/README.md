@@ -16,5 +16,14 @@ With Host code execution enabled, stdio MCP servers that the editor sends run on
 the editor's computer and their tools appear in that chat. Their commands and
 environment stay with the connector; Agent Zero only learns their names.
 
+## Delegating to coding agents
+
+The `acp-agents` skill lets Agent Zero hand whole tasks to Claude Code (through
+`claude-agent-acp` and your own `claude`), Codex, Gemini CLI, Cursor, OpenCode,
+Grok Build or another Agent Zero. The agent runs a small standard-library ACP
+client through code execution, by default on the computer connected through
+A0 CLI or A0 Launcher. Each coding agent uses its own installation and sign-in.
+Agent Zero never signs in for it, reads its credentials or calls its vendor.
+
 On startup, Agent Zero removes retired `usr/plugins/a0_acp` installations and
 their project or agent overrides. The bundled `_a0_acp` configuration is kept.
