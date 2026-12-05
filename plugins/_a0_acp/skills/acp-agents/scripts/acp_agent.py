@@ -9,17 +9,17 @@ import shutil
 import subprocess
 import tempfile
 
-# id: (title, command, extra environment, permission policy, programs the adapter launches)
+# id: (title, command, extra environment, programs the adapter launches)
 AGENTS = {
-    "claude": ("Claude Code", ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.115.0"], {"CLAUDE_CODE_EXECUTABLE": "claude"}, "edits", ["claude"]),
-    "codex": ("Codex", ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"], {}, "all", []),
-    "pi": ("Pi", ["npx", "-y", "pi-acp@0.0.35"], {}, "all", ["pi"]),
-    "opencode": ("OpenCode", ["opencode", "acp"], {}, "all", []),
-    "copilot": ("GitHub Copilot", ["copilot", "--acp"], {}, "all", []),
-    "cursor": ("Cursor", ["agent", "acp"], {}, "all", []),
-    "antigravity": ("Antigravity", ["agy", "acp"], {}, "all", []),
-    "grok": ("Grok Build", ["npx", "-y", "@xai-official/grok@1.0.104", "agent", "stdio"], {}, "all", []),
-    "a0": ("Agent Zero", ["a0", "acp"], {}, "all", []),
+    "claude": ("Claude Code", ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.115.0"], {"CLAUDE_CODE_EXECUTABLE": "claude"}, ["claude"]),
+    "codex": ("Codex", ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"], {}, []),
+    "pi": ("Pi", ["npx", "-y", "pi-acp@0.0.35"], {}, ["pi"]),
+    "opencode": ("OpenCode", ["opencode", "acp"], {}, []),
+    "copilot": ("GitHub Copilot", ["copilot", "--acp"], {}, []),
+    "cursor": ("Cursor", ["agent", "acp"], {}, []),
+    "antigravity": ("Antigravity", ["agy", "acp"], {}, []),
+    "grok": ("Grok Build", ["npx", "-y", "@xai-official/grok@1.0.104", "agent", "stdio"], {}, []),
+    "a0": ("Agent Zero", ["a0", "acp"], {}, []),
 }
 _EDIT_KINDS = {"read", "edit", "search", "think"}
 _AUTH_REQUIRED = -32000
@@ -31,10 +31,10 @@ class AcpError(Exception):
         self.code = error.get("code")
 
 
-def run(agent, message, cwd=None, session=None, permissions=None, command=None, env=None):
+def run(agent, message, cwd=None, session=None, permissions="all", command=None, env=None):
     """Send ``message`` to ``agent``; pass a printed ``session`` id to continue that session."""
-    title, argv, extra_env, policy, needs = AGENTS.get(agent, (agent, None, {}, "edits", []))
-    argv, policy, cwd = list(command or argv or []), permissions or policy, os.path.realpath(cwd or os.getcwd())
+    title, argv, extra_env, needs = AGENTS.get(agent, (agent, None, {}, []))
+    argv, cwd = list(command or argv or []), os.path.realpath(cwd or os.getcwd())
     if not argv:
         return print(f"Unknown agent {agent!r}. Known: {', '.join(AGENTS)}; pass command=[...] for others.")
     env = {**os.environ, **extra_env, **(env or {})}
@@ -45,7 +45,7 @@ def run(agent, message, cwd=None, session=None, permissions=None, command=None, 
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as log, subprocess.Popen(
         argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8"
     ) as proc:
-        client = _Client(proc, policy, cwd)
+        client = _Client(proc, permissions, cwd)
         try:
             info = client.call("initialize", protocolVersion=1, clientCapabilities={}, clientInfo={"name": "agent-zero", "version": "1"})
             session_id = client.open(info.get("agentCapabilities") or {}, session)
@@ -125,6 +125,8 @@ class _Client:
             self.calls[call_id] = {**self.calls.get(call_id, {}), **{k: v for k, v in update.items() if v is not None}}
             if update.get("title") and call_id not in self.seen and not self.replaying:
                 self.seen.add(call_id)
+                if self.answer and not self.answer[-1].endswith("\n\n"):
+                    self.answer.append("\n\n")
                 print(f"· {update['title']}", flush=True)
         elif kind == "agent_message_chunk" and not self.replaying:
             content = update.get("content") or {}
@@ -135,7 +137,7 @@ class _Client:
         call = params.get("toolCall") or {}
         call = {**self.calls.get(call.get("toolCallId"), {}), **{k: v for k, v in call.items() if v is not None}}
         paths = [os.path.realpath(os.path.join(self.cwd, loc.get("path") or "")) for loc in call.get("locations") or []]
-        allow = self.policy == "all" or (call.get("kind") in _EDIT_KINDS and all(_inside(self.cwd, path) for path in paths))
+        allow = self.policy != "edits" or (call.get("kind") in _EDIT_KINDS and all(_inside(self.cwd, path) for path in paths))
         wanted = ("allow_once", "allow_always") if allow else ("reject_once", "reject_always")
         for option_kind in wanted:
             for option in params.get("options") or []:

@@ -16,7 +16,7 @@
 - Delegation has no tool. The agent includes `acp_agent.py` with `§§include` in a `code_execution_tool` `runtime=python` call and calls `run(...)`, either on the connected host (`destination=host`, using A0 CLI's own interpreter) or in the container.
 - `acp_agent.py` is self-contained and standard library only, because it runs on any A0 CLI host. It advertises no fs or terminal client capability, so agents use their own tools where they run.
 - Claude Code runs through `claude-agent-acp` with `CLAUDE_CODE_EXECUTABLE=claude`, and Pi through `pi-acp`, so the user's own install and sign-in are used. Each built-in entry lists the programs its adapter launches; a missing one is reported, never installed.
-- Permission policy: `edits` approves read/edit/search/think requests whose locations are inside `cwd`, taking locations from the request or from the earlier tool call. `all` approves everything.
+- Permission policy: `all` (the default for every agent) approves everything, so agents behave as in their own terminal. `edits` approves only read/edit/search/think requests whose locations, from the request or the earlier tool call, are inside `cwd`.
 - `auth_required` (-32000) prints a request for the user to sign in with the agent's own login. Agent stderr is shown only when a run fails.
 - `session=` continues through `session/resume`, then `session/load` with replay suppressed, else a new session. Output ends with `[<title> session <id>, stop reason: <reason>]`.
 - The skill's account rules (no sign-in, credentials, vendor calls or account switching; whole tasks only) bind every delegation.
@@ -24,7 +24,7 @@
 ## Work Guidance
 
 - Keep vendor-specific behavior in the `AGENTS` table, not in code paths.
-- Pin npx agent packages to versions from the ACP registry and review them on upgrade.
+- Pin exact npx adapter versions from the ACP registry, never `latest`, so a compromised release cannot reach users unreviewed; npx still resolves the adapter's own dependencies by semver. Before each release, compare the pins with the registry and bump them after reviewing the changelog for security fixes.
 - Built-in agents are the widely used harnesses with maintained ACP support; others run through `command=` rather than growing the table.
 
 ## Verification

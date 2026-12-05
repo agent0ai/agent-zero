@@ -49,8 +49,8 @@ def _run(tmp_path, capsys, **kwargs):
 
 
 def test_delegation_applies_the_policy_and_continues_sessions(tmp_path, capsys):
-    first = _run(tmp_path, capsys)
-    again = _run(tmp_path, capsys, session="s1", permissions="all")
+    first = _run(tmp_path, capsys, permissions="edits")
+    again = _run(tmp_path, capsys, session="s1")
 
     assert "· edit" in first and "fix it -> ['yes', 'no', 'no']" in first
     assert first.rstrip().endswith("[fake session s1, stop reason: end_turn]")

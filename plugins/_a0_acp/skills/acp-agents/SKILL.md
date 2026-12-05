@@ -34,15 +34,15 @@ Run external coding agents over the Agent Client Protocol with `scripts/acp_agen
 ~~~
 
 - `destination: host` runs the agent on the user's computer through A0 CLI or A0 Launcher, with the user's own installation and sign-in. Prefer it. Omit it only when the user wants the agent installed in this container.
-- `run(agent, message, cwd=None, session=None, permissions=None, command=None, env=None)`:
+- `run(agent, message, cwd=None, session=None, permissions="all", command=None, env=None)`:
   - `agent` is `claude`, `codex`, `pi`, `opencode`, `copilot`, `cursor`, `antigravity`, `grok` or `a0`. For another ACP agent, pass its argv as `command=[...]` with any `env={...}`.
   - `message` is a self-contained brief: goal, constraints, where to work and what to report. The agent cannot see this chat.
   - `cwd` is the absolute project directory. It defaults to the shell's directory.
   - `session` continues a previous session: pass the id from the last line the script printed for that agent in this chat.
-  - `permissions` is `edits` (reads and edits inside `cwd`; the default for Claude Code) or `all` (the default for the rest). Use `all` for Claude Code only when the user asks for it.
+  - `permissions` defaults to `all`: the agent works like it does in its own terminal. Pass `edits` only when the user asks to limit it to reads and edits inside `cwd`.
 - The script prints each tool the agent uses, then its final answer and `[<agent> session <id>, stop reason: <reason>]`. Long tasks keep running; poll with `runtime: output` on the same session and destination.
 - Review the result before reporting it. The agent edits files directly.
-- If the host destination is unavailable, ask the user to open A0 CLI connected to this chat and enable remote code execution with write access (F4, then F3).
+- If the host destination is unavailable, ask the user to open A0 Launcher, or run `a0` in a terminal, and connect it to this Agent Zero.
 
 ## Account rules
 
