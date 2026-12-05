@@ -7,8 +7,8 @@ Agent Zero speaks the [Agent Client Protocol](https://agentclientprotocol.com)
   Codex, Pi, OpenCode, GitHub Copilot, Cursor, Grok Build, Antigravity or
   another Agent Zero. The agent runs on your computer with your own
   installation, sign-in and plan.
-- **Use Agent Zero from your editor.** Zed, JetBrains IDEs and other ACP
-  editors can chat with Agent Zero through A0 CLI.
+- **Use Agent Zero from your editor.** Editors that support ACP agents can
+  chat with Agent Zero through A0 CLI.
 
 ## Delegate to a coding agent
 
@@ -54,8 +54,8 @@ result and reports back.
 - **Several agents** can work at the same time, including two sessions of the
   same agent.
 - **Cautious runs:** agents work as they would in your terminal. To limit one
-  to reading and editing files in the project folder, say so: "Ask Codex to
-  fix it, but only let it read and edit files."
+  to reading and editing files in the project folder, say so: "Ask Claude Code
+  to fix it, but only let it read and edit files."
 - **Other ACP agents** work too. Give Agent Zero the agent's ACP command, for
   example: "Use Goose over ACP with `goose acp` to …".
 - **In the container:** to use an agent installed inside Agent Zero instead
@@ -83,8 +83,8 @@ needs a sign-in or reaches a limit, Agent Zero tells you and waits.
 
 ## Use Agent Zero from your editor
 
-Point your editor's ACP agent setting at `a0 acp`. In Zed, add this to
-`settings.json`:
+In your editor's ACP agent settings, add an agent whose command is `a0` with
+the argument `acp`. For example, in Zed's `settings.json`:
 
 ```json
 {

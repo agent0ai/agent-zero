@@ -271,7 +271,7 @@ It is not a replacement for Git or backups. It is a practical safety layer for t
 | Browse, annotate, and use Browser screenshots | [Browser guide](./docs/guides/browser.md) |
 | Use the Linux desktop and LibreOffice | [Desktop guide](./docs/guides/desktop.md) |
 | Work on files and run commands on my computer | [Launcher Host access](./docs/guides/launcher.md#host-access) or [A0 CLI](./docs/guides/a0-cli-connector.md) |
-| Delegate to coding agents or connect Zed and other ACP editors | [Coding Agents and Editors](./docs/guides/coding-agents.md) |
+| Delegate to coding agents or connect ACP editors | [Coding Agents and Editors](./docs/guides/coding-agents.md) |
 | Use projects and Git workspaces | [Projects guide](./docs/guides/projects.md) |
 | Create a small plugin | [Create a Small Plugin](./docs/guides/create-plugin.md) |
 | Add or remove active skills | [Skills guide](./docs/guides/skills.md) |

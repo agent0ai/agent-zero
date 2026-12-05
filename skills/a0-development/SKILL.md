@@ -46,8 +46,7 @@ trigger_patterns:
   - "agent client protocol"
   - "acp"
   - "connect my editor"
-  - "use agent zero in zed"
-  - "use agent zero in jetbrains"
+  - "use agent zero in my editor"
 ---
 
 # Agent Zero Development

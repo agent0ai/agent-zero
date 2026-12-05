@@ -17,8 +17,8 @@ Match the user's brevity and give only the next step.
 
 1. A0 CLI must be installed on the editor's computer. If it is not, follow
    `references/setup-a0-cli.md` first.
-2. The editor runs `a0` with argument `acp`. For Zed, the `settings.json`
-   entry is:
+2. The editor runs `a0` with argument `acp`. For example, Zed's
+   `settings.json` entry is:
 
    ```json
    {"agent_servers": {"Agent Zero": {"type": "custom", "command": "a0", "args": ["acp"]}}}
