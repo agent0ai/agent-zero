@@ -9,15 +9,17 @@ import shutil
 import subprocess
 import tempfile
 
-# id: (title, command, extra environment, permission policy)
+# id: (title, command, extra environment, permission policy, programs the adapter launches)
 AGENTS = {
-    "claude": ("Claude Code", ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.115.0"], {"CLAUDE_CODE_EXECUTABLE": "claude"}, "edits"),
-    "codex": ("Codex", ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"], {}, "all"),
-    "antigravity": ("Antigravity", ["agy", "acp"], {}, "all"),
-    "cursor": ("Cursor", ["agent", "acp"], {}, "all"),
-    "opencode": ("OpenCode", ["opencode", "acp"], {}, "all"),
-    "grok": ("Grok Build", ["npx", "-y", "@xai-official/grok@1.0.104", "agent", "stdio"], {}, "all"),
-    "a0": ("Agent Zero", ["a0", "acp"], {}, "all"),
+    "claude": ("Claude Code", ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.115.0"], {"CLAUDE_CODE_EXECUTABLE": "claude"}, "edits", ["claude"]),
+    "codex": ("Codex", ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"], {}, "all", []),
+    "pi": ("Pi", ["npx", "-y", "pi-acp@0.0.35"], {}, "all", ["pi"]),
+    "opencode": ("OpenCode", ["opencode", "acp"], {}, "all", []),
+    "copilot": ("GitHub Copilot", ["copilot", "--acp"], {}, "all", []),
+    "cursor": ("Cursor", ["agent", "acp"], {}, "all", []),
+    "antigravity": ("Antigravity", ["agy", "acp"], {}, "all", []),
+    "grok": ("Grok Build", ["npx", "-y", "@xai-official/grok@1.0.104", "agent", "stdio"], {}, "all", []),
+    "a0": ("Agent Zero", ["a0", "acp"], {}, "all", []),
 }
 _EDIT_KINDS = {"read", "edit", "search", "think"}
 _AUTH_REQUIRED = -32000
@@ -31,12 +33,12 @@ class AcpError(Exception):
 
 def run(agent, message, cwd=None, session=None, permissions=None, command=None, env=None):
     """Send ``message`` to ``agent``; pass a printed ``session`` id to continue that session."""
-    title, argv, extra_env, policy = AGENTS.get(agent, (agent, None, {}, "edits"))
+    title, argv, extra_env, policy, needs = AGENTS.get(agent, (agent, None, {}, "edits", []))
     argv, policy, cwd = list(command or argv or []), permissions or policy, os.path.realpath(cwd or os.getcwd())
     if not argv:
         return print(f"Unknown agent {agent!r}. Known: {', '.join(AGENTS)}; pass command=[...] for others.")
     env = {**os.environ, **extra_env, **(env or {})}
-    for name in [argv[0]] + ([env["CLAUDE_CODE_EXECUTABLE"]] if "CLAUDE_CODE_EXECUTABLE" in env else []):
+    for name in [argv[0], *([] if command else needs)]:
         if not shutil.which(name, path=env.get("PATH")):
             return print(f"{title} is not available here: {name} is not installed. Ask the user to install it.")
     argv[0] = shutil.which(argv[0], path=env.get("PATH"))

@@ -19,8 +19,9 @@ environment stay with the connector; Agent Zero only learns their names.
 ## Delegating to coding agents
 
 The `acp-agents` skill lets Agent Zero hand whole tasks to Claude Code (through
-`claude-agent-acp` and your own `claude`), Codex, Antigravity, Cursor, OpenCode,
-Grok Build or another Agent Zero. The agent runs a small standard-library ACP
+`claude-agent-acp` and your own `claude`), Codex, Pi (through `pi-acp` and your
+own `pi`), OpenCode, GitHub Copilot, Cursor, Antigravity, Grok Build or another
+Agent Zero. The agent runs a small standard-library ACP
 client through code execution, by default on the computer connected through
 A0 CLI or A0 Launcher. Each coding agent uses its own installation and sign-in.
 Agent Zero never signs in for it, reads its credentials or calls its vendor.
