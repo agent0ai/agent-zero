@@ -24,8 +24,9 @@ Match the user's brevity and give only the next step.
    {"agent_servers": {"Agent Zero": {"type": "custom", "command": "a0", "args": ["acp"]}}}
    ```
 
-3. `a0 acp` discovers a local Docker instance. Otherwise add `--host` with the
-   exact URL the user opens Agent Zero with; never guess a port.
+3. `a0 acp` uses the host A0 CLI remembers, else a single local Docker
+   instance. Otherwise, or on "Cannot reach Agent Zero at …", add `--host`
+   with the exact URL the user opens Agent Zero with; never guess a port.
 4. Protected instances: the editor runs `a0 acp --login`. Never ask for or
    handle the user's password yourself.
 

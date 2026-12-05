@@ -104,8 +104,9 @@ the argument `acp`. For example, in Zed's `settings.json`:
 }
 ```
 
-`a0 acp` finds a local Agent Zero in Docker. For any other instance, add
-`"--host", "<your Agent Zero URL>"` to `args`. When the instance asks for a
+`a0 acp` connects to the Agent Zero that A0 CLI remembers, or finds a local
+one in Docker. For any other instance, or when the editor says it cannot reach
+Agent Zero, add `"--host", "<your Agent Zero URL>"` to `args`. When the instance asks for a
 login, the editor runs `a0 acp --login`, which signs in and reuses A0's saved
 session.
 
