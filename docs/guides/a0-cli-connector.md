@@ -85,7 +85,7 @@ Use the footer when your terminal supports function keys:
 | Key | Action |
 |---|---|
 | `F3` | Toggle host file read/write access for the active CLI session. |
-| `F4` | Toggle remote code execution through the active CLI session. |
+| `F4` | Toggle remote code execution through the active CLI session. It starts on. |
 | `F5` | Clear the visible chat log. |
 | `F6` | Open the chat list. |
 | `F7` | Nudge the active agent run. |
@@ -297,3 +297,4 @@ Set up the A0 CLI connector on this machine. Load a0-development and read refere
 - [Installation Guide](../setup/installation.md)
 - [Browser Guide](browser.md)
 - [MCP Setup](mcp-setup.md)
+- [Coding Agents and Editors](coding-agents.md)

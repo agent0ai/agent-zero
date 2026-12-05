@@ -57,6 +57,7 @@ Mention `AGENT_ZERO_HOST` only if the user asks to prefill the picker. Use their
   uv tool install --upgrade git+https://github.com/agent0ai/a0-connector
   ```
 
+- If host commands are refused, the user turned code execution off for that CLI session: press `F4` (or use `Ctrl+P`). It starts on.
 - A connector `404` usually means the running Agent Zero build lacks the bundled `_a0_connector`; tell the user to update Agent Zero.
 - If discovery fails, ask for the exact Agent Zero URL or suggest a Flare Tunnel only then. The Flare Tunnel flow is `Settings > External Services > Flare Tunnel` → `Create Tunnel` → paste the shown HTTPS URL into `a0`.
 

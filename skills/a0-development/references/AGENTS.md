@@ -16,6 +16,7 @@
 - `agents-prompts-skills-projects.md` owns profiles, prompt fragments, skills, and project metadata guidance.
 - `a0-create-agent/guide.md` owns the agent profile creation workflow and blueprint.
 - `setup-a0-cli.md` owns host CLI setup, connection, and troubleshooting.
+- `agent-client-protocol.md` owns ACP editor setup guidance and the handoff to the `acp-agents` delegation skill.
 - `plugins-workflow.md` owns plugin-first placement and handoff guidance.
 
 ## Local Contracts

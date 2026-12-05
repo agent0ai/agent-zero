@@ -25,6 +25,7 @@ Agent Zero. The agent runs a small standard-library ACP
 client through code execution, by default on the computer connected through
 A0 CLI or A0 Launcher. Each coding agent uses its own installation and sign-in.
 Agent Zero never signs in for it, reads its credentials or calls its vendor.
+See the [Coding Agents and Editors guide](../../docs/guides/coding-agents.md).
 
 On startup, Agent Zero removes retired `usr/plugins/a0_acp` installations and
 their project or agent overrides. The bundled `_a0_acp` configuration is kept.
