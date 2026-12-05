@@ -95,6 +95,8 @@
 - The protected v1 `agents_list` response uses the shared agent presentation
   catalog rather than applying connector-specific visibility rules.
 - Computer Use receipts describe transport success unless the connector returns explicit effect evidence. Linux target-bound typing requires a verified active/focused `window_id`; window activation uses focus, never a press action on an application or window node. Do not retry an identical failed Computer Use call.
+- Editor MCP relay: `helpers/mcp_relay.py` adds the stdio MCP servers an editor sent over ACP to `MCPConfig.get_for_agent` for that context only, through the `_functions/helpers/mcp_handler/MCPConfig/get_for_agent/end` hook. Sources are clients subscribed to the context whose `remote_exec` hello lists `processes` names; configured servers win name clashes. Command lines and environment stay on the CLI host; Core starts processes only by advertised name through `connector_exec_op` with `runtime="process"` (`start`, `write`, long-polled `read`, `stop`), reusing exec pending/disconnect handling. Cache overlays per context and rebuild when base servers or relaying sids change.
+- `connector_context_complete` for a connector-started run is queued for each streaming sid and sent only after that loop has flushed the run's log events, so clients never end a turn before its final answer. The running-to-idle fallback covers other runs and skips runs started by `connector_send_message`.
 - Accepted WebSocket user-message replay metadata may include attachment basenames only; strip paths, query strings, fragments, and bytes before logging them in `kvps`.
 
 ## Work Guidance
@@ -107,6 +109,7 @@
 - Run `tests/test_remote_input_policy.py` for default access without editor grants, remote-input authorization, zero dispatch on denial, prompt/schema gating, and preserved host access controls.
 - Run `python -m pytest tests/test_a0_connector_chat_search.py plugins/_sidebar_folders/tests/test_search.py -q` for the query branch, unchanged list shape, input validation and shared excerpt behavior.
 - Cross-platform first-call session startup and no-retry boundaries are covered in the sibling connector's `tests/test_plugin_backend.py`. Core skill loading, live availability, schema and dispatch policy are covered by `tests/test_a0_connector_prompt_gating.py`.
+- `tests/test_a0_connector_mcp_relay.py` covers the relay against a real stdio MCP server, overlay caching and clash rules.
 - Launcher gateway regression coverage lives in
   `tests/test_a0_connector_launcher_gateway.py`.
 - Generic composer control dispatch, scope, validation, and security contracts are covered by `tests/test_a0_connector_composer_controls.py`.
