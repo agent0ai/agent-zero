@@ -13,7 +13,7 @@ import tempfile
 AGENTS = {
     "claude": ("Claude Code", ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.115.0"], {"CLAUDE_CODE_EXECUTABLE": "claude"}, "edits"),
     "codex": ("Codex", ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"], {}, "all"),
-    "gemini": ("Gemini CLI", ["npx", "-y", "@google/gemini-cli@0.72.0", "--acp"], {}, "all"),
+    "antigravity": ("Antigravity", ["agy", "acp"], {}, "all"),
     "cursor": ("Cursor", ["agent", "acp"], {}, "all"),
     "opencode": ("OpenCode", ["opencode", "acp"], {}, "all"),
     "grok": ("Grok Build", ["npx", "-y", "@xai-official/grok@1.0.104", "agent", "stdio"], {}, "all"),
