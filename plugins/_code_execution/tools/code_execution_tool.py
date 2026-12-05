@@ -105,7 +105,10 @@ class CodeExecution(Tool):
             from plugins._a0_connector.helpers.host_execution import HostExecution
 
             ensure_retired_host_tool_allowed(self.agent, "code_execution_remote", tool_args=self.args)
-            return await HostExecution(self.agent, self.args, allow_running=self.allow_running).execute()
+            response = await HostExecution(self.agent, self.args, allow_running=self.allow_running).execute()
+            if getattr(self, "log", None):
+                self.log.update(content=response.message)
+            return response
 
         config = plugins.get_plugin_config("_code_execution", agent=self.agent) or {}
         if self.destination.kind == "local":

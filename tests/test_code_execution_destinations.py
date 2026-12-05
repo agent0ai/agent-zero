@@ -194,3 +194,34 @@ def test_execution_logs_resolved_destination_and_session(monkeypatch, destinatio
 
     assert (tool.log.kvps["execution_destination"], tool.log.kvps["session"]) == expected
     assert tool.log.kvps["code"] == "echo test"
+
+
+def test_host_execution_output_reaches_the_step_log(monkeypatch):
+    from helpers import tool_policy
+    from helpers.log import Log
+    from plugins._a0_connector.helpers import host_execution
+    from plugins._code_execution.tools import code_execution_tool
+
+    async def resolve(agent, requested):
+        return ExecutionDestination("host", "host", "Connected host", "")
+
+    class FakeHostExecution:
+        def __init__(self, agent, args, *, allow_running=False):
+            pass
+
+        async def execute(self):
+            return SimpleNamespace(message="4 tests passed", break_loop=False)
+
+    tool = object.__new__(CodeExecution)
+    tool.agent = SimpleNamespace(handle_intervention=lambda: asyncio.sleep(0))
+    tool.args = {"runtime": "python", "code": "print(1)", "destination": "host"}
+    tool.allow_running = False
+    tool.log = Log().log(type="code_exe", kvps=tool.args)
+    monkeypatch.setattr(code_execution_tool, "resolve_code_execution_destination", resolve)
+    monkeypatch.setattr(code_execution_tool, "ensure_retired_host_tool_allowed", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(tool_policy, "ensure_retired_host_tool_allowed", lambda *a, **k: None)
+    monkeypatch.setattr(host_execution, "HostExecution", FakeHostExecution)
+
+    asyncio.run(tool._execute(None))
+
+    assert tool.log.content == "4 tests passed"

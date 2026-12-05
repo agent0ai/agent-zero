@@ -14,11 +14,14 @@ def send(**msg):
     print(json.dumps({"jsonrpc": "2.0", **msg}), flush=True)
 
 def ask(id, kind, path):
-    call = {"toolCallId": id, "title": kind, "kind": kind, "locations": [{"path": path}]}
+    call = {"toolCallId": id, "title": "Working", "kind": kind, "locations": [{"path": path}]}
     send(method="session/update", params={"sessionId": "s1", "update": {"sessionUpdate": "tool_call", **call}})
     send(id=id, method="session/request_permission", params={"sessionId": "s1", "toolCall": {"toolCallId": id},
         "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}]})
-    return json.loads(sys.stdin.readline())["result"]["outcome"].get("optionId", "cancelled")
+    outcome = json.loads(sys.stdin.readline())["result"]["outcome"].get("optionId", "cancelled")
+    done = {"toolCallId": id, "title": f"{kind}\n {path}", "status": "completed"}
+    send(method="session/update", params={"sessionId": "s1", "update": {"sessionUpdate": "tool_call_update", **done}})
+    return outcome
 
 for line in sys.stdin:
     msg = json.loads(line)
@@ -52,7 +55,7 @@ def test_delegation_applies_the_policy_and_continues_sessions(tmp_path, capsys):
     first = _run(tmp_path, capsys, permissions="edits")
     again = _run(tmp_path, capsys, session="s1")
 
-    assert "· edit" in first and "fix it -> ['yes', 'no', 'no']" in first
+    assert "· edit a.py\n" in first and "Working" not in first and "\n\nfix it -> ['yes', 'no', 'no']" in first
     assert first.rstrip().endswith("[fake session s1, stop reason: end_turn]")
     assert "fix it -> ['yes', 'yes', 'yes']" in again and "old reply" not in again
 

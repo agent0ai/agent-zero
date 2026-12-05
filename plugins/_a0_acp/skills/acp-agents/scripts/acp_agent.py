@@ -34,7 +34,7 @@ class AcpError(Exception):
 def run(agent, message, cwd=None, session=None, permissions="all", command=None, env=None):
     """Send ``message`` to ``agent``; pass a printed ``session`` id to continue that session."""
     title, argv, extra_env, needs = AGENTS.get(agent, (agent, None, {}, []))
-    argv, cwd = list(command or argv or []), os.path.realpath(cwd or os.getcwd())
+    argv, cwd = list(command or argv or []), os.path.realpath(os.path.expanduser(cwd or os.getcwd()))
     if not argv:
         return print(f"Unknown agent {agent!r}. Known: {', '.join(AGENTS)}; pass command=[...] for others.")
     env = {**os.environ, **extra_env, **(env or {})}
@@ -62,7 +62,7 @@ def run(agent, message, cwd=None, session=None, permissions="all", command=None,
             if client.session_id:
                 client.send(method="session/cancel", params={"sessionId": client.session_id})
             raise
-        print("".join(client.answer).strip() or "(no answer)")
+        print("\n" * bool(client.seen) + ("".join(client.answer).strip() or "(no answer)"))
         print(f"\n[{title} session {session_id}, stop reason: {stop.get('stopReason')}]")
 
 
@@ -125,12 +125,14 @@ class _Client:
         kind = update.get("sessionUpdate")
         if kind in ("tool_call", "tool_call_update"):
             call_id = update.get("toolCallId")
-            self.calls[call_id] = {**self.calls.get(call_id, {}), **{k: v for k, v in update.items() if v is not None}}
-            if update.get("title") and call_id not in self.seen and not self.replaying:
+            call = self.calls[call_id] = {**self.calls.get(call_id, {}), **{k: v for k, v in update.items() if v is not None}}
+            # Titles sharpen while a call runs ("Terminal" becomes the command), so print them when it ends.
+            if call.get("status") in ("completed", "failed") and call.get("title") and call_id not in self.seen and not self.replaying:
                 self.seen.add(call_id)
                 if self.answer and not self.answer[-1].endswith("\n\n"):
                     self.answer.append("\n\n")
-                print(f"· {update['title']}", flush=True)
+                title = " ".join(call["title"].split())
+                print(f"· {title[:100]}{'…' * (len(title) > 100)}", flush=True)
         elif kind == "agent_message_chunk" and not self.replaying:
             content = update.get("content") or {}
             if content.get("type") == "text":

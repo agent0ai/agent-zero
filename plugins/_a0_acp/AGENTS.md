@@ -20,6 +20,7 @@
 - When a program is missing from PATH on POSIX hosts, the script retries with PATH from the user's login shell, because hosts started from a GUI (A0 Launcher) miss what shell rc files add.
 - `auth_required` (-32000) prints a request for the user to sign in with the agent's own login. Agent stderr is shown only when a run fails.
 - `session=` continues through `session/resume`, then `session/load` with replay suppressed, else a new session. Output ends with `[<title> session <id>, stop reason: <reason>]`.
+- Each tool call prints one `· <title>` line when it completes or fails, using its latest title folded to one line of at most 100 characters; a blank line separates those lines from the answer.
 - The skill's account rules (no sign-in, credentials, vendor calls or account switching; whole tasks only) bind every delegation.
 
 ## Work Guidance
