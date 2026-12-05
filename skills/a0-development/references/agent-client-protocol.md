@@ -29,7 +29,7 @@ Match the user's brevity and give only the next step.
 4. Protected instances: the editor runs `a0 acp --login`. Never ask for or
    handle the user's password yourself.
 
-Defaults live in **Settings → External Services → Agent Client Protocol**
+Defaults live in **Plugins → Builtin → Agent Client Protocol → Config**
 (enable, default profile, workspace access, host code execution, session
 history). `a0 acp --check` verifies ACP support.
 

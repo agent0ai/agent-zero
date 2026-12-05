@@ -46,8 +46,14 @@ Describe the task and name the agent:
 > and run its tests.
 
 Agent Zero writes a self-contained brief, runs the agent in that folder and
-shows each step it takes. When the agent finishes, Agent Zero reviews the
-result and reports back.
+reports back when it finishes, often after checking the result itself.
+
+![Agent Zero delegating a parser fix to Claude Code in A0 Launcher](../res/usage/coding-agents/delegate-claude-code.png)
+
+Expand the step that runs the agent to see what it did: each tool it used,
+followed by its own report.
+
+![Claude Code's steps and report inside the Agent Zero step](../res/usage/coding-agents/claude-code-steps.png)
 
 - **Follow-ups** continue the same agent session: "Now ask Claude Code to add
   a test for empty input."
@@ -109,8 +115,12 @@ in your editor's project, runs commands there, and can use the stdio MCP
 servers you configured in the editor. Those servers run on your computer, and
 their commands and keys never leave it.
 
-To change these defaults, open **Settings → External Services → Agent Client
-Protocol**:
+To change these defaults, open **Plugins** (the puzzle piece in the sidebar),
+choose **Builtin**, and click **Config** on **Agent Client Protocol**.
+
+![Agent Client Protocol at the top of the Builtin plugins](../res/usage/coding-agents/acp-plugin.png)
+
+![Agent Client Protocol settings](../res/usage/coding-agents/acp-settings.png)
 
 | Setting | What it does |
 | --- | --- |
