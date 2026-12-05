@@ -193,6 +193,16 @@ const fetchApi = async (_endpoint, options) => {
 };
 ''' + source + r'''
 store.destroyFlatpickr = () => destroyed++;
+const legacyTask = normalizeTaskFromBackend({
+  uuid: 'legacy', name: 'Legacy', type: 'scheduled', schedule: { day: '100' },
+  schedule_error: 'Invalid cron schedule: day out of range',
+});
+assert.equal(store.formatSchedule(legacyTask), 'Invalid cron schedule: day out of range');
+assert.equal(buildPayloadFromEditingTask(legacyTask).schedule.day, '100');
+store.tasks = [legacyTask];
+store.syncTasksFromSidebar([{ ...legacyTask, schedule: { ...legacyTask.schedule, day: '*' }, schedule_error: null }]);
+assert.equal(store.formatSchedule(legacyTask), '* * * * *');
+store.tasks = [];
 for (const isCreating of [true, false]) {
   store.isCreating = isCreating;
   store.isEditing = !isCreating;

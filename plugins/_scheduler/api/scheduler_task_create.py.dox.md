@@ -21,6 +21,7 @@
 - `SchedulerTaskCreate` is an `ApiHandler`.
 - `SchedulerTaskCreate` defines `process(...)`.
 - An optional `state` is validated as `TaskState` and applied before persistence; it defaults to `idle`. Creating a disabled task must not briefly expose it as runnable.
+- Invalid cron returns a JSON `error` before task creation is persisted.
 - Observed side-effect areas: filesystem writes, secret handling, scheduler state.
 - Imported dependency areas include: `helpers.api`, `helpers.localization`, `helpers.print_style`, `helpers.projects`, `helpers.task_scheduler`, `random`.
 

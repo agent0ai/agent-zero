@@ -44,6 +44,7 @@ const TASK_TYPES = ["scheduled", "adhoc", "planned"];
  * @property {string} state
  * @property {SchedulerPlan} plan
  * @property {Object|string} schedule
+ * @property {string|null} [schedule_error]
  * @property {string} token
  * @property {SchedulerProject|null} project
  * @property {string|null} project_name
@@ -906,6 +907,7 @@ const schedulerStoreModel = {
   },
 
   formatSchedule(task) {
+    if (task.schedule_error) return task.schedule_error;
     if (!task.schedule) return "None";
     if (typeof task.schedule === "string") return task.schedule;
     return `${task.schedule.minute || "*"} ${task.schedule.hour || "*"} ${

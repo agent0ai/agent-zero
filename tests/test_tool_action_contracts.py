@@ -917,6 +917,7 @@ def _load_scheduler_tool(monkeypatch):
     scheduler_stub = types.ModuleType("helpers.task_scheduler")
     scheduler_stub.TaskScheduler = object
     scheduler_stub.ScheduledTask = type("ScheduledTask", (), {})
+    scheduler_stub.InvalidCronSchedule = type("InvalidCronSchedule", (ValueError,), {})
     scheduler_stub.AdHocTask = type("AdHocTask", (), {})
     scheduler_stub.PlannedTask = type("PlannedTask", (), {})
     scheduler_stub.serialize_task = lambda task: {}

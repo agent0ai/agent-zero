@@ -3,12 +3,11 @@ import uuid
 from datetime import datetime
 import json
 import random
-import re
 from typing import Any
 import pytz
 from helpers.tool import Tool, Response, coerce_bool
 from helpers.task_scheduler import (
-    TaskScheduler, ScheduledTask, AdHocTask, PlannedTask,
+    TaskScheduler, ScheduledTask, AdHocTask, PlannedTask, InvalidCronSchedule,
     serialize_task, TaskState, TaskSchedule, TaskPlan, parse_datetime,
     parse_task_plan, serialize_datetime
 )
@@ -65,6 +64,8 @@ def _schedule_timezone(kwargs: dict) -> str | None:
 def _task_schedule_from_input(schedule: Any, timezone: str | None = None) -> TaskSchedule:
     if isinstance(schedule, str):
         parts = schedule.split()
+        if not 1 <= len(parts) <= 5:
+            raise InvalidCronSchedule("Enter up to five cron fields. Use * for any value.")
         schedule_data: dict[str, Any] = {
             "minute": parts[0] if len(parts) > 0 else "*",
             "hour": parts[1] if len(parts) > 1 else "*",
@@ -89,13 +90,6 @@ def _task_schedule_from_input(schedule: Any, timezone: str | None = None) -> Tas
         task_schedule_kwargs["timezone"] = normalized_timezone
 
     return TaskSchedule(**task_schedule_kwargs)
-
-
-def _validate_task_schedule(task_schedule: TaskSchedule) -> str:
-    # Validate cron expression, agent might hallucinate
-    cron_regex = r"^((((\d+,)+\d+|(\d+(\/|-|#)\d+)|(\d+-\d+(\/\d+)?)|\d+L?|\*(\/\d+)?|L(-\d+)?|\?|[A-Z]{3}(-[A-Z]{3})?) ?){5,7})$"
-    crontab = task_schedule.to_crontab()
-    return "" if re.match(cron_regex, crontab) else f"Invalid cron expression: {crontab}"
 
 
 def _task_plan_from_input(plan: Any) -> tuple[TaskPlan | None, str]:
@@ -292,23 +286,20 @@ class SchedulerTool(Tool):
                     kwargs.get("schedule") or serialize_task(task).get("schedule") or {},
                     timezone=timezone,
                 )
-                if err := _validate_task_schedule(task_schedule):
-                    return Response(message=err, break_loop=False)
                 update_params["schedule"] = task_schedule
         except ValueError as exc:
             return Response(message=str(exc), break_loop=False)
 
-        if isinstance(task, ScheduledTask) and "schedule" in update_params:
-            task_schedule = update_params["schedule"]
-            if err := _validate_task_schedule(task_schedule):
-                return Response(message=err, break_loop=False)
-        elif isinstance(task, PlannedTask) and "plan" in kwargs:
+        if isinstance(task, PlannedTask) and "plan" in kwargs:
             task_plan, err = _task_plan_from_input(kwargs.get("plan") or [])
             if err:
                 return Response(message=err, break_loop=False)
             update_params["plan"] = task_plan
 
-        updated_task = await scheduler.update_task(task_uuid, **update_params)
+        try:
+            updated_task = await scheduler.update_task(task_uuid, **update_params)
+        except InvalidCronSchedule as exc:
+            return Response(message=str(exc), break_loop=False)
         await scheduler.save()
         if not updated_task:
             return Response(message=f"Task failed to update: {task_uuid}", break_loop=False)
@@ -339,9 +330,6 @@ class SchedulerTool(Tool):
         except ValueError as exc:
             return Response(message=str(exc), break_loop=False)
 
-        if err := _validate_task_schedule(task_schedule):
-            return Response(message=err, break_loop=False)
-
         project_slug, project_color = self._resolve_project_metadata()
 
         task = ScheduledTask.create(
@@ -355,7 +343,10 @@ class SchedulerTool(Tool):
             project_name=project_slug,
             project_color=project_color,
         )
-        await TaskScheduler.get().add_task(task)
+        try:
+            await TaskScheduler.get().add_task(task)
+        except InvalidCronSchedule as exc:
+            return Response(message=str(exc), break_loop=False)
         return Response(message=f"Scheduled task '{name}' created: {task.uuid}", break_loop=False)
 
     async def create_adhoc_task(self, **kwargs) -> Response:

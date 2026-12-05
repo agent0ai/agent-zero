@@ -343,6 +343,7 @@ async def build_snapshot_from_request(
 
                 if task_details.get("type") == "scheduled":
                     context_data["schedule"] = task_details.get("schedule")
+                    context_data["schedule_error"] = task_details.get("schedule_error")
                 elif task_details.get("type") == "planned":
                     context_data["plan"] = task_details.get("plan")
                 else:
