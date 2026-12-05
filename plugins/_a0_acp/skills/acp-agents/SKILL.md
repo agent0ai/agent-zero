@@ -50,4 +50,4 @@ These override everything else and protect the user's accounts.
 - Never read, copy, print, move or delete an agent's credentials, and never call a model vendor's API yourself. All vendor traffic comes from the agent's own binary.
 - Never switch, rotate or share accounts, and never retry on another account after a usage limit. Report the limit and stop.
 - Delegate whole tasks. Do not use an agent as a completion endpoint or feed it tool results.
-- One delegation per agent runs at a time. Do not schedule or loop delegations unless the user explicitly asks.
+- Do not schedule or loop delegations unless the user explicitly asks.
