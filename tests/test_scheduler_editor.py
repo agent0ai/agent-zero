@@ -182,10 +182,19 @@ const window = { localStorage: { getItem: () => null }, alert: assert.fail };
 const createStore = (_name, model) => model;
 const getUserTimezone = () => 'Europe/Rome';
 let response, sent, destroyed = 0;
-const errors = [], opened = [], closed = [];
+const errors = [], notices = [], opened = [], closed = [];
 const openModal = async path => opened.push(path);
 let closeModal = async path => closed.push(path);
-const notificationsStore = { frontendError: message => errors.push(message), frontendSuccess() {} };
+const notificationsStore = {
+  frontendError: message => errors.push(message),
+  frontendSuccess() {},
+  toastStack: [],
+  removeFromToastStack(id) { this.toastStack = this.toastStack.filter(toast => toast.toastId !== id); },
+};
+const toastFrontendNotice = (type, message, title, { frontendOnly, group }) => {
+  notices.push({ type, message, title, frontendOnly, group });
+  notificationsStore.toastStack = [{ group, toastId: group }];
+};
 const fetchApi = async (_endpoint, options) => {
   sent = JSON.parse(options.body);
   if (response instanceof Error) throw response;
@@ -211,13 +220,16 @@ for (const isCreating of [true, false]) {
     system_prompt: 'Keep\nall instructions', prompt: 'A long prompt\nwith edits\n',
   });
   const draft = store.editingTask;
-  for (const failure of [
-    { ok: true, json: async () => ({ error: 'Invalid task' }) },
-    { ok: false, json: async () => ({ error: 'Save failed' }) },
-    new Error('Network unavailable'),
+  for (const [failure, message] of [
+    [{ ok: true, json: async () => ({ error: 'Invalid cron schedule < & >' }) }, 'Invalid cron schedule &lt; &amp; &gt;'],
+    [{ ok: false, json: async () => ({ error: 'Save failed' }) }, 'Save failed'],
+    [new Error('Network unavailable'), 'Network unavailable'],
   ]) {
     response = failure;
     await store.saveTask();
+    assert.deepEqual(notices.at(-1), {
+      type: 'error', message, title: 'Failed to save task', frontendOnly: true, group: 'scheduler-save-error',
+    });
     assert.equal(store.editingTask, draft);
     assert.equal(store.isCreating, isCreating);
     assert.equal(store.isEditing, !isCreating);
@@ -235,11 +247,21 @@ for (const isCreating of [true, false]) {
   await store.saveTask();
   assert.equal(store.isCreating, false);
   assert.equal(store.isEditing, false);
+  assert.deepEqual(notificationsStore.toastStack, []);
   assert.equal(store.editingTask.prompt, '');
   assert.equal(store.tasks.find(task => task.uuid === draft.uuid).prompt, draft.prompt);
 }
-assert.equal(errors.length, 6);
+assert.deepEqual(errors, [], 'save failures use the frontend notice');
 assert.equal(destroyed, 2, 'failed saves must leave the editor and date picker intact');
+store.isCreating = true;
+store.editingTask = defaultEditingTask({ name: 'Canceled draft', prompt: 'Draft prompt' });
+let rejectSave;
+response = new Promise((_resolve, reject) => rejectSave = reject);
+const saving = store.saveTask();
+store.cancelEdit();
+rejectSave(new Error('Delayed failure'));
+await saving;
+assert.equal(notices.length, 6, 'late save failures must not survive cancellation');
 await store.openPromptEditor('name');
 assert.equal(opened.length, 4, 'only prompt fields can be expanded');
 store.refreshProjectOptions = async () => {};

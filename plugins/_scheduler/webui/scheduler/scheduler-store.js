@@ -10,9 +10,13 @@ import {
 } from "/js/time-utils.js";
 import { store as chatsStore } from "/components/sidebar/chats/chats-store.js";
 import { store as projectsStore } from "/components/projects/projects-store.js";
-import { store as notificationsStore } from "/components/notifications/notification-store.js";
+import {
+  store as notificationsStore,
+  toastFrontendNotice,
+} from "/components/notifications/notification-store.js";
 
 const VIEW_MODE_STORAGE_KEY = "scheduler_view_mode";
+const SAVE_ERROR_TOAST_GROUP = "scheduler-save-error";
 const NOTIFICATION_DURATION = {
   success: 3,
   info: 3,
@@ -636,21 +640,22 @@ const schedulerStoreModel = {
   },
 
   async saveTask() {
-    if (!this.editingTask.name?.trim() || !this.editingTask.prompt?.trim()) {
+    const draft = this.editingTask;
+    if (!draft.name?.trim() || !draft.prompt?.trim()) {
       window.alert("Task name and prompt are required");
       return;
     }
 
-    if (!TASK_TYPES.includes(this.editingTask.type)) {
+    if (!TASK_TYPES.includes(draft.type)) {
       window.alert("Invalid task type");
       return;
     }
 
-    if (this.editingTask.type === "adhoc" && !this.editingTask.token) {
-      this.editingTask.token = this.generateRandomToken();
+    if (draft.type === "adhoc" && !draft.token) {
+      draft.token = this.generateRandomToken();
     }
 
-    const payload = buildPayloadFromEditingTask(this.editingTask, {
+    const payload = buildPayloadFromEditingTask(draft, {
       isCreating: this.isCreating,
     });
 
@@ -680,7 +685,17 @@ const schedulerStoreModel = {
         await this.fetchTasks({ manual: true });
       }
     } catch (error) {
-      this.notifyError(`Failed to save task: ${error.message}`);
+      if (this.editingTask === draft) {
+        const message = error.message
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;");
+        void toastFrontendNotice("error", message, "Failed to save task", {
+          displayTime: NOTIFICATION_DURATION.error,
+          frontendOnly: true,
+          group: SAVE_ERROR_TOAST_GROUP,
+        });
+      }
       return;
     }
     this.cancelEdit();
@@ -767,6 +782,8 @@ const schedulerStoreModel = {
 
   resetEditingTask() {
     this.editingTask = defaultEditingTask();
+    const saveErrorToast = notificationsStore.toastStack.find((toast) => toast.group === SAVE_ERROR_TOAST_GROUP);
+    if (saveErrorToast) notificationsStore.removeFromToastStack(saveErrorToast.toastId);
     this.promptField = "prompt";
     this.selectedProjectSlug = "";
   },
