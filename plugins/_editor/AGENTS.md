@@ -15,6 +15,7 @@
 ## Local Contracts
 
 - This always-enabled plugin is the sole file-editing UI; Files Edit and New file route here. The retired `modals/file-editor` UI is removed.
+- Keep the ACE instance raw (`__v_skip`). The shared command bar embeds `$store.editor` in `x-data`, and Alpine walks data objects without cycle detection, so a reactive ACE graph overflows the stack at mount.
 - Ctrl+F in source mode belongs to ACE; the preview search handles only preview mode and closes when returning to source.
 - Source mode uses ACE line numbers and its bundled filename-to-language mapping; JSONL uses JSON highlighting. Preview and formatting controls remain available only for Markdown/plain text.
 - Render Markdown preview only while a previewable document is in preview mode; hidden preview bindings must not parse source text.

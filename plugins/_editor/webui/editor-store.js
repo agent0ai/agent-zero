@@ -1232,6 +1232,8 @@ const model = {
       this.onSourceInput();
     };
     editor.session.on("change", this._sourceEditorChangeHandler);
+    // Ace's object graph is cyclic: keep it raw so Alpine neither proxies it nor walks it in x-data.
+    Object.defineProperty(editor, "__v_skip", { value: true });
     this.sourceEditor = editor;
     this.aceUnavailable = false;
     globalThis.ace.config.loadModule("ace/ext/modelist", () => this.updateSourceEditorMode());
