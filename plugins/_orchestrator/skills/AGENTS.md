@@ -7,13 +7,13 @@
 
 ## Ownership
 
-- Owns skill folders under `skills/`, currently `orchestrator/`.
+- Owns skill folders under `skills/`, currently `orchestrator/`, including its `scripts/a0_harness.py` helper.
 - Does not own Python adapter code, settings UI, or credential storage.
 
 ## Local Contracts
 
 - Skills use Agent Zero's `code_execution_tool` for both sandbox and connected-host execution. Select `destination: host` for the connected machine.
-- Skill instructions plus their local reference files must be self-contained enough for the agent to run install checks, login/setup, smoke prompts, real tasks, and verification.
+- Skill instructions plus their local reference files must be self-contained enough for the agent to run install checks, login/setup, smoke prompts, real tasks, and verification. Claude Code is the exception: the agent never installs it or signs in, and delegates through the helper.
 - Generic orchestration belongs in `SKILL.md`; per-agent details belong in the nearest `references/` file.
 - Non-A0 agents first choose host-vs-container execution. Unknown preferences must be asked once and saved with memory when available.
 - Host-machine agents use A0 CLI remote execution; container agents use the human-in-the-loop setup loop.

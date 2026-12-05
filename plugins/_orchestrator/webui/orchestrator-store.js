@@ -52,9 +52,11 @@ export const store = createStore("orchestratorStore", {
       cfg.bypass_sandbox = true;
     }
     if (agent.id === "claude") {
-      if (!cfg.permission_mode) cfg.permission_mode = "bypassPermissions";
-      if (!cfg.allowed_tools) cfg.allowed_tools = "Bash,Read,Edit";
-      if (cfg.bare === undefined) cfg.bare = false;
+      if (!cfg.auth_mode) cfg.auth_mode = "subscription";
+      if (!cfg.max_concurrency) cfg.max_concurrency = 1;
+      if (cfg.allow_unattended === undefined) cfg.allow_unattended = false;
+      if (cfg.permission_mode === undefined) cfg.permission_mode = "acceptEdits";
+      if (cfg.allowed_tools === undefined) cfg.allowed_tools = "";
     }
     if (agent.id === "cursor") {
       if (!cfg.binary) cfg.binary = "agent";

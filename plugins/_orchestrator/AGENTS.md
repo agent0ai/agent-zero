@@ -14,9 +14,15 @@
 ## Local Contracts
 
 - Plugin imports must use `plugins._orchestrator...`.
-- The plugin must remain toolless: no `tools/terminal_agent.py`, no subprocess runner, and no `agent.system.tool.terminal_agent.md` prompt.
+- The plugin must remain toolless: no `tools/terminal_agent.py`, no framework-side subprocess runner, and no `agent.system.tool.terminal_agent.md` prompt.
+- `skills/orchestrator/scripts/a0_harness.py` is the one exception to "no runner": a standalone, standard-library script the agent copies into its shell workspace and runs there. The framework never imports or executes it.
+- Claude Code is delegated to as an official harness under the user's own login. For that path the plugin, its skill and the helper must never: sign in or start a login flow; open, copy, delete or report a credential store or token variable; send a request to a model vendor; set a client name or header borrowed from another product; switch, pool or rotate accounts; or move the user between subscription and API-key billing. Claude Code's sign-in state comes only from `claude auth status`.
+- Claude Code defaults stay conservative: `auth_mode: subscription`, `max_concurrency: 1`, `allow_unattended: false`, and a permission mode that does not skip permissions. Skipping permissions is an explicit user choice in settings.
+- Changes to the user's `~/.claude/settings.json` (the status line collector) are opt-in: the helper prints the exact change, writes only with `--yes`, and uninstall restores the previous value.
+- `helpers/usage.py` turns the collector's snapshot at `usr/.a0-harness/usage/claude-code.json` into Welcome account-card rows. It is a cached reading labelled as reported by Claude Code, hidden in `api_key` mode, and reduced to "no reading" when a connected Launcher gateway has host code execution off.
+- The other adapters keep their existing setup and login guidance until their vendors' terms are reviewed; do not copy the Claude Code helper path to them without that review.
 - External agents are orchestrated through the ordinary Agent Zero shell/code execution tool after the `orchestrator` skill is loaded.
-- Adapters report installation, binary resolution, auth state, safe disconnect capability, and optional device-login capability. They do not build or run task commands.
+- Adapters report installation, binary resolution, auth state, safe disconnect capability, and optional device-login capability. They do not build or run task commands. The Claude Code adapter offers no disconnect; signing out is the user's own `claude auth logout`.
 - Settings UI is for status and command defaults. It must not offer generic install buttons; install/login belongs to the skill-guided human-in-the-loop shell workflow.
 - Credentials must never be hardcoded or printed. Plugin-owned state belongs under `data/<adapter>/` and external CLI state stays in the CLI's own home/config paths.
 - Agent Zero headless is the first adapter. Its setup flow is the exception: ask whether to use this same Agent Zero instance or another/spun-up instance when the target is not specified.
@@ -35,6 +41,10 @@
 - Framework-runtime adapter self-check:
   ```bash
   docker exec 8dc967046cda bash -lc 'cd /a0 && python plugins/_orchestrator/tests/test_status_adapters.py'
+  ```
+- Helper contract checks (fake harness binary, no network, any Python 3.9+):
+  ```bash
+  python plugins/_orchestrator/tests/test_a0_harness.py
   ```
 - Frontend syntax check when editing WebUI JavaScript:
   ```bash

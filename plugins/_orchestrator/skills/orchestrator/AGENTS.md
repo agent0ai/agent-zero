@@ -14,17 +14,19 @@
 
 ## Local Contracts
 
-- Front matter must allow `code_execution_tool` and `memory`.
+- Front matter must allow `code_execution_tool`, `text_editor`, and `memory`.
+- `SKILL.md` opens with `## Account Rules` before any other section: no sign-in by the agent, no credential access, no direct vendor requests, one account with no retry elsewhere after a limit, whole-task delegation, and the helper for every Claude Code run.
+- `scripts/a0_harness.py` is a single standard-library file with JSON-lines stdout. Harness specifics live in its adapter class and the `HARNESSES` table; adding a harness must not change preflight, environment, slot, or stream handling. Bump its `VERSION` and the version stated in `references/claude.md` together.
+- The helper removes model-provider API keys from the harness environment in subscription mode, refuses to run when the harness reports a billing mode other than the selected one, prints the exact command it runs, caps concurrent runs with lock files, and on a rejected usage limit stops without retrying.
 - The body must explicitly state that no `terminal_agent` tool exists.
 - The setup flow must ask or recall host-vs-container preference for each coding agent before running non-A0 adapters.
 - The host flow must use A0 CLI `code_execution_tool` with `destination: host`; the container flow must check install, install only the requested CLI if missing, probe version/help, run a smoke prompt, handle auth/setup with the user, then retry before the real task.
 - Agent-specific commands, auth quirks, install hints, and smoke prompts belong in the matching `references/<agent>.md` file.
 - `SKILL.md` must tell agents to read only the relevant reference file before acting.
-- Claude Code reference guidance must avoid plain `claude` and bare `claude auth login` until the user chooses `--claudeai`, `--console`, `--sso`, or external API-key auth.
-- Claude Code API-key auth must source Agent Zero secrets from `/a0/usr/.env`, not from the workdir.
+- Claude Code reference guidance must never have the agent install, update, or sign in to Claude Code, and must route preflight failures to the user as instructions.
+- Claude Code API-key auth is used only when the plugin config selects it; container runs source Agent Zero secrets from `/a0/usr/.env`, not from the workdir.
 - Gemini CLI container runs must use `§§secret(GEMINI_API_KEY)` when that key is in Agent Zero secrets; do not assume it is exported from `/a0/usr/.env`.
-- If a full-screen Claude Code TUI is already open, the Claude reference must reset the terminal session instead of sending Enter or `/login`.
-- Root shells must not use Claude Code `bypassPermissions`; non-root shells may use it as the default non-interactive mode.
+- Claude Code runs use the configured permission mode and never raise it on the agent's own judgment.
 - Long-running commands should stay in a shell session and be polled there.
 - Computer Use must not be used to drive coding-agent terminals or TUIs.
 

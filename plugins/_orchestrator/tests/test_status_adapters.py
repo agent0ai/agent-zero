@@ -67,9 +67,49 @@ def test_tool_runner_files_are_removed():
     ).exists()
 
 
-def test_claude_defaults_skip_permissions():
+def test_claude_defaults_protect_the_account():
     config_text = (Path(__file__).resolve().parents[1] / "default_config.yaml").read_text()
-    assert "permission_mode: bypassPermissions" in config_text
+    claude_block = config_text.split("claude:")[1].split("cursor:")[0]
+    assert "auth_mode: subscription" in claude_block
+    assert "max_concurrency: 1" in claude_block
+    assert "allow_unattended: false" in claude_block
+    assert "bypassPermissions" not in claude_block
+
+
+def test_claude_adapter_asks_the_harness_and_cannot_disconnect():
+    from plugins._orchestrator.helpers.adapters.claude import ClaudeCodeAdapter
+
+    adapter = ClaudeCodeAdapter()
+    assert not adapter.can_disconnect()
+    status = adapter.auth_status({"binary": "missing-claude-binary"})
+    assert status == {"connected": False, "mode": "", "auth_path": ""}
+
+
+def test_usage_rows_follow_the_display_rules():
+    from plugins._orchestrator.helpers.usage import HAS_RESET, NO_READING, usage_rows
+
+    now = 1_000_000
+    assert usage_rows(None, now) == [
+        {"key": "claude-code", "title": "Claude Code usage", "message": NO_READING}
+    ]
+    snapshot = {
+        "captured_at": now - 600,
+        "windows": {
+            "five_hour": {"used_percentage": 23.5, "resets_at": now + 3600},
+            "seven_day": {"used_percentage": 41.2, "resets_at": now - 1},
+        },
+    }
+    five_hour, seven_day = usage_rows(snapshot, now)
+    assert five_hour["remaining_percent"] == 76 and five_hour["reset_at"] == now + 3600
+    assert five_hour["detail"] == "Reported by Claude Code, as of 10m ago"
+    assert seven_day == {"key": "claude-code-seven_day", "title": "Claude Code 7-day", "message": HAS_RESET}
+
+    del snapshot["windows"]["seven_day"]
+    snapshot["captured_at"] = now - 25 * 3600
+    snapshot["windows"]["five_hour"]["resets_at"] = now + 60
+    five_hour, seven_day = usage_rows(snapshot, now)
+    assert five_hour["detail"].endswith("as of 25h ago · stale")
+    assert seven_day["message"] == NO_READING
 
 
 def test_grok_defaults_headless_automation():
@@ -202,20 +242,27 @@ def test_skill_documents_human_setup_loop_and_a0_exception():
     assert "codex login" in codex_text
     assert "--dangerously-bypass-approvals-and-sandbox" in codex_text
 
-    assert "claude auth login" in claude_text
-    assert "Do not start plain `claude`" in claude_text
     assert "Never start a full-screen CLI/TUI" in skill_text
-    assert "Reset that terminal session" in claude_text
-    assert "do not press Enter, do not send `/login`" in claude_text
-    assert "Do not redirect them to a Docker shell just to choose a menu option" in claude_text
-    assert "claude auth login --claudeai" in claude_text
-    assert "claude auth login --console" in claude_text
-    assert "claude auth login --sso" in claude_text
-    assert "Settings > External Services > Secrets Management" in claude_text
-    assert "/a0/usr/.env" in claude_text
-    assert "ANTHROPIC_API_KEY" in claude_text
-    assert "API_KEY_ANTHROPIC" in claude_text
-    assert "Do not run bare `claude auth login`" in claude_text
+
+    first_screen = skill_text.split("## Rules")[0]
+    assert "## Account Rules" in first_screen
+    assert "Never sign in for the user" in first_screen
+    assert "Never read, copy, print, move or delete a coding agent's credentials" in first_screen
+    assert "Never call a model vendor yourself" in first_screen
+    assert "Never switch, rotate or share accounts" in first_screen
+    assert "Use the `a0_harness.py` helper for every Claude Code delegation" in first_screen
+    assert "  - text_editor\n" in skill_text
+
+    assert "Never install or update Claude Code, and never sign in for the user" in claude_text
+    assert "Run `claude auth login` in their own terminal" in claude_text
+    assert "§§include(/a0/plugins/_orchestrator/skills/orchestrator/scripts/a0_harness.py)" in claude_text
+    assert "Never choose `api_key` yourself" in claude_text
+    assert "Do not retry, do not switch accounts or billing mode" in claude_text
+    assert "statusline-install --yes" in claude_text
+    assert "--dangerously-skip-permissions" not in claude_text
+    assert "npm install" not in claude_text
+    helper_text = (skill_root / "scripts" / "a0_harness.py").read_text()
+    assert "VERSION = 1\n" in helper_text and "version `1`" in claude_text
 
     assert "agent -p --output-format text" in cursor_text
     assert "agent -p --force --output-format text" in cursor_text
@@ -254,7 +301,9 @@ if __name__ == "__main__":
     test_registry_order_puts_a0_first()
     test_adapters_are_status_only()
     test_tool_runner_files_are_removed()
-    test_claude_defaults_skip_permissions()
+    test_claude_defaults_protect_the_account()
+    test_claude_adapter_asks_the_harness_and_cannot_disconnect()
+    test_usage_rows_follow_the_display_rules()
     test_cursor_defaults_headless_automation()
     test_cursor_detects_agent_zero_cursor_env_key()
     test_gemini_detects_supported_auth_sources()

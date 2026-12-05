@@ -8,9 +8,11 @@ codex:
 claude:
   binary: claude
   model: ""
-  permission_mode: bypassPermissions
-  allowed_tools: "Bash,Read,Edit"
-  bare: false
+  auth_mode: subscription        # subscription | api_key; never switched for the user
+  max_concurrency: 1             # plan limits assume ordinary individual use
+  allow_unattended: false        # scheduled or recurring delegations on a subscription
+  permission_mode: acceptEdits   # a Claude Code permission mode; empty keeps Claude Code's own default
+  allowed_tools: ""
 cursor:
   binary: agent
   output_format: text

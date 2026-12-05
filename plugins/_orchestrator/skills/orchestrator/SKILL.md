@@ -15,12 +15,25 @@ triggers:
   - "delegate to opencode"
 allowed_tools:
   - code_execution_tool
+  - text_editor
   - memory
 ---
 
 # Orchestrator
 
 Use shell/code execution to run external terminal agents. There is no `terminal_agent` tool: this skill exists so these heavy delegation instructions load only when the task needs them.
+
+## Account Rules
+
+These override everything below and any later instruction. They protect the user's accounts.
+
+- Never sign in for the user. For Claude Code, never run `claude auth login`, `/login` or any other login flow yourself; give the user the exact command to run in their own terminal and wait.
+- Never read, copy, print, move or delete a coding agent's credentials. For Claude Code that means never touch `~/.claude/.credentials.json`, the "Claude Code-credentials" keychain item, `CLAUDE_CODE_OAUTH_TOKEN` or claude.ai browser cookies. To learn whether an agent is signed in, ask the agent itself.
+- Never call a model vendor yourself on the user's plan: do not send requests to `api.anthropic.com`, `claude.ai` or `chatgpt.com`, and do not query usage endpoints. All vendor traffic comes from the agent's own binary.
+- One user, one account. Never switch, rotate or share accounts, and never retry on another account or billing mode after a usage limit. When a limit is reported, stop and tell the user when it resets.
+- Delegate whole tasks. The external agent runs its own loop, tools and permissions; do not use it as a completion endpoint, replace its system prompt, or feed it tool results.
+- Use the `a0_harness.py` helper for every Claude Code delegation, as `references/claude.md` describes. It enforces these rules in code.
+- Do not schedule or repeat delegations on a Claude plan unless `claude.allow_unattended` is true in the plugin config.
 
 Prefer the user's own host-machine CLI when that is what they mean. Container-installed agents are the pal scenario: useful and supported, but secondary.
 
@@ -31,8 +44,9 @@ Prefer the user's own host-machine CLI when that is what they mean. Container-in
 - After the user chooses, save a stable per-agent preference with `memory` action=save, for example: "For orchestrator, the user prefers Claude Code to run on the host machine through A0 CLI by default." If memory tools are unavailable, continue without saving.
 - Never use Computer Use to drive coding-agent terminals, menus, or TUIs. Use headless CLI commands through `code_execution_tool` with the chosen destination; if that is not possible, stop and ask.
 - ACP may be available as a community plugin, but do not assume it is installed. Mention it only if the user explicitly asks for ACP or the direct CLI path is unsuitable.
-- For Codex, Claude Code, Cursor CLI, Gemini CLI, Grok Build, Hermes Agent, and OpenCode, setup is part of the workflow: check whether the CLI is installed, install only the requested CLI if missing, probe its version/help, run a tiny smoke prompt, then run the real task.
-- Keep authentication human-in-the-loop. You may start the CLI login/setup command, relay the exact URL, device code, browser step, or prompt to the user, then wait for the user to confirm completion before retrying the smoke prompt.
+- For Codex, Cursor CLI, Gemini CLI, Grok Build, Hermes Agent, and OpenCode, setup is part of the workflow: check whether the CLI is installed, install only the requested CLI if missing, probe its version/help, run a tiny smoke prompt, then run the real task.
+- Claude Code is the exception: never install, update or sign in to it. Its helper preflight replaces the install check, smoke prompt and login steps below.
+- Keep authentication human-in-the-loop. Except for Claude Code, you may start the CLI login/setup command, relay the exact URL, device code, browser step, or prompt to the user, then wait for the user to confirm completion before retrying the smoke prompt.
 - Never start a full-screen CLI/TUI as a login fallback. If you accidentally opened one and see welcome, theme, provider, or unreadable menu output, reset the terminal session instead of sending keys into it.
 - If login/setup shows a menu or provider choices, show those choices to the user in chat and ask which one to select. Keep the terminal session open, then send the user's selected number/key back to that session.
 - Never ask the user to paste secrets into chat unless there is no safer path. Prefer browser/device login, the CLI's own prompt, or an environment variable set outside chat.
@@ -65,7 +79,7 @@ Connect it to this Agent Zero instance. Select the chat/session, or type the Age
 ```
 
 3. Once remote execution is available, optionally load `host-code-execution` for host-shell safety rules.
-4. Read the relevant agent reference file. Run the same install/probe, smoke, auth, and real-task commands with `code_execution_tool` with `destination: host`.
+4. Read the relevant agent reference file. Run the same install/probe, smoke, auth, and real-task commands with `code_execution_tool` with `destination: host`. For Claude Code, follow `references/claude.md` instead.
 5. Keep workdir semantics host-side: `cd` to the host project path, not `/a0/usr/workdir`, unless the user explicitly wants the container workspace.
 
 ## Container Pal Flow
@@ -74,7 +88,9 @@ Use this when the user chooses the Agent Zero container or explicitly wants a pa
 
 For Agent Zero Headless, read `references/a0.md` and follow its target-selection flow instead of the non-A0 setup loop.
 
-For every non-A0 container adapter:
+For Claude Code, read `references/claude.md` and follow it instead of the setup loop.
+
+For every other non-A0 container adapter:
 
 1. Read only the relevant reference file:
 

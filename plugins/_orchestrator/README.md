@@ -3,6 +3,20 @@
 Load-on-demand guidance for orchestrating external **terminal coding agents**
 from Agent Zero without keeping a large delegation tool in every agent prompt.
 
+## Quick Start
+
+There is nothing to click. Ask Agent Zero in chat, naming the coding agent:
+
+- "Use my local Claude Code to refactor the parser in ~/code/app and run its tests."
+- "Consult Codex CLI on this migration plan before writing any code."
+- "Ask Claude Code and Codex for a second opinion on this diff, then compare their answers."
+
+Agent Zero loads the `orchestrator` skill, asks once whether to use the agent
+on your computer or one inside its container, hands over a self-contained
+brief, and reviews the result before reporting back. For your own computer,
+open the Instance in A0 Launcher with Host access and Code execution on, or
+connect A0 CLI and press `F4`.
+
 The plugin provides:
 
 - an `orchestrator` skill that tells Agent Zero how to use external CLIs
@@ -28,7 +42,7 @@ Docker runtime.
 | --- | --- | --- |
 | Agent Zero (headless) | `a0` | Instance `/login` session; `A0_USERNAME`/`A0_PASSWORD` in the shell for protected hosts |
 | OpenAI Codex | `codex` | ChatGPT device login from settings or external CLI login |
-| Claude Code | `claude` | External `claude` login or `ANTHROPIC_API_KEY` |
+| Claude Code | `claude` | Your own `claude auth login`; Agent Zero never signs in for you |
 | Cursor CLI | `agent` | `CURSOR_API_KEY`, `NO_OPEN_BROWSER=1 agent login`, or cached Cursor login |
 | Gemini CLI | `gemini` | Cached Google login, `GEMINI_API_KEY`, or Vertex AI credentials |
 | Grok Build | `grok` | `XAI_API_KEY`, `grok login --device-auth`, or cached Grok login |
@@ -86,29 +100,67 @@ cd "$WORKDIR"
 codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox "$TASK"
 ```
 
-Claude Code defaults to skip permissions for non-interactive runs:
+## Claude Code
+
+Claude Code is delegated to as an official harness: Agent Zero starts your own
+installed, unmodified `claude` binary in its documented headless mode and
+reads its events. Claude Code keeps the agent loop, its tools and permissions,
+its login and its billing. Agent Zero decides what to delegate and reviews the
+answer.
+
+The skill runs it through a small helper, `a0_harness.py`, which the agent
+copies into `.a0-harness/` in the workspace:
 
 ```bash
-cd "$WORKDIR"
-if [ "$(id -u)" -eq 0 ]; then
-  claude -p "$TASK" --output-format json
-else
-  claude -p "$TASK" --output-format json --permission-mode bypassPermissions --allowedTools Bash,Read,Edit
-fi
+python3 .a0-harness/a0_harness.py preflight
+python3 .a0-harness/a0_harness.py run --workdir "$WORKDIR" --task-file task.md
 ```
 
-When Claude Code is not authenticated, use `claude auth login` for the
-human-in-the-loop login step. Do not start plain `claude`; that opens the
-first-run TUI and can trap the agent in theme/provider menus.
-Ask the user to choose the auth mode first: Claude subscription
-(`--claudeai`), Anthropic Console/API billing (`--console`), SSO (`--sso`), or
-an externally set `ANTHROPIC_API_KEY`. In Agent Zero, the user can add that
-key from **Settings > External Services > Secrets Management**; the runtime
-file is `/a0/usr/.env`, not the workdir `.env`.
-If a plain `claude` TUI is already open, reset the terminal session instead of
-sending Enter or `/login`, then use one of the explicit auth commands.
+The helper prints the exact `claude` command it runs and writes JSON lines on
+stdout. In code, not just in instructions, it:
 
-If a non-A0 CLI is missing or asks for login/browser confirmation, Agent Zero
+- removes every model-provider API key from Claude Code's environment in
+  subscription mode, so your plan is billed rather than an API account;
+- refuses to run when Claude Code reports a billing mode other than the one
+  you selected, so you are never moved between plan and API billing silently;
+- allows one delegation at a time by default;
+- stops on a rejected usage limit, reports the reset time, and never retries.
+
+What Agent Zero does not do: install or update Claude Code, sign in for you,
+open Claude Code's credential files or tokens, call Anthropic itself, or
+switch accounts. If Claude Code is signed out, you get the command to run
+(`claude auth login`) and Agent Zero waits. The helper cannot stop an agent
+with a shell from reading files, so credential protection ultimately relies on
+the skill's instructions; neither the Launcher gateway nor the container can
+deny those paths to the shell today.
+
+Settings > External Services > Orchestrator > Claude Code holds the billing
+mode (your Claude plan, or an Anthropic API key), the parallel-delegation
+limit, the unattended-runs opt-in, and the permission mode. The default
+permission mode is Claude Code's `acceptEdits`; skipping permissions is
+available but never the default. Extra usage and overage are controlled in
+your Claude account, not here.
+
+This design follows Anthropic's published rules for Claude Code as read in
+December 2026. It is not an approval from Anthropic.
+
+### Usage on the Welcome screen
+
+With your consent, the helper registers itself as Claude Code's status line
+command. Claude Code then hands it your 5-hour and 7-day plan usage, which the
+Welcome screen shows as remaining percentages with the time of the reading.
+
+- It is a cached reading reported by Claude Code, not a live meter and not an
+  official Anthropic figure.
+- It refreshes only while you have an interactive Claude Code session open;
+  headless delegations do not update it.
+- `statusline-install` shows the exact change to `~/.claude/settings.json`
+  and writes only with `--yes`. An existing status line keeps rendering.
+  `statusline-uninstall` restores the previous setting.
+- The rows are hidden in API-key mode, and show "no reading" when host code
+  execution is turned off in the Launcher.
+
+If another non-A0 CLI is missing or asks for login/browser confirmation, Agent Zero
 can install the requested CLI, start its setup/login command, relay the exact
 human step, wait for the user to confirm, then retry a smoke prompt before
 running the real task. If setup shows provider/menu choices, Agent Zero should
@@ -146,9 +198,11 @@ codex:
 claude:
   binary: claude
   model: ""
-  permission_mode: bypassPermissions
-  allowed_tools: "Bash,Read,Edit"
-  bare: false
+  auth_mode: subscription
+  max_concurrency: 1
+  allow_unattended: false
+  permission_mode: acceptEdits
+  allowed_tools: ""
 cursor:
   binary: agent
   output_format: text

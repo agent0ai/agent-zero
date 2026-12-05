@@ -31,9 +31,8 @@
   - Keep device-code OAuth compatible with the Agent Zero `_oauth` reference.
   - External disconnect may call `codex logout`; plugin-owned disconnect deletes only the plugin auth file.
 - Claude Code:
-  - Treat `ANTHROPIC_API_KEY` as environment auth.
-  - Detect the CLI credentials file but never read or return credential contents.
-  - Do not model the first-run TUI as a status API flow.
+  - Report sign-in state only from `claude auth status --json`; never stat, read or delete its credential stores and never inspect token variables.
+  - Offer no disconnect and no login. Return only the reported auth method, never account details.
 - Cursor CLI:
   - Treat `CURSOR_API_KEY` as environment auth.
   - Detect known files under `~/.cursor/` without returning secret contents.

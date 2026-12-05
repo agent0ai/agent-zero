@@ -12,7 +12,7 @@
 
 ## Local Contracts
 
-- Each reference must include when to use the agent, install/probe commands, auth/setup behavior, smoke command, and real-task command shape.
+- Each reference must include when to use the agent, install/probe commands, auth/setup behavior, smoke command, and real-task command shape. `claude.md` instead documents the helper: installing it, mapping settings to flags, preflight errors, reading the result, and the opt-in status line collector.
 - Generic rules such as no bare CLI fallback, no secrets in chat, explicit workdir, and smoke-before-real stay in parent `SKILL.md`.
 - Reference filenames must match adapter ids where possible.
 - When adding a reference, update the parent `SKILL.md` reference index, README adding-agent steps, and tests.

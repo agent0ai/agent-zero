@@ -18,7 +18,7 @@
 - Return JSON dictionaries with `ok` and enough context for the WebUI to show a useful error. Do not let adapter exceptions escape to the user as framework failures.
 - `status` may include `install_hint` for display/help only; it must not trigger installation.
 - Device-login endpoints must reject adapters that do not explicitly support device login.
-- `disconnect` may remove only known credential stores or invoke a known safe CLI logout. It must not delete broad home directories or provider config trees.
+- `disconnect` may remove only known credential stores or invoke a known safe CLI logout. It must not delete broad home directories or provider config trees, and it never applies to Claude Code.
 
 ## Work Guidance
 

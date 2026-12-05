@@ -422,17 +422,53 @@
 
                 <div class="ta-field" x-show="agent.id === 'claude'">
                   <div class="field-label">
+                    <div class="field-title">Billing</div>
+                    <div class="field-description">Claude Code signs in and bills by itself. Agent Zero never switches this for you; overage is controlled in your Claude account.</div>
+                  </div>
+                  <div class="field-control">
+                    <select x-model="config[agent.id].auth_mode">
+                      <option value="subscription">Your Claude plan</option>
+                      <option value="api_key">Anthropic API key</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="ta-field" x-show="agent.id === 'claude'">
+                  <div class="field-label">
+                    <div class="field-title">Parallel delegations</div>
+                    <div class="field-description">Plan limits assume ordinary individual use.</div>
+                  </div>
+                  <div class="field-control">
+                    <input type="number" min="1" max="8" x-model.number="config[agent.id].max_concurrency" />
+                  </div>
+                </div>
+
+                <div class="ta-field ta-field-toggle" x-show="agent.id === 'claude'">
+                  <div class="field-label">
+                    <div class="field-title">Unattended runs</div>
+                    <div class="field-description">Allow scheduled or recurring delegations on your Claude plan.</div>
+                  </div>
+                  <div class="field-control">
+                    <label class="toggle">
+                      <input type="checkbox" x-model="config[agent.id].allow_unattended" />
+                      <span class="toggler"></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="ta-field" x-show="agent.id === 'claude'">
+                  <div class="field-label">
                     <div class="field-title">Permission mode</div>
-                    <div class="field-description">Claude Code permission preset.</div>
+                    <div class="field-description">One of Claude Code's own permission modes.</div>
                   </div>
                   <div class="field-control">
                     <select x-model="config[agent.id].permission_mode">
-                      <option value="bypassPermissions">Skip permissions</option>
+                      <option value="">Claude Code default</option>
                       <option value="acceptEdits">Accept edits</option>
-                      <option value="default">Default</option>
                       <option value="plan">Plan</option>
                       <option value="auto">Auto</option>
                       <option value="dontAsk">Do not ask</option>
+                      <option value="bypassPermissions">Skip permissions</option>
                     </select>
                   </div>
                 </div>
@@ -440,23 +476,10 @@
                 <div class="ta-field" x-show="agent.id === 'claude'">
                   <div class="field-label">
                     <div class="field-title">Allowed tools</div>
-                    <div class="field-description">Passed to <code>--allowedTools</code>.</div>
+                    <div class="field-description">Passed to <code>--allowedTools</code>. Empty keeps your Claude Code settings.</div>
                   </div>
                   <div class="field-control">
-                    <input type="text" x-model.trim="config[agent.id].allowed_tools" placeholder="Bash,Read,Edit" spellcheck="false" />
-                  </div>
-                </div>
-
-                <div class="ta-field ta-field-toggle" x-show="agent.id === 'claude'">
-                  <div class="field-label">
-                    <div class="field-title">Bare mode</div>
-                    <div class="field-description">Skip local Claude Code project discovery.</div>
-                  </div>
-                  <div class="field-control">
-                    <label class="toggle">
-                      <input type="checkbox" x-model="config[agent.id].bare" />
-                      <span class="toggler"></span>
-                    </label>
+                    <input type="text" x-model.trim="config[agent.id].allowed_tools" placeholder="Read,Edit" spellcheck="false" />
                   </div>
                 </div>
 

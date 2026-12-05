@@ -36,6 +36,16 @@ class DiscoveryCardsExtension(Extension):
                 })
         return windows[:4]
 
+    def _claude_code_usage_windows(self) -> list[dict]:
+        if "_orchestrator" not in plugins.get_enabled_plugins(None):
+            return []
+        try:
+            from plugins._orchestrator.helpers.usage import claude_usage_windows
+
+            return claude_usage_windows()
+        except Exception:
+            return []
+
     def _oauth_account_chips(self, summary: dict) -> list[dict]:
         accounts = summary.get("oauth_accounts") if isinstance(summary, dict) else {}
         if not isinstance(accounts, dict):
@@ -148,7 +158,7 @@ class DiscoveryCardsExtension(Extension):
             "show_in_onboarding": True,
             "account_chips": self._oauth_account_chips(oauth_summary),
         }
-        usage_windows = self._oauth_usage_windows(oauth_summary)
+        usage_windows = self._oauth_usage_windows(oauth_summary) + self._claude_code_usage_windows()
         if usage_windows:
             oauth_card["usage_windows"] = usage_windows
         banners.append(oauth_card)

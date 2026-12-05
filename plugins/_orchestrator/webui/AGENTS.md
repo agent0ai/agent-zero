@@ -19,6 +19,7 @@
 - Summary cards do not render connected/needs-login/not-installed pills; detailed auth state belongs inside the expanded card.
 - Only show `Connect` for adapters with `supports_device_login`; currently that is Codex.
 - Only show `Disconnect` when the API says `can_disconnect`.
+- The Claude Code panel shows the billing mode, the parallel-delegation limit with its "ordinary individual use" note, the unattended-runs opt-in, and Claude Code's own permission modes with the non-skipping default first.
 - Never render secret values. Auth text may show source type or credential path only when it is safe and already adapter-provided.
 
 ## Work Guidance
