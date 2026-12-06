@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import threading
 from pathlib import Path
@@ -23,125 +22,117 @@ def _git(path: Path, *args: str) -> str:
     return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
 
 
-def test_project_git_connect_preserves_files_and_only_sets_local_origin(monkeypatch, tmp_path):
+def _commit_notes(path: Path, content: str) -> None:
+    (path / "notes.md").write_text(content, encoding="utf-8")
+    _git(path, "add", "notes.md")
+    _git(path, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", content)
+
+
+def _serve(monkeypatch, tmp_path: Path, *branches: str, empty: bool = False) -> str:
+    """Serve a local remote at an HTTPS URL: one commit on main, plus `branches`."""
+    remote = tmp_path / "remote"
+    _git(tmp_path, "init", "-q", "-b", "main", str(remote))
+    if not empty:
+        _commit_notes(remote, "first")
+    for branch in branches:
+        _git(remote, "branch", branch)
+    url = "https://example.test/team/demo.git"
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{remote}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", url)
+    return url
+
+
+def test_project_git_connect_clones_into_project_and_keeps_its_files(monkeypatch, tmp_path):
     _prepare_project_tree(monkeypatch, tmp_path)
-    _git(tmp_path, "init", "--quiet")
     template = tmp_path / "git-template"
     template.mkdir()
     (template / "template-marker").touch()
     monkeypatch.setenv("GIT_TEMPLATE_DIR", str(template))
+    url = _serve(monkeypatch, tmp_path, "shared")
+    projects.create_project("demo", {"title": "Demo", "instructions": "Keep notes short."})
+    path = Path(projects.get_project_folder("demo"))
+    (path / "draft.md").write_text("My work", encoding="utf-8")
+
+    status = projects.connect_project_git("demo", url)
+
+    assert status == projects.load_edit_project_data("demo")["git_status"]
+    assert status["remote_url"] == _git(path, "config", "remote.origin.url") == url
+    assert status["current_branch"] == "main"
+    assert status["last_commit"]["message"] == "first"
+    assert status["untracked_count"] == 1
+    assert [branch["name"] for branch in status["branches"]] == ["main", "origin/shared"]
+    assert (path / "notes.md").read_text(encoding="utf-8") == "first"
+    assert (path / "draft.md").read_text(encoding="utf-8") == "My work"
+    assert projects.load_basic_project_data("demo")["instructions"] == "Keep notes short."
+    assert projects.build_system_prompt_vars("demo")["project_git_url"] == url
+    assert _git(path, "check-ignore", ".a0proj/project.json") == ".a0proj/project.json"
+    assert not (path / ".git" / "template-marker").exists()
+    assert sorted(item.name for item in path.iterdir()) == [".a0proj", ".git", "draft.md", "notes.md"]
+
+
+def test_project_git_connect_clones_empty_repository_without_touching_files(monkeypatch, tmp_path):
+    _prepare_project_tree(monkeypatch, tmp_path)
+    url = _serve(monkeypatch, tmp_path, empty=True)
     projects.create_project("demo", {"title": "Demo"})
     path = Path(projects.get_project_folder("demo"))
     (path / "draft.md").write_text("My work", encoding="utf-8")
-    header = path / ".a0proj" / "project.json"
-    saved_settings = header.read_bytes()
-    url = "https://example.test/team/demo.git"
 
     status = projects.connect_project_git("demo", url)
 
-    assert status == projects.load_edit_project_data("demo")["git_status"]
-    assert status["remote_url"] == url
-    assert status["current_branch"] == _git(path, "branch", "--show-current")
-    assert status["untracked_count"] == 1
+    assert status["is_git_repo"] and status["remote_url"] == url
     assert status["last_commit"] is None
-    assert projects.build_system_prompt_vars("demo")["project_git_url"] == ""
-    assert _git(path, "remote", "get-url", "origin") == url
-    assert _git(path, "ls-files") == ""
-    assert _git(path, "check-ignore", ".a0proj/project.json") == ".a0proj/project.json"
-    assert not (path / ".git" / "template-marker").exists()
-    assert _git(tmp_path, "remote") == ""
-    assert header.read_bytes() == saved_settings
+    assert status["untracked_count"] == 1
     assert (path / "draft.md").read_text(encoding="utf-8") == "My work"
 
-    _git(path, "add", "draft.md")
-    status = projects.connect_project_git("demo", url)
-    assert status["untracked_count"] == 0
-    assert status["is_dirty"]
 
-
-def test_project_git_connect_preserves_existing_history_and_origin(monkeypatch, tmp_path):
+def test_project_git_connect_leaves_project_alone_when_files_collide(monkeypatch, tmp_path):
     _prepare_project_tree(monkeypatch, tmp_path)
-    saved_url = "https://example.test/team/saved.git"
-    projects.create_project("demo", {"title": "Demo", "git_url": saved_url})
-    path = Path(projects.get_project_folder("demo"))
-    _git(path, "init", "--quiet")
-    (path / "?? tracked.txt").write_text("My work", encoding="utf-8")
-    _git(path, "add", "--", "?? tracked.txt")
-    _git(path, "-c", "user.name=Tester", "-c", "user.email=test@example.test", "commit", "-m", "Initial")
-    head = _git(path, "rev-parse", "HEAD")
-    exclude = path / ".git" / "info" / "exclude"
-    exclude.parent.mkdir(exist_ok=True)
-    exclude.write_text("/scratch\n", encoding="utf-8")
-    url = "git@example.test:team/demo.git"
-
-    status = projects.connect_project_git("demo", url)
-    assert status["last_commit"]["hash"] == head[:7]
-    assert projects.connect_project_git("demo", url) == status
-    with pytest.raises(ValueError, match="already has a Git origin"):
-        projects.connect_project_git("demo", "https://example.test/team/other.git")
-
-    assert _git(path, "remote", "get-url", "origin") == url
-    assert projects.build_system_prompt_vars("demo")["project_git_url"] == saved_url
-    assert _git(path, "rev-parse", "HEAD") == head
-    assert exclude.read_text(encoding="utf-8") == "/scratch\n"
-
-    _git(path, "add", "-f", ".a0proj/project.json")
-    assert not projects.connect_project_git("demo", url)["is_dirty"]
-
-    _git(path, "mv", "--", "?? tracked.txt", "renamed.txt")
-    (path / ".a0proj-draft\nnotes.txt").write_text("Notes", encoding="utf-8")
-    status = projects.connect_project_git("demo", url)
-    assert status["is_dirty"]
-    assert status["untracked_count"] == 1
-
-
-@pytest.mark.parametrize("initialized", [False, True], ids=["fresh", "existing"])
-def test_project_git_connect_publishes_one_origin_when_requests_race(monkeypatch, tmp_path, initialized):
-    _prepare_project_tree(monkeypatch, tmp_path)
+    url = _serve(monkeypatch, tmp_path)
     projects.create_project("demo", {"title": "Demo"})
     path = Path(projects.get_project_folder("demo"))
-    if initialized:
-        _git(path, "init", "--quiet")
-    ready = threading.Barrier(2)
+    (path / "notes.md").write_text("My notes", encoding="utf-8")
 
-    def connect(url):
-        ready.wait(timeout=5)
-        try:
-            return projects.connect_project_git("demo", url)["remote_url"]
-        except ValueError as error:
-            assert "already has a Git origin" in str(error)
-            return None
+    with pytest.raises(ValueError, match="same names"):
+        projects.connect_project_git("demo", url)
 
-    urls = ("https://example.test/team/one.git", "https://example.test/team/two.git")
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(connect, urls))
-
-    origin = _git(path, "remote", "get-url", "origin")
-    assert origin in urls
-    assert set(results) == {origin, None}
+    assert (path / "notes.md").read_text(encoding="utf-8") == "My notes"
+    assert sorted(item.name for item in path.iterdir()) == [".a0proj", "notes.md"]
 
 
-def test_project_git_connect_reports_origin_when_worktree_status_fails(monkeypatch, tmp_path):
+def test_project_git_connect_refuses_existing_repositories(monkeypatch, tmp_path):
     _prepare_project_tree(monkeypatch, tmp_path)
+    url = _serve(monkeypatch, tmp_path)
     projects.create_project("demo", {"title": "Demo"})
     path = Path(projects.get_project_folder("demo"))
     _git(path, "init", "--quiet")
+
+    with pytest.raises(ValueError, match="already has a Git repository"):
+        projects.connect_project_git("demo", url)
+    assert _git(path, "remote") == ""
+
+
+def test_project_git_status_reports_origin_when_worktree_status_fails(monkeypatch, tmp_path):
+    _prepare_project_tree(monkeypatch, tmp_path)
+    projects.create_project("demo", {"title": "Demo"})
+    path = Path(projects.get_project_folder("demo"))
+    url = "https://example.test/team/demo.git"
+    _git(path, "init", "--quiet")
+    _git(path, "remote", "add", "origin", url)
     _git(path, "-c", "user.name=Tester", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "Initial")
     (path / ".git" / "index").write_bytes(b"invalid index")
-    url = "https://example.test/team/demo.git"
 
-    status = projects.connect_project_git("demo", url)
+    status = projects.load_edit_project_data("demo")["git_status"]
 
-    assert status == projects.load_edit_project_data("demo")["git_status"]
     assert status["is_git_repo"]
-    assert status["remote_url"] == _git(path, "remote", "get-url", "origin") == url
+    assert status["remote_url"] == url
     assert status["last_commit"]["message"] == "Initial"
     assert status["error"] == "Git status unavailable."
     assert "is_dirty" not in status
 
 
 @pytest.mark.parametrize("url", ["", "file:///tmp/repo", "../repo", "ext::tool", "https://token@example.test/demo.git", "ssh://user:token@example.test/demo.git"])
-def test_project_git_connect_rejects_unsupported_urls_before_initialization(monkeypatch, tmp_path, url):
+def test_project_git_connect_rejects_unsupported_urls(monkeypatch, tmp_path, url):
     _prepare_project_tree(monkeypatch, tmp_path)
     projects.create_project("demo", {"title": "Demo"})
     with pytest.raises(ValueError, match="Git URL"):
@@ -161,7 +152,7 @@ def test_project_git_connect_rejects_linked_project_folders_and_git_metadata(mon
         projects.connect_project_git("../demo", url)
     _git(tmp_path, "init", "--quiet")
     (path / ".git").write_text(f"gitdir: {tmp_path / '.git'}\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="inside the project folder"):
+    with pytest.raises(ValueError, match="already has a Git repository"):
         projects.connect_project_git("demo", url)
     assert _git(tmp_path, "remote") == ""
 
@@ -180,40 +171,30 @@ def test_repo_web_url_maps_remotes_to_browser_addresses(remote, web):
     assert git.repo_web_url(remote) == web
 
 
-def _commit_notes(path: Path, content: str) -> None:
-    (path / "notes.md").write_text(content, encoding="utf-8")
-    _git(path, "add", "notes.md")
-    _git(path, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", content)
-
-
-def _branch_project(monkeypatch, tmp_path: Path) -> tuple[Path, str]:
-    """A project on its first branch with `feature`, `busy` in a second worktree, and `origin/shared`."""
+def _branch_project(monkeypatch, tmp_path: Path) -> Path:
+    """A cloned project on main with local `feature`, `busy` in a second worktree, and remote-only `shared`."""
     _prepare_project_tree(monkeypatch, tmp_path)
+    url = _serve(monkeypatch, tmp_path, "shared")
     projects.create_project("demo", {"title": "Demo"})
+    projects.connect_project_git("demo", url)
     path = Path(projects.get_project_folder("demo"))
-    projects.connect_project_git("demo", "git@github.com:team/demo.git")
-    start = _git(path, "branch", "--show-current")
-    _commit_notes(path, "first")
     _git(path, "switch", "-qc", "feature")
     _commit_notes(path, "feature")
-    _git(path, "switch", "-q", start)
+    _git(path, "switch", "-q", "main")
     _git(path, "branch", "busy")
-    _git(path, "update-ref", "refs/remotes/origin/" + start, "HEAD")
-    _git(path, "update-ref", "refs/remotes/origin/shared", "HEAD")
-    _git(path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + start)
     _git(path, "worktree", "add", "-q", str(tmp_path / "demo-busy"), "busy")
-    return path, start
+    return path
 
 
 def test_project_git_status_lists_branches_worktrees_and_commit_link(monkeypatch, tmp_path):
-    path, start = _branch_project(monkeypatch, tmp_path)
+    path = _branch_project(monkeypatch, tmp_path)
 
     status = projects.load_edit_project_data("demo")["git_status"]
     targets = {branch["name"]: branch for branch in status["branches"]}
 
-    assert status["web_url"] == "https://github.com/team/demo"
-    assert status["last_commit"]["url"] == "https://github.com/team/demo/commit/" + _git(path, "rev-parse", "HEAD")
-    assert set(targets) == {start, "feature", "busy", "origin/shared"}
+    assert status["web_url"] == "https://example.test/team/demo"
+    assert status["last_commit"]["url"] == "https://example.test/team/demo/commit/" + _git(path, "rev-parse", "HEAD")
+    assert set(targets) == {"main", "feature", "busy", "origin/shared"}
     assert targets["busy"]["worktree"] == "demo-busy"
     assert targets["feature"]["worktree"] == ""
     assert targets["origin/shared"]["remote"]
@@ -221,7 +202,7 @@ def test_project_git_status_lists_branches_worktrees_and_commit_link(monkeypatch
 
 
 def test_project_git_branch_switch_refuses_busy_unknown_and_conflicting_targets(monkeypatch, tmp_path):
-    path, start = _branch_project(monkeypatch, tmp_path)
+    path = _branch_project(monkeypatch, tmp_path)
 
     with pytest.raises(ValueError, match="checked out in demo-busy"):
         projects.switch_project_git_branch("demo", "busy")
@@ -231,12 +212,12 @@ def test_project_git_branch_switch_refuses_busy_unknown_and_conflicting_targets(
     with pytest.raises(ValueError, match="Commit or stash"):
         projects.switch_project_git_branch("demo", "feature")
 
-    assert _git(path, "branch", "--show-current") == start
+    assert _git(path, "branch", "--show-current") == "main"
     assert (path / "notes.md").read_text(encoding="utf-8") == "draft"
 
 
 def test_project_git_branch_switch_tracks_remote_branches(monkeypatch, tmp_path):
-    path, _ = _branch_project(monkeypatch, tmp_path)
+    path = _branch_project(monkeypatch, tmp_path)
 
     assert projects.switch_project_git_branch("demo", "feature")["current_branch"] == "feature"
     status = projects.switch_project_git_branch("demo", "origin/shared")

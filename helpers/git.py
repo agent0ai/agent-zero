@@ -1,5 +1,5 @@
 from git import Git, Repo
-from git.exc import GitError, InvalidGitRepositoryError
+from git.exc import GitError
 from giturlparse import parse
 from datetime import datetime, timezone
 from dataclasses import dataclass
@@ -9,7 +9,7 @@ import subprocess
 import base64
 from configparser import Error as ConfigError
 import re
-import stat
+import shutil
 import time
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse, urlsplit, urlunparse
@@ -438,7 +438,7 @@ def is_official_agent_zero_repo() -> bool:
         return False
 
 
-def clone_repo(url: str, dest: str, token: str | None = None):
+def clone_repo(url: str, dest: str, token: str | None = None, *options: str):
     """Clone a git repository. Uses http.extraHeader for token auth (never stored in URL/config)."""
     cmd = ['git']
     
@@ -448,7 +448,7 @@ def clone_repo(url: str, dest: str, token: str | None = None):
         auth_base64 = base64.b64encode(auth_string.encode()).decode()
         cmd.extend(['-c', f'http.extraHeader=Authorization: Basic {auth_base64}'])
     
-    cmd.extend(['clone', '--progress', '--', url, dest])
+    cmd.extend(['clone', '--progress', *options, '--', url, dest])
     
     env = os.environ.copy()
     env['GIT_TERMINAL_PROMPT'] = '0'
@@ -456,7 +456,8 @@ def clone_repo(url: str, dest: str, token: str | None = None):
     result = subprocess.run(cmd, capture_output=True, text=True, env=env)
     
     if result.returncode != 0:
-        error_msg = result.stderr.strip() or result.stdout.strip() or 'Unknown error'
+        details = [line for line in result.stderr.splitlines() if not line.startswith("Cloning into")]
+        error_msg = "\n".join(details).strip() or result.stdout.strip() or 'Unknown error'
         raise Exception(f"Git clone failed: {error_msg}")
     
     return Repo(dest)
@@ -487,54 +488,31 @@ def _validate_remote_url(value: str) -> str:
     raise ValueError(message)
 
 
-def connect_repo_origin(path: Path, url: str, *, exclude: str) -> None:
-    """Set origin locally, initializing Git metadata when needed."""
-    import fcntl
-
+def clone_into(path: Path, url: str, token: str = "", *, exclude: str) -> None:
+    """Clone into an existing folder that has no repository, keeping its files."""
     url = _validate_remote_url(url)
     git_dir = path / ".git"
-    if not os.path.lexists(git_dir):
+    if os.path.lexists(git_dir):
+        raise ValueError("This project already has a Git repository.")
+    with TemporaryDirectory(prefix=".git-clone-", dir=path) as staging:
+        clone_repo(url, staging, token, "--no-checkout", "--template=")
+        info = Path(staging, ".git", "info")
+        info.mkdir(exist_ok=True)
+        (info / "exclude").write_text(f"/{exclude}/\n", encoding="utf-8")
         try:
-            with Repo(path, expand_vars=False) as repo:
-                if repo.bare:
-                    raise ValueError("Git metadata must be inside the project folder.")
-        except InvalidGitRepositoryError:
-            pass
-        with TemporaryDirectory(prefix=".git-init-", dir=path) as staging:
-            Git(staging).init("--template=")
-            with Repo(staging, expand_vars=False) as repo:
-                info = Path(repo.git_dir) / "info"
-                info.mkdir(exist_ok=True)
-                (info / "exclude").write_text(f"/{exclude}/\n", encoding="utf-8")
-                repo.create_remote("origin", url)
-            try:
-                rename_no_replace(Path(staging) / ".git", git_dir)
-                return
-            except FileExistsError:
-                pass  # Another operation initialized the repository.
+            rename_no_replace(Path(staging, ".git"), git_dir)
+        except FileExistsError:
+            raise ValueError("This project already has a Git repository.") from None
 
-    if git_dir.is_symlink() or not git_dir.is_dir() or (git_dir / "config").is_symlink():
-        raise ValueError("Git metadata must be inside the project folder.")
-
-    try:
-        with Repo(path, expand_vars=False) as repo:
-            if repo.bare or Path(repo.common_dir).resolve() != git_dir.resolve():
-                raise ValueError("Git metadata must be inside the project folder.")
-            # Git checks for an existing origin before locking its config for writing.
-            fd = os.open(git_dir / "a0-origin.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "rb") as lock:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    raise ValueError("The project's Git lock must be a regular file.")
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                with repo.config_reader("repository") as config:
-                    section = 'remote "origin"'
-                    if config.has_section(section):
-                        if config.get_values(section, "url", "") == [url]:
-                            return
-                        raise ValueError("This project already has a Git origin.")
-                repo.create_remote("origin", url)
-    except InvalidGitRepositoryError:
-        raise ValueError("The project's Git metadata is invalid.") from None
+    with Repo(path, expand_vars=False) as repo:
+        if not repo.head.is_valid():
+            return  # Empty repository: the project files become its first changes.
+        try:
+            repo.git.read_tree("-mu", "HEAD")  # Refuses to overwrite files already in the folder.
+        except GitError:
+            shutil.rmtree(git_dir)
+            raise ValueError("Some project files have the same names as files in the repository. "
+                             "Move them, then clone again.") from None
 
 
 class DirtyTreeConflictError(Exception):
@@ -662,7 +640,7 @@ def get_repo_status(repo_path: str) -> dict:
             commit = repo.head.commit
             last_commit = {
                 "hash": commit.hexsha[:7],
-                "url": _commit_url(web_url, commit.hexsha),
+                "url": web_url and f"{web_url}/commit/{commit.hexsha}",
                 "message": str(commit.message).split("\n")[0][:80],
                 "author": str(commit.author),
                 "date": datetime.fromtimestamp(
@@ -694,31 +672,15 @@ def get_repo_status(repo_path: str) -> dict:
 
 
 def repo_web_url(url: str) -> str:
-    """Browser address of an HTTP(S) or SSH remote, without credentials or SSH port."""
+    """Browser address of an HTTP(S) or SSH remote, or an empty string."""
     if match := re.fullmatch(r"[\w.-]+@([\w.-]+):(?!/)(.+)", url):
-        host, path = match.groups()
-        scheme = "https"
-    else:
-        try:
-            parsed = urlsplit(url)
-            port = parsed.port
-        except ValueError:
-            return ""
-        if parsed.scheme not in {"http", "https", "ssh"} or not parsed.hostname:
-            return ""
-        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
-        if parsed.scheme != "ssh" and port:
-            host += f":{port}"
-        path, scheme = parsed.path, "https" if parsed.scheme == "ssh" else parsed.scheme
-    path = path.strip("/").removesuffix(".git")
-    return f"{scheme}://{host}/{path}" if path else ""
-
-
-def _commit_url(web_url: str, sha: str) -> str:
-    if not web_url:
+        url = "ssh://{}/{}".format(*match.groups())
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https", "ssh"} or not parsed.hostname:
         return ""
-    route = "commits" if "//bitbucket.org/" in web_url else "commit"
-    return f"{web_url}/{route}/{sha}"
+    if parsed.scheme == "ssh":
+        url = f"https://{parsed.hostname}{parsed.path}"
+    return strip_auth_from_url(url).removesuffix("/").removesuffix(".git")
 
 
 def _worktrees(repo: Repo) -> list[dict]:

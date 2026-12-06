@@ -184,11 +184,14 @@ def _project_path(name: str) -> Path:
     return path
 
 
-def connect_project_git(name: str, url: str) -> GitStatusData:
+def connect_project_git(name: str, url: str, token: str = "") -> GitStatusData:
     from helpers import git
 
     path = _project_path(name)
-    git.connect_repo_origin(path, url, exclude=PROJECT_META_DIR)
+    git.clone_into(path, url, token, exclude=PROJECT_META_DIR)
+    header = load_basic_project_data(name)
+    header["git_url"] = url.strip()
+    save_project_header(name, header)
     return cast(GitStatusData, git.get_repo_status(str(path)))
 
 

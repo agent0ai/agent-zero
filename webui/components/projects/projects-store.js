@@ -206,15 +206,17 @@ const model = {
     await modals.closeModal(editModal);
   },
 
-  async connectGitRemote(gitUrl) {
+  async connectGitRemote(gitUrl, gitToken = "") {
     const project = this.selectedProject;
     const response = await api.callJsonApi("projects", {
       action: "connect_git",
       name: project.name,
       git_url: gitUrl.trim(),
+      git_token: gitToken,
     });
-    if (!response.ok) throw new Error(response.error || "Could not connect repository.");
+    if (!response.ok) throw new Error(response.error || "Could not clone repository.");
     project.git_status = response.data;
+    project.git_url = response.data.remote_url;
   },
 
   async switchGitBranch(branch) {

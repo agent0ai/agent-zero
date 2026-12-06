@@ -70,13 +70,13 @@
                             <x-icon class="git-icon" name="commit"></x-icon>
                             Git Repository
                         </div>
-                        <template x-if="!$store.projects.selectedProject.git_status?.remote_url">
-                            <form x-data="{ gitUrl: '', gitError: '', connecting: false }"
+                        <template x-if="!$store.projects.selectedProject.git_status?.is_git_repo">
+                            <form x-data="{ gitUrl: '', gitToken: '', gitError: '', connecting: false }"
                                 @submit.prevent="
                                     if (connecting || !gitUrl.trim()) return;
                                     connecting = true;
                                     gitError = '';
-                                    try { await $store.projects.connectGitRemote(gitUrl); }
+                                    try { await $store.projects.connectGitRemote(gitUrl, gitToken); }
                                     catch (error) { gitError = error.message; }
                                     finally { connecting = false; }
                                 ">
@@ -85,8 +85,11 @@
                                         placeholder="https://github.com/user/repo.git" autocomplete="off" autocapitalize="none"
                                         spellcheck="false" aria-label="Git repository URL" :disabled="connecting">
                                     <button class="button" type="submit" :disabled="connecting || !gitUrl.trim()"
-                                        :aria-busy="connecting">Clone</button>
+                                        :aria-busy="connecting" x-text="connecting ? 'Cloning...' : 'Clone'"></button>
                                 </div>
+                                <input class="projects-form-input masked-text-input" type="text" x-model="gitToken" x-show="gitUrl.trim()"
+                                    placeholder="Access token for private repositories (optional, not stored)" autocomplete="off"
+                                    aria-label="Access token" :disabled="connecting">
                                 <p class="projects-form-description" role="alert" x-show="gitError" x-text="gitError"></p>
                             </form>
                         </template>
@@ -362,6 +365,11 @@
     }
 
     /* Git Status Styles */
+    .git-status-section form {
+        display: grid;
+        gap: 0.5em;
+    }
+
     .git-status-section .projects-form-label {
         display: flex;
         align-items: center;
