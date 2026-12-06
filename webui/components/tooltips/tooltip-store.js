@@ -6,6 +6,16 @@ function preventTouchTooltip(event) {
   if (window.matchMedia("(hover: none)").matches) event.preventDefault();
 }
 
+// Bootstrap's focus trigger also fires on mouse-click focus and keeps the tip open after the
+// pointer leaves; only keyboard focus (:focus-visible) shows surface toolbar tips.
+function toggleKeyboardTooltip(event) {
+  const element = event.target;
+  if (!(element instanceof Element) || !element.closest(".surface-toolbar")) return;
+  const tooltip = globalThis.bootstrap?.Tooltip?.getInstance(element);
+  if (event.type === "focusout") tooltip?.hide();
+  else if (element.matches(":focus-visible")) tooltip?.show();
+}
+
 function ensureBootstrapTooltip(element) {
   if (!element || !(element instanceof Element)) return;
   
@@ -42,12 +52,11 @@ function ensureBootstrapTooltip(element) {
   }
 
   element.setAttribute("data-bs-toggle", "tooltip");
-  const trigger = element.closest(".surface-toolbar") ? "hover focus" : "hover";
-  element.setAttribute("data-bs-trigger", trigger);
+  element.setAttribute("data-bs-trigger", "hover");
   element.setAttribute("data-bs-tooltip-initialized", "true");
   new bs.Tooltip(element, {
     delay: { show: 0, hide: 0 },
-    trigger,
+    trigger: "hover",
     container: element.closest("dialog, [popover]") || document.body,
   });
 }
@@ -136,6 +145,8 @@ function startTooltipObserver() {
 function cleanupTooltipObserver() {
   document.removeEventListener("DOMContentLoaded", startTooltipObserver);
   document.removeEventListener("show.bs.tooltip", preventTouchTooltip);
+  document.removeEventListener("focusin", toggleKeyboardTooltip);
+  document.removeEventListener("focusout", toggleKeyboardTooltip);
   if (bootstrapTooltipObserver) {
     bootstrapTooltipObserver.disconnect();
     bootstrapTooltipObserver = null;
@@ -145,6 +156,8 @@ function cleanupTooltipObserver() {
 export const store = createStore("tooltips", {
   init() {
     document.addEventListener("show.bs.tooltip", preventTouchTooltip);
+    document.addEventListener("focusin", toggleKeyboardTooltip);
+    document.addEventListener("focusout", toggleKeyboardTooltip);
     if (globalThis.bootstrap?.Tooltip) startTooltipObserver();
     else document.addEventListener("DOMContentLoaded", startTooltipObserver, { once: true });
   },
