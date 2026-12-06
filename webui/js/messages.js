@@ -1499,7 +1499,7 @@ export function drawProcessStep({
     discardProcessStepDetail(step);
   }
 
-  // update the process grop header by this step
+  // update the process group header by this step
   updateProcessGroupHeader(group);
 
   // remove shine from previous steps and add to this one if new and not completed
@@ -1649,7 +1649,7 @@ function drawStandaloneMessage({
   kvps = null,
   actionButtons = [],
 }) {
-  // end last process group on any standalone messge
+  // end last process group on any standalone message
   completeLastProcessGroup();
 
   const container = getOrCreateMessageContainer(
@@ -3432,7 +3432,7 @@ function refreshCollapsibleMessageOverflow(root) {
 }
 
 // returns true if this is the initial render of a chat eg. when reloading window, switching chat or catching up after a break
-// returns false when already in a rendered chat and adding messages regurarly
+// returns false when already in a rendered chat and adding messages regularly
 function isMassRender() {
   return _massRender;
 }
