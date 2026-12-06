@@ -120,7 +120,7 @@ Some tools like code execution will not work yet because they need to be connect
 
 
 ## Step 5: Run another instance of Agent Zero in Docker
-- Some parts of A0 require standardized linux environment, additional web services and preinstalled binaries that would be unneccessarily complex to set up in a local environment.
+- Some parts of A0 require standardized linux environment, additional web services and preinstalled binaries that would be unnecessarily complex to set up in a local environment.
 - To make development easier, we can use existing A0 instance in docker and forward some requests to be executed there using SSH and RFC (Remote Function Call).
 
 1. Pull the docker image `agent0ai/agent-zero` from Docker Hub and run it with a web port (`80`) mapped and SSH port (`22`) mapped.
