@@ -74,6 +74,37 @@ def configure_process_environment() -> None:
     Localization.get().apply_process_timezone()
 
 
+
+
+def _ensure_async_bridge(func):
+    """Run async Flask handlers on one persistent bridge loop.
+
+    Flask's default ``ensure_sync`` (asgiref ``AsyncToSync``) creates a new
+    event loop per request when invoked from a worker thread while the main
+    loop is running. Because ``nest_asyncio`` is applied process-wide, those
+    loops are never closed, leaking each loop's default-executor threads and
+    their native stacks per request. Routing every async handler through a
+    single persistent ``EventLoopThread`` bridge removes per-request loop
+    creation entirely.
+    """
+    import asyncio
+    import functools
+
+    from helpers.defer import EventLoopThread
+
+    if not asyncio.iscoroutinefunction(func):
+        return func
+
+    bridge = EventLoopThread("AsyncBridge")
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        future = asyncio.run_coroutine_threadsafe(func(*args, **kwargs), bridge.loop)
+        return future.result()
+
+    return wrapper
+
+
 @dataclass
 class UiServerRuntime:
     webapp: Flask
@@ -89,6 +120,8 @@ class UiServerRuntime:
     def create(cls) -> "UiServerRuntime":
         webapp = Flask("app", static_folder=get_abs_path("./webui"), static_url_path="/")
         webapp.secret_key = os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32)
+        # persistent bridge for async handlers (thread/loop leak fix)
+        webapp.ensure_sync = _ensure_async_bridge
 
         WerkzeugRequest.max_form_memory_size = UPLOAD_LIMIT_BYTES
         webapp.config.update(
