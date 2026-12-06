@@ -166,6 +166,65 @@ def test_project_git_connect_rejects_linked_project_folders_and_git_metadata(mon
     assert _git(tmp_path, "remote") == ""
 
 
+@pytest.mark.parametrize(("remote", "web"), [
+    ("https://example.test:8443/team/repo.git", "https://example.test:8443/team/repo"),
+    ("http://localhost:3000/team/repo", "http://localhost:3000/team/repo"),
+    ("ssh://git@example.test:2222/team/repo.git", "https://example.test/team/repo"),
+    ("git@example.test:team/repo.git", "https://example.test/team/repo"),
+    ("/srv/repo.git", ""),
+    ("file:///srv/repo.git", ""),
+])
+def test_repo_web_url_maps_remotes_to_browser_addresses(remote, web):
+    from helpers import git
+
+    assert git.repo_web_url(remote) == web
+
+
+def test_project_git_branch_switching_respects_worktrees_and_local_changes(monkeypatch, tmp_path):
+    _prepare_project_tree(monkeypatch, tmp_path)
+    projects.create_project("demo", {"title": "Demo"})
+    path = Path(projects.get_project_folder("demo"))
+    projects.connect_project_git("demo", "git@github.com:team/demo.git")
+    commit = lambda message: _git(path, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qam", message)
+    start = _git(path, "branch", "--show-current")
+    (path / "notes.md").write_text("first", encoding="utf-8")
+    _git(path, "add", "notes.md")
+    commit("first")
+    _git(path, "switch", "-qc", "feature")
+    (path / "notes.md").write_text("feature", encoding="utf-8")
+    commit("feature")
+    _git(path, "switch", "-q", start)
+    _git(path, "branch", "busy")
+    _git(path, "update-ref", "refs/remotes/origin/" + start, "HEAD")
+    _git(path, "update-ref", "refs/remotes/origin/shared", "HEAD")
+    _git(path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + start)
+    _git(path, "worktree", "add", "-q", str(tmp_path / "demo-busy"), "busy")
+
+    status = projects.load_edit_project_data("demo")["git_status"]
+    head = _git(path, "rev-parse", "HEAD")
+    targets = {branch["name"]: branch for branch in status["branches"]}
+    assert status["web_url"] == "https://github.com/team/demo"
+    assert status["last_commit"]["url"] == "https://github.com/team/demo/commit/" + head
+    assert targets["busy"]["worktree"] == "demo-busy" and not targets["feature"]["worktree"]
+    assert targets["origin/shared"]["remote"] and set(targets) == {start, "feature", "busy", "origin/shared"}
+    assert [(tree["folder"], tree["current"]) for tree in status["worktrees"]] == [("demo", True), ("demo-busy", False)]
+
+    with pytest.raises(ValueError, match="checked out in demo-busy"):
+        projects.switch_project_git_branch("demo", "busy")
+    with pytest.raises(ValueError, match="from the list"):
+        projects.switch_project_git_branch("demo", "--orphan")
+    (path / "notes.md").write_text("draft", encoding="utf-8")
+    with pytest.raises(ValueError, match="Commit or stash"):
+        projects.switch_project_git_branch("demo", "feature")
+    assert (path / "notes.md").read_text(encoding="utf-8") == "draft"
+    _git(path, "checkout", "--", "notes.md")
+
+    assert projects.switch_project_git_branch("demo", "feature")["current_branch"] == "feature"
+    status = projects.switch_project_git_branch("demo", "origin/shared")
+    assert status["current_branch"] == "shared" and "origin/shared" not in {b["name"] for b in status["branches"]}
+    assert _git(path, "config", "branch.shared.remote") == "origin"
+
+
 @pytest.mark.parametrize(
     "destination_project", ["project-y", None], ids=["project", "global"]
 )

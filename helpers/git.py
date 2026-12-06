@@ -654,11 +654,13 @@ def get_repo_status(repo_path: str) -> dict:
         except (GitError, OSError):
             worktree_status = {"error": "Git status unavailable."}
 
+        web_url = repo_web_url(remote_url)
         last_commit = None
         try:
             commit = repo.head.commit
             last_commit = {
                 "hash": commit.hexsha[:7],
+                "url": web_url and web_url + ("/commits/" if "//bitbucket.org/" in web_url else "/commit/") + commit.hexsha,
                 "message": str(commit.message).split("\n")[0][:80],
                 "author": str(commit.author),
                 "date": datetime.fromtimestamp(
@@ -669,12 +671,83 @@ def get_repo_status(repo_path: str) -> dict:
         except Exception:
             pass
 
+        try:
+            trees = _worktrees(repo)
+            branches = _branch_targets(repo, trees)
+        except (GitError, OSError):
+            trees, branches = [], []
+
         return {
             "is_git_repo": True,
             "remote_url": remote_url,
+            "web_url": web_url,
             "current_branch": current_branch,
+            "branches": branches,
+            "worktrees": trees if len(trees) > 1 else [],
             **worktree_status,
             "last_commit": last_commit
         }
     except Exception as e:
         return {"is_git_repo": False, "error": str(e)}
+
+
+def repo_web_url(url: str) -> str:
+    """Browser address of an HTTP(S) or SSH remote, without credentials or SSH port."""
+    if match := re.fullmatch(r"[\w.-]+@([\w.-]+):(?!/)(.+)", url):
+        host, path = match.groups()
+        scheme = "https"
+    else:
+        try:
+            parsed = urlsplit(url)
+            port = parsed.port
+        except ValueError:
+            return ""
+        if parsed.scheme not in {"http", "https", "ssh"} or not parsed.hostname:
+            return ""
+        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        if parsed.scheme != "ssh" and port:
+            host += f":{port}"
+        path, scheme = parsed.path, "https" if parsed.scheme == "ssh" else parsed.scheme
+    path = path.strip("/").removesuffix(".git")
+    return f"{scheme}://{host}/{path}" if path else ""
+
+
+def _worktrees(repo: Repo) -> list[dict]:
+    current = Path(repo.working_tree_dir).resolve()
+    trees = []
+    for record in repo.git.worktree("list", "--porcelain", "-z").split("\0\0"):
+        fields = dict(item.partition(" ")[::2] for item in record.split("\0") if item)
+        if "worktree" in fields and "bare" not in fields:
+            path = Path(fields["worktree"]).resolve()
+            trees.append({"folder": path.name, "branch": fields.get("branch", "").removeprefix("refs/heads/"),
+                          "current": path == current})
+    return trees
+
+
+def _branch_targets(repo: Repo, trees: list[dict]) -> list[dict]:
+    """Local branches, then remote branches without a local copy, most recent first."""
+    busy = {tree["branch"]: tree["folder"] for tree in trees if tree["branch"] and not tree["current"]}
+    refs = repo.git.for_each_ref("--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes").splitlines()
+    local = [ref.removeprefix("refs/heads/") for ref in refs if ref.startswith("refs/heads/")]
+    remote = [ref.removeprefix("refs/remotes/") for ref in refs
+              if ref.startswith("refs/remotes/") and not ref.endswith("/HEAD") and ref.count("/") > 2]
+    names = set(local)
+    return ([{"name": name, "worktree": busy.get(name, "")} for name in local[:200]] +
+            [{"name": name, "remote": True} for name in remote if name.split("/", 1)[1] not in names][:200])
+
+
+def switch_branch(repo_path: str, name: str) -> None:
+    """Switch to a listed branch; remote branches get a local tracking branch."""
+    with Repo(repo_path, expand_vars=False) as repo:
+        target = next((b for b in _branch_targets(repo, _worktrees(repo)) if b["name"] == name), None)
+        if not target:
+            raise ValueError("Choose a branch from the list.")
+        if target.get("worktree"):
+            raise ValueError(f"{name} is checked out in {target['worktree']}. Open that project to work on it.")
+        try:
+            repo.git.switch(*(["--track", name] if target.get("remote") else ["--no-guess", name]))
+        except GitError as e:
+            detail = str(getattr(e, "stderr", "") or e)
+            if "would be overwritten" in detail:
+                raise ValueError(f"Commit or stash your changes before switching to {name}.") from None
+            raise ValueError(f"Git could not switch to {name}.") from None

@@ -52,7 +52,10 @@ class BasicProjectData(TypedDict):
 class GitStatusData(TypedDict, total=False):
     is_git_repo: bool
     remote_url: str
+    web_url: str
     current_branch: str
+    branches: list[dict]
+    worktrees: list[dict]
     is_dirty: bool
     untracked_count: int
     last_commit: dict
@@ -174,15 +177,26 @@ def load_project_header(name: str):
     return header
 
 
+def _project_path(name: str) -> Path:
+    path = Path(get_project_folder(validate_project_name(name)))
+    if path.is_symlink() or not (path / PROJECT_META_DIR / PROJECT_HEADER_FILE).is_file():
+        raise ValueError("Project folder not found.")
+    return path
+
+
 def connect_project_git(name: str, url: str) -> GitStatusData:
     from helpers import git
 
-    name = validate_project_name(name)
-    path = Path(get_project_folder(name))
-    if path.is_symlink() or not (path / PROJECT_META_DIR / PROJECT_HEADER_FILE).is_file():
-        raise ValueError("Project folder not found.")
-
+    path = _project_path(name)
     git.connect_repo_origin(path, url, exclude=PROJECT_META_DIR)
+    return cast(GitStatusData, git.get_repo_status(str(path)))
+
+
+def switch_project_git_branch(name: str, branch: str) -> GitStatusData:
+    from helpers import git
+
+    path = _project_path(name)
+    git.switch_branch(str(path), branch)
     return cast(GitStatusData, git.get_repo_status(str(path)))
 
 

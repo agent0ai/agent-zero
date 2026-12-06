@@ -217,6 +217,17 @@ const model = {
     project.git_status = response.data;
   },
 
+  async switchGitBranch(branch) {
+    const project = this.selectedProject;
+    const response = await api.callJsonApi("projects", {
+      action: "switch_git_branch",
+      name: project.name,
+      branch,
+    });
+    if (!response.ok) throw new Error(response.error || "Could not switch branch.");
+    project.git_status = response.data;
+  },
+
   async activateProject(name) {
     try {
       const response = await api.callJsonApi("projects", {

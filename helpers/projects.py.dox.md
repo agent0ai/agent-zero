@@ -25,6 +25,7 @@
 - `create_project(name: str, data: BasicProjectData)`
 - `clone_git_project(name: str, git_url: str, git_token: str, data: BasicProjectData)`: Clone a git repository as a new A0 project. Token is used only for cloning via http header.
 - `connect_project_git(name: str, url: str) -> GitStatusData`: Set the origin of an existing project and return its Git status.
+- `switch_project_git_branch(name: str, branch: str) -> GitStatusData`: Switch an existing project's branch through `helpers.git.switch_branch` and return its Git status.
 - `load_project_header(name: str)`
 - `_default_file_structure_settings()`
 - `_normalizeBasicData(data: BasicProjectData) -> BasicProjectData`
@@ -78,7 +79,7 @@
 - Active-project AGENTS.md protocol guidance excludes the exact project root AGENTS.md because `build_system_prompt_vars(...)` already loads it into project instructions; prose for that protocol block lives in `prompts/agent.protocol.projects.agents_md.md`.
 - Project MCP config uses the same JSON string shape as global MCP settings: an object with `mcpServers`.
 - Project MCP load/save paths validate project names as simple folder basenames before touching `.a0proj/mcp_servers.json`.
-- Connecting Git validates the existing project folder, leaves project settings on disk alone, and delegates to `helpers.git.connect_repo_origin`. Project prompts read the saved `git_url` field from the project header.
+- Connecting Git and switching branches validate the existing project folder. Connecting leaves project settings on disk alone, and delegates to `helpers.git.connect_repo_origin`. Project prompts read the saved `git_url` field from the project header.
 - Activating or deactivating a project preserves the active chat profile when it
   is available in the destination scope; otherwise it replaces it with the
   configured default profile, then `agent0`, then the first available profile.

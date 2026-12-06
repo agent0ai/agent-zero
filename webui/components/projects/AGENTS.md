@@ -15,6 +15,7 @@
 
 - Keep project API payloads synchronized with backend project handlers.
 - The Git Repository section in Basic info connects projects that have no origin. The Clone button saves the remote immediately and replaces only the editor's Git status, so other unsaved settings stay in the form. When worktree status is unavailable, the status row shows the error and the configured origin stays visible.
+- The Branch row is a native select when other branches exist. Switching calls the `switch_git_branch` project action and replaces only the editor's Git status; branches open in another worktree stay listed but disabled, and Git errors show under the row. The Worktrees row renders only when the repository has more than one worktree. The repository and last-commit links use the browser addresses from Git status and are omitted when the remote has none.
 - Plugins can contribute HTML under `extensions/webui/project-git-actions/` to render below the Git controls in Edit project, including for projects without an origin. Read the edited project name from `$store.projects.selectedProject.name`. Contributions share one wrapping row, so hide a contribution with `x-show` on its visible root to keep the gaps even.
 - `loadProjectsList()` retains the current list when response values are unchanged, avoiding sidebar regrouping on window focus. Changed project values and ordering still replace the list.
 - Do not expose project secrets in logs, URLs, or long-lived frontend state unnecessarily.
