@@ -17,6 +17,8 @@ from helpers import files
 from helpers.file_transfers import rename_no_replace
 from helpers.localization import Localization
 
+BRANCH_LIST_LIMIT = 200
+
 
 def strip_auth_from_url(url: str) -> str:
     """Remove any authentication info from URL."""
@@ -660,7 +662,7 @@ def get_repo_status(repo_path: str) -> dict:
             commit = repo.head.commit
             last_commit = {
                 "hash": commit.hexsha[:7],
-                "url": web_url and web_url + ("/commits/" if "//bitbucket.org/" in web_url else "/commit/") + commit.hexsha,
+                "url": _commit_url(web_url, commit.hexsha),
                 "message": str(commit.message).split("\n")[0][:80],
                 "author": str(commit.author),
                 "date": datetime.fromtimestamp(
@@ -712,6 +714,13 @@ def repo_web_url(url: str) -> str:
     return f"{scheme}://{host}/{path}" if path else ""
 
 
+def _commit_url(web_url: str, sha: str) -> str:
+    if not web_url:
+        return ""
+    route = "commits" if "//bitbucket.org/" in web_url else "commit"
+    return f"{web_url}/{route}/{sha}"
+
+
 def _worktrees(repo: Repo) -> list[dict]:
     current = Path(repo.working_tree_dir).resolve()
     trees = []
@@ -727,13 +736,19 @@ def _worktrees(repo: Repo) -> list[dict]:
 def _branch_targets(repo: Repo, trees: list[dict]) -> list[dict]:
     """Local branches, then remote branches without a local copy, most recent first."""
     busy = {tree["branch"]: tree["folder"] for tree in trees if tree["branch"] and not tree["current"]}
-    refs = repo.git.for_each_ref("--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes").splitlines()
-    local = [ref.removeprefix("refs/heads/") for ref in refs if ref.startswith("refs/heads/")]
-    remote = [ref.removeprefix("refs/remotes/") for ref in refs
-              if ref.startswith("refs/remotes/") and not ref.endswith("/HEAD") and ref.count("/") > 2]
-    names = set(local)
-    return ([{"name": name, "worktree": busy.get(name, "")} for name in local[:200]] +
-            [{"name": name, "remote": True} for name in remote if name.split("/", 1)[1] not in names][:200])
+    refs = repo.git.for_each_ref("--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes")
+    local, remote = [], []
+    for ref in refs.splitlines():
+        if ref.startswith("refs/heads/"):
+            local.append(ref.removeprefix("refs/heads/"))
+        elif ref.count("/") > 2 and not ref.endswith("/HEAD"):
+            remote.append(ref.removeprefix("refs/remotes/"))
+
+    targets = [{"name": name, "worktree": busy.get(name, "")} for name in local[:BRANCH_LIST_LIMIT]]
+    known = set(local)
+    untracked = [name for name in remote if name.split("/", 1)[1] not in known]
+    targets += [{"name": name, "remote": True} for name in untracked[:BRANCH_LIST_LIMIT]]
+    return targets
 
 
 def switch_branch(repo_path: str, name: str) -> None:
@@ -745,7 +760,10 @@ def switch_branch(repo_path: str, name: str) -> None:
         if target.get("worktree"):
             raise ValueError(f"{name} is checked out in {target['worktree']}. Open that project to work on it.")
         try:
-            repo.git.switch(*(["--track", name] if target.get("remote") else ["--no-guess", name]))
+            if target.get("remote"):
+                repo.git.switch("--track", name)
+            else:
+                repo.git.switch("--no-guess", name)
         except GitError as e:
             detail = str(getattr(e, "stderr", "") or e)
             if "would be overwritten" in detail:
