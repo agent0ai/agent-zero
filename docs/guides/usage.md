@@ -86,6 +86,9 @@ When a result includes a file link, open it to inspect the artifact. Use a
 message's **Branch chat** action to try a different direction from that point;
 the original chat stays unchanged.
 
+Use **Copy** on a fenced code block to copy its contents without the Markdown
+fences, including literal `file://` and `img://` URLs.
+
 ### Set a goal for longer work
 
 Use **+ → Goal mode** to prefill `/goal `, then write a concrete objective and

@@ -105,6 +105,47 @@ def test_action_buttons_keep_order_and_mounted_nodes_during_updates(page):
     }""")
 
 
+@pytest.mark.parametrize(
+    "fence, prefix",
+    [("```", ""), ("~~~~", "> ")],
+    ids=["backticks", "quoted-tildes"],
+)
+def test_response_code_blocks_display_and_copy_literal_asset_urls(page, fence, prefix):
+    lines = ["file:///tmp/example.txt", "img:///tmp/example.png"]
+    code = "\n".join(lines) + "\n"
+    content = "\n".join(prefix + line for line in [f"{fence}text", *lines, fence])
+    content += (
+        "\n\n[Download](file:///tmp/download.txt)"
+        "\n\n![Preview](img:///tmp/preview.png)"
+    )
+    page.evaluate("""async content => {
+      msgs.resetMessageRenderState();
+      await msgs.setMessages([row(0, 'response', {content})]);
+    }""", content)
+
+    response = page.locator("#chat-history .message-agent-response")
+    assert response.get_by_role("link", name="Download").get_attribute("href") == (
+        "/api/download_work_dir_file?path=/tmp/download.txt"
+    )
+    assert response.get_by_alt_text("Preview").get_attribute("src") == (
+        "/api/image_get?path=/tmp/preview.png"
+    )
+    block = response.locator(".markdown-block-wrap")
+    displayed = block.locator("pre > code").text_content()
+    copied = block.get_by_role("button", name="Copy", exact=True).evaluate("""button => {
+      const original = document.execCommand;
+      let copied;
+      document.execCommand = () => { copied = document.activeElement.value; return true; };
+      try {
+        button.click();
+        return copied;
+      } finally {
+        document.execCommand = original;
+      }
+    }""")
+    assert (displayed, copied) == (code, code)
+
+
 @pytest.mark.parametrize("prompt", ["bash>", "PS>", "python> ", "node> "])
 def test_code_execution_copy_restores_command_without_expanding_preview(page, prompt):
     command = (

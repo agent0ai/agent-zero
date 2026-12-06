@@ -1817,9 +1817,21 @@ function renderStandaloneMessageContent({
     let processedContent = content;
     if (latex) processedContent = convertLatexDelimiters(processedContent);
     processedContent = convertImageTags(processedContent);
-    processedContent = convertImgFilePaths(processedContent);
-    processedContent = convertFilePaths(processedContent);
-    processedContent = marked.parse(processedContent, { breaks: true });
+    processedContent = marked.parse(processedContent, {
+      breaks: true,
+      walkTokens(token) {
+        // Rewrite asset URLs after tokenization so block code stays literal.
+        if (token.type === "link" || token.type === "image") {
+          token.href = convertAssetUrls(token.href);
+        } else if (
+          token.type === "text" ||
+          token.type === "html" ||
+          token.type === "codespan"
+        ) {
+          token.text = convertAssetUrls(token.text);
+        }
+      },
+    });
     processedContent = sanitizeHtml(processedContent, {
       allowDataImages: true,
       allowLatex: latex,
@@ -2775,12 +2787,10 @@ function renderLatexElements(container) {
   });
 }
 
-function convertImgFilePaths(str) {
-  return str.replace(/img:\/\//g, "/api/image_get?path=");
-}
-
-function convertFilePaths(str) {
-  return str.replace(/file:\/\//g, "/api/download_work_dir_file?path=");
+function convertAssetUrls(str) {
+  return str
+    .replace(/img:\/\//g, "/api/image_get?path=")
+    .replace(/file:\/\//g, "/api/download_work_dir_file?path=");
 }
 
 function escapeHTML(str) {
