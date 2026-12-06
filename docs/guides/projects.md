@@ -145,14 +145,37 @@ right local files, branch state, and project instructions.
 For private repositories, use a token when the UI asks for one. Do not paste
 tokens into chat messages.
 
-To back an existing project with Git, open its settings and go to **Basic info →
-Git Repository**. Enter the remote URL and click **Clone**. Use an
-HTTP(S) or SSH URL without a password or token.
+To clone a repository into a project you already have, open its settings and go
+to **Basic info → Git Repository**. This field appears while the project has no
+Git repository yet. Enter an HTTP(S) or SSH URL without a password or token. For
+a private repository, add an access token in the field below. Then click
+**Clone**.
 
-Agent Zero initializes Git if needed and sets `origin` in the same project
-folder. It preserves your current files and settings. Fetching remote history,
-committing local files, and pushing are separate Git steps. When Agent Zero
-initializes Git here, it adds `.a0proj` to the repository's local exclude list.
+![Clone into an existing project](../res/usage/projects/project-git-clone-edit.png)
+
+Agent Zero downloads the repository into the project folder and keeps the files
+already there. The token is used for this clone only and is not stored. The
+repository URL is saved with the project, just like a clone at creation, and
+`.a0proj` stays out of Git through the repository's local exclude list.
+
+- If one of your files has the same name as a file in the repository, nothing
+  changes. Move or rename that file, then clone again.
+- An empty repository works too. Your files become its first changes, ready to
+  commit and push.
+
+![Cloned repository in Edit project](../res/usage/projects/project-git-cloned.png)
+
+Once cloned, **Git Repository** shows the repository, branch, status, and last
+commit. Open the branch menu to switch branches, including ones that exist only
+on the remote. The repository and commit links open in your browser. When the
+repository has more than one worktree, they are listed too.
+
+If the project already has its own Git repository without a remote, ask Agent
+Zero to add one:
+
+```text
+Add https://github.com/team/repo.git as origin for this project and fetch it.
+```
 
 ## Variables And Secrets
 
@@ -196,7 +219,8 @@ Open **Projects**, click the edit icon, update the instructions, and save.
 
 **A Git repository did not clone.**
 Check the URL, authentication token, and network access. For private repos,
-create a fresh token and try again.
+create a fresh token and try again. When cloning into an existing project, move
+any file that has the same name as a file in the repository.
 
 **Secrets are not being used.**
 Make sure the secret is saved in the project and refer to it by exact name.
