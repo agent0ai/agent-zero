@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import sys
 import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable
@@ -20,6 +21,9 @@ from plugins._browser.sandbox.raw_cdp import RawCDPClient
 
 _SHUTDOWN_GRACE_SECONDS = 5
 _SHADOW_DISCOVERY_TIMEOUT_SECONDS = 2
+_LOG_PREFIX = re.compile(r"^\[[^\]]*\]\s*")
+# Lower log levels and stack frames would push the cause out of the short error tail.
+_LOG_NOISE = re.compile(r"\[[^\]]*:(INFO|WARNING|VERBOSE\d*):|#\d+ ")
 
 
 class CDPError(RuntimeError):
@@ -61,6 +65,8 @@ class CDPContext:
         self.closing = False
         self.next_id = 0
         self._shadow_html_supported: bool | None = None
+        self.errors: deque[str] = deque(maxlen=3)
+        self.output: asyncio.Task | None = None
         self.reader = asyncio.create_task(self._read())
 
     @classmethod
@@ -83,9 +89,10 @@ class CDPContext:
             "/bin/sh", "-c", 'exec "$@" 3<&0 4>&1 </dev/null >&2',
             "a0-chromium", os.fspath(executable), *flags, *args,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            limit=128 * 1024 * 1024, env=env,
+            stderr=asyncio.subprocess.PIPE, limit=128 * 1024 * 1024, env=env,
         )
         context = cls(process, proxy or {})
+        context.output = asyncio.create_task(context._relay_output())
         try:
             if proxy and (proxy.get("username") or proxy.get("password")):
                 # Restored tabs can request credentials before a page session exists.
@@ -94,9 +101,32 @@ class CDPContext:
             # Discovery can precede native session restoration or creation of the first tab.
             await context.wait_for_page(lambda page: True)
             return context
+        except Exception as exc:
+            exited = context.closed
+            await context.close()
+            if exited:
+                reason = f"Chromium exited during startup (exit code {process.returncode})"
+            elif isinstance(exc, TimeoutError):
+                reason = "Chromium started but did not open a window"
+            else:
+                reason = f"Chromium startup failed: {exc}"
+            if context.errors:
+                reason += ". Chromium reported: " + " | ".join(context.errors)
+            raise CDPError(reason) from exc
         except BaseException:
             await context.close()
             raise
+
+    async def _relay_output(self):
+        # Chromium's log stays in the guest's output; its last errors explain a failed launch.
+        async for raw in self.process.stderr:
+            line = raw.decode(errors="replace")
+            # An unread pipe would eventually block Chromium, so a failed write must not end the relay.
+            with contextlib.suppress(OSError, ValueError):
+                sys.stderr.write(line)
+                sys.stderr.flush()
+            if line.strip() and not _LOG_NOISE.match(line):
+                self.errors.append(_LOG_PREFIX.sub("", line).strip()[:300])
 
     @property
     def pages(self) -> list[CDPPage]:
@@ -283,6 +313,10 @@ class CDPContext:
                     if not self.closed:
                         self.reader.cancel()
             await asyncio.gather(self.reader, return_exceptions=True)
+            if self.output:
+                # Chromium's last words arrive at exit; a surviving child must not hold shutdown.
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(self.output, 1)
             for task in tuple(self.jobs):
                 task.cancel()
             await asyncio.gather(*self.jobs, return_exceptions=True)

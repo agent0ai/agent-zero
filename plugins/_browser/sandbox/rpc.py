@@ -79,7 +79,7 @@ async def main():
             # _evaluate_page has completed its interruption/recovery before this ack.
             await send({'id': request_id, 'cancelled': True})
         except Exception as exc:
-            await send({'id': request_id, 'error': str(exc), 'error_type': type(exc).__name__})
+            await send({'id': request_id, 'error': str(exc) or type(exc).__name__, 'error_type': type(exc).__name__})
         finally:
             tasks.pop(request_id, None)
 

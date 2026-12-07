@@ -32,6 +32,8 @@ hint while the internal runtime starts; there is no elapsed timer.
 The Start button stays hidden while launch is pending. If a reply is lost, the panel
 checks the original operation and attaches when it finishes without opening another
 tab. Confirmed failures allow retry; a disconnected status channel shows reconnecting.
+When Chromium itself fails to start, the panel and the tool result say whether it exited
+or opened no window and quote its last error lines.
 
 Authenticated clients can poll the `/ws` event `browser_startup_status` with `{"context_id":"…"}`
 or POST `/api/plugins/_browser/status` with the usual session and CSRF token. Both

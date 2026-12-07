@@ -572,6 +572,7 @@ class _BrowserRuntimeCore:
         self._dom_helper_source: str | None = None
         self._content_helper_source: str | None = None
         self._start_lock: asyncio.Lock | None = None
+        self._start_failure: Exception | None = None
         self._registry_lock: asyncio.Lock | None = None
         self._closing = False
         self._pending_popups: dict[asyncio.Future[int], CDPPage] = {}
@@ -670,19 +671,26 @@ class _BrowserRuntimeCore:
         if self._start_lock is None:
             self._start_lock = asyncio.Lock()
 
+        known_failure = self._start_failure
         async with self._start_lock:
             if self.context and not self.context.closed:
                 return
+            if self._start_failure is not known_failure:
+                # The launch this request waited on failed; repeating it would only stack the delay.
+                raise self._start_failure
             if self.context:
                 await self._close_chromium()
             try:
                 await self._start()
                 self.on_startup('ready', 'Browser is running')
-            except (Exception, asyncio.CancelledError):
+            except (Exception, asyncio.CancelledError) as exc:
                 await self._close_chromium()
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(self.interactive_view.close)
-                self.on_startup('error', 'Browser startup failed; retry to resume')
+                if isinstance(exc, Exception):
+                    self._start_failure = exc
+                self.on_startup('error', f'Browser startup failed: {exc}' if str(exc)
+                                else 'Browser startup failed; retry to resume')
                 raise
 
     async def _close_chromium(self) -> None:
@@ -779,9 +787,17 @@ class _BrowserRuntimeCore:
             self.saved_tabs = None
             self.on_tabs(None)
 
+    def _read_preferences(self) -> dict:
+        # Like Chromium, start over when a restart left this file missing or unreadable.
+        try:
+            preferences = json.loads((self.profile_dir / "Default" / "Preferences").read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            return {}
+        return preferences if isinstance(preferences, dict) else {}
+
     def _prepare_download_preferences(self) -> None:
         path = self.profile_dir / "Default" / "Preferences"
-        preferences = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        preferences = self._read_preferences()
         downloads = preferences.setdefault("download", {})
         if downloads.get("default_directory") and ("homepage" in preferences or "homepage_is_newtabpage" in preferences):
             return
@@ -832,8 +848,7 @@ class _BrowserRuntimeCore:
         raw_url = str(url or "").strip()
         if raw_url:
             return raw_url
-        path = self.profile_dir / "Default" / "Preferences"
-        preferences = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        preferences = self._read_preferences()
         if preferences.get("homepage_is_newtabpage"):
             return "chrome://newtab/"
         return preferences.get("homepage") or "https://duckduckgo.com/"

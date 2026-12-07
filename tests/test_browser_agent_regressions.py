@@ -2472,6 +2472,39 @@ async def test_browser_start_failure_stops_chromium_and_display(monkeypatch, can
 
 
 @pytest.mark.anyio
+async def test_requests_queued_behind_a_failed_launch_share_its_error_and_later_ones_retry(monkeypatch):
+    stages = []
+    core = _BrowserRuntimeCore('failed-start', on_startup=lambda stage, message: stages.append((stage, message)))
+    launches = []
+
+    async def fail_start():
+        launches.append(True)
+        await asyncio.sleep(0)
+        raise RuntimeError('Chromium started but did not open a window')
+
+    monkeypatch.setattr(core, '_start', fail_start)
+    monkeypatch.setattr(core.interactive_view, 'close', lambda: None)
+    results = await asyncio.gather(*(core.ensure_started() for _ in range(3)), return_exceptions=True)
+    assert [str(result) for result in results] == ['Chromium started but did not open a window'] * 3
+    assert launches == [True]
+    assert stages == [('error', 'Browser startup failed: Chromium started but did not open a window')]
+    with pytest.raises(RuntimeError):
+        await core.ensure_started()
+    assert launches == [True, True]
+
+
+@pytest.mark.parametrize('content', ['', '{"download": {"default_dir', 'null'])
+def test_preferences_damaged_by_a_restart_do_not_block_startup(tmp_path, content):
+    core = _BrowserRuntimeCore('damaged-profile', profile=str(tmp_path / 'profile'), downloads=str(tmp_path / 'downloads'))
+    preferences = tmp_path / 'profile/Default/Preferences'
+    preferences.parent.mkdir(parents=True)
+    preferences.write_text(content, encoding='utf-8')
+    core._prepare_download_preferences()
+    assert json.loads(preferences.read_text(encoding='utf-8'))['download']['default_directory'] == str(tmp_path / 'downloads')
+    assert core._initial_url() == 'https://duckduckgo.com/'
+
+
+@pytest.mark.anyio
 async def test_browser_list_during_native_shutdown_does_not_restart():
     core = _BrowserRuntimeCore("shared", tabs=[{"url": "https://example.com"}])
     core.context = SimpleNamespace(closed=True)

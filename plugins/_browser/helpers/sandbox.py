@@ -203,12 +203,14 @@ class BrowserConnection:
                              'args': args, 'kwargs': kwargs, 'options': options or {}, 'uploads': uploads or {}})
             try:
                 response = await asyncio.wait_for(asyncio.shield(future), 180)
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except (asyncio.CancelledError, asyncio.TimeoutError) as stopped:
                 await self.send({'cancel': request_id})
                 try:
                     await asyncio.wait_for(asyncio.shield(future), 20)
                 except Exception as exc:
                     raise RuntimeError('Browser cancellation cleanup was not confirmed') from exc
+                if isinstance(stopped, asyncio.TimeoutError):
+                    raise TimeoutError(f'Browser {method} did not finish within 180 seconds and was cancelled') from None
                 raise
             if 'error' in response:
                 errors = {'TimeoutError': TimeoutError, 'ValueError': ValueError, 'KeyError': KeyError,

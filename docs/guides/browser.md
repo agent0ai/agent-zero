@@ -210,6 +210,7 @@ See [MCP Setup](mcp-setup.md) for MCP setup.
 ## Troubleshooting
 
 - **Browser says Chromium is missing:** Choose **Open Browser** in the Browser panel. An empty guest needs network access to install Chromium.
+- **The Browser does not start:** The Browser panel and the agent's Browser step show why Chromium failed, including Chromium's own last error message. Resolve what it names, or ask the agent to look into it, then choose **Open Browser** again.
 - **The Canvas does not follow the agent:** Enable **Autofocus active page** in Browser settings.
 - **Bring Your Own Browser cannot start:** Keep A0 CLI connected, verify **Host** is selected in the Browser settings menu, and check `/browser status` in A0 CLI.
 
