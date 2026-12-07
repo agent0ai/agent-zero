@@ -9,7 +9,7 @@
 - `left-sidebar.html` and `sidebar-store.js` own sidebar shell and shared state.
 - `top-section/` owns header and quick actions.
 - `chats/` owns chat list UI and state; `chat-tree.html` is the shared parent/subagent row for direct and parallel delegation.
-- Plugin sections render through the `sidebar-extensions` extension point; core owns the `#extensions-section` container and its layout styles in `left-sidebar.html`, and the `_scheduler` plugin contributes the tasks list there.
+- Plugin sections render through the `sidebar-extensions` extension point; core owns the `#extensions-section` container and its layout styles in `left-sidebar.html`, and the `_scheduler` plugin contributes the tasks list there. Core flattens the contribution's thin `x-component` reference so the list's scroll container keeps a bounded height.
 - `bottom/` owns lower sidebar controls and preferences panel.
 
 ## Local Contracts
