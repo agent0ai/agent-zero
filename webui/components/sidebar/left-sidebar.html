@@ -55,6 +55,17 @@
       display: contents;
     }
 
+    /* off-screen list rows skip layout, so a fold or scroll never reflows the whole list at once */
+    .chat-tree-item {
+      content-visibility: auto;
+      contain-intrinsic-size: auto 39px;
+    }
+
+    .task-list-item {
+      content-visibility: auto;
+      contain-intrinsic-size: auto 76px;
+    }
+
     /* Left Panel styles from index.css */
     #left-panel {
       background-color: var(--color-panel);
@@ -71,7 +82,7 @@
       user-select: none;
       -webkit-user-select: none;
       /* Safari compatibility */
-      height: 100vh;
+      height: 100dvh;
       /* Ensure full height */
       overflow: hidden;
       /* Prevent overall panel overflow */
@@ -103,7 +114,6 @@
       min-height: 0;
       /* Critical for allowing flex children to shrink */
       overflow: hidden;
-      justify-content: space-between;
       margin-top: 6.5rem;
       padding: var(--spacing-md) var(--spacing-md) 0 var(--spacing-md);
     }
@@ -141,6 +151,17 @@
       overflow: hidden;
     }
 
+    /* the folded chats header hugs the top under the visor; the panel space-between pins the bottom block down */
+    #chats-section.section-folded {
+      flex: 0 0 auto;
+    }
+
+    /* while chats stays folded, an open section in the extensions area takes the released height instead */
+    #left-panel:has(#chats-section.section-folded) #extensions-section:has(.collapse.show) {
+      flex: 1 1 auto;
+      max-height: none;
+    }
+
     /* Plugin sections container inside sidebar */
     #extensions-section {
       display: -webkit-flex;
@@ -150,7 +171,7 @@
       flex: 0 0 auto;
       /* Shrink to content, no reserved space */
       max-height: 40%;
-      /* Limit to 40% of viewport height when expanded */
+      /* Limit to 40% of viewport height when expanded; lifted while Chats is folded */
       margin-top: 0;
       margin-inline-start: calc(0px - var(--spacing-sm));
       width: calc(100% + var(--spacing-sm));
@@ -170,17 +191,13 @@
       display: contents;
     }
 
-    /* Bootstrap collapse elements need proper display for animation to work */
+    /* shown sidebar collapse lists render as a flex column */
+    #chats-section .collapse,
     #extensions-section .collapse {
       display: flex;
       flex-direction: column;
       flex: 1;
       min-height: 0;
-    }
-
-    /* During the collapsing transition, allow height animation to control size */
-    #extensions-section .collapsing {
-      flex: 0 0 auto !important;
     }
 
     /* Common section header styling (Chats, Tasks) - matching Preferences style */
@@ -226,14 +243,73 @@
     }
 
     @media (max-height: 600px) {
-      #chats-section {
+      /* an open Chats section keeps the top area's height so its list stays usable */
+      #chats-section:not(.section-folded) {
         min-height: 100%;
       }
 
+      /* the sections below an open Chats section stay reachable by scrolling the top area */
       .left-panel-top {
         overflow-y: auto;
         -webkit-scroll-behavior: smooth;
         scroll-behavior: smooth;
+      }
+    }
+
+    @media (max-height: 600px) and (orientation: landscape) {
+      /* the folded section headers stay reachable when Preferences takes the panel height */
+      #left-panel > .left-panel-top {
+        min-height: 6rem;
+        /* the collapsed header card only needs its icon row in this viewport */
+        margin-top: 4.5rem;
+      }
+
+      /* the one open section takes the height the folded ones release */
+      #extensions-section {
+        flex: 0 0 auto;
+        max-height: none;
+      }
+
+      #extensions-section .section-header {
+        margin-bottom: 0;
+      }
+
+      /* an open Preferences list scrolls instead of pushing the folded headers out of the panel */
+      #left-panel > .left-panel-bottom {
+        flex: 0 1 auto;
+        min-height: 3.5rem;
+        overflow-y: auto;
+        /* a layout scrollbar would squeeze the sections and misalign their chevrons */
+        scrollbar-width: none;
+      }
+
+      #left-panel > .left-panel-bottom::-webkit-scrollbar {
+        display: none;
+      }
+
+      /* with chats folded the top area keeps its folded headers fully visible and the bottom panel scrolls */
+      #left-panel:has(#chats-section.section-folded) > .left-panel-top {
+        flex: 1 0 auto;
+      }
+
+      /* while every section is folded the top area keeps its content height */
+      #left-panel:has(#chats-section.section-folded):not(:has(.collapse.show)) > .left-panel-top {
+        flex: 0 0 auto;
+      }
+
+      /* a chats or tasks section open: the top area is bounded to the leftover height so the open list scrolls inside */
+      #left-panel:has(#chats-section.section-folded):has(#chats-section .collapse.show, #extensions-section .collapse.show) > .left-panel-top {
+        flex: 1 0 0%;
+      }
+
+      /* extreme short heights scroll the panel instead of clipping the sections */
+      #left-panel:has(#chats-section.section-folded) {
+        overflow-y: auto;
+        scrollbar-width: none;
+      }
+
+      #left-panel:has(#chats-section.section-folded)::-webkit-scrollbar {
+        display: none;
       }
     }
   </style>

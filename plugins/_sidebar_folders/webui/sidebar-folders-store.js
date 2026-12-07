@@ -326,6 +326,7 @@ export const store = createStore("sidebarFolders", {
     this.menu = menu;
     this.menuProject = project;
     this.menuTrigger = trigger;
+    this._menuViewportWidth = window.innerWidth;
     const rect = trigger.getBoundingClientRect();
     this.menuStyle = {
       left: `${Math.max(8, Math.min(rect.right - 232, window.innerWidth - 240))}px`,
@@ -363,6 +364,15 @@ export const store = createStore("sidebarFolders", {
   cancelMenuExit() {
     clearTimeout(menuExitTimer);
     menuExitTimer = null;
+  },
+
+  // a phone keyboard shrinks the viewport height only, so an open search popover survives it
+  menuResize() {
+    const width = window.innerWidth;
+    const previous = this._menuViewportWidth;
+    this._menuViewportWidth = width;
+    if (this.menu === "search" && previous === width) return;
+    this.dismissMenus();
   },
 
   dismissMenus() {

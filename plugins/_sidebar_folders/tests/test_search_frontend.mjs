@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 function setup() {
-  const pending = [], selected = [], errors = [];
+  const pending = [], selected = [], errors = [], viewport = {width: 412, height: 915};
   const contexts = [{id:'parent',name:'Parent',project:{name:'project'}}, {id:'child',parent_context_id:'parent'}, {id:'other',name:'Other'}];
   const task = {id:'task',task_name:'Daily report'};
   const source = readFileSync(new URL('../webui/sidebar-folders-store.js', import.meta.url), 'utf8')
@@ -15,13 +15,15 @@ function setup() {
     createStore:(_,value)=>value,
     callJsonApi:(url)=>url.endsWith('/search') ? new Promise((resolve,reject)=>pending.push({resolve,reject})) : Promise.resolve({ok:true}),
     toastFrontendError:message=>errors.push(message), chats, tasks,
-    sidebar:{unregisterRowListExtension(){}}, projects:{projectList:[{name:'project',title:'Project'}]},
+    sidebar:{unregisterRowListExtension(){},rowMenuClose(){}}, projects:{projectList:[{name:'project',title:'Project'}]},
     pins:{isPinned:()=>false,isProjectPinned:()=>false,sortItems:(_,rows)=>rows},
-    document:{activeElement:null},clearTimeout,console,
+    document:{activeElement:null,querySelector:()=>null},clearTimeout,console,
+    window:{get innerWidth(){return viewport.width},get innerHeight(){return viewport.height}},
+    Alpine:{nextTick:callback=>callback()},
   });
   chats.topLevelContexts=()=>store.sortRows('chat',contexts.filter(row=>!row.parent_context_id));
   tasks.visibleTasks=()=>store.sortRows('task',tasks.tasks);
-  return {store,pending,selected,errors,contexts,task};
+  return {store,pending,selected,errors,contexts,task,viewport};
 }
 
 test('one query matches chat descendants and task logs without filtering Welcome sections',async()=>{
@@ -67,4 +69,21 @@ test('No search clears results and late failures cannot disturb a newer query',a
   await store.setConfig({search_mode:'none'});
   assert.equal(store.searchQuery,'');assert.equal(store.searchActive,false);
   await store.search();assert.equal(pending.length,1,'hidden search never requests data');
+});
+
+test('a keyboard height change keeps the open search popover while a width change dismisses it',async()=>{
+  const {store,viewport}=setup();
+  const trigger={getBoundingClientRect:()=>({right:200,bottom:100})};
+  store.openMenu('search',trigger);
+  assert.equal(store.menu,'search');
+  viewport.height=520;
+  store.menuResize();
+  assert.equal(store.menu,'search','a phone keyboard shrinking the height keeps the popover');
+  viewport.width=800;
+  store.menuResize();
+  assert.equal(store.menu,'','a width change such as rotation still dismisses it');
+  store.openMenu('folder',trigger);
+  viewport.height=520;
+  store.menuResize();
+  assert.equal(store.menu,'','other menus keep dismissing on any resize');
 });
