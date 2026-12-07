@@ -26,6 +26,7 @@
 - Execute multi-line terminal input as one current-shell compound so intermediate prompts cannot mark queued work complete; preserve `cd`, exports, and other shell state.
 - Treat shell exit as command completion even when no final prompt appears. Recreate a terminated session before its next command.
 - Terminal reset/close must not hang on foreground commands or shells that ignore SIGTERM.
+- Every PTY starts at a fixed 80x25, matching winpty; a 0x0 size makes spinner CLIs loop forever.
 - POSIX PTY I/O is nonblocking. The existing write/drain interface buffers partial writes and yields while the terminal is full; cancellation discards the shell only while POSIX input bytes remain unsent. Fully drained sends retain the shell and its state.
 - TTY destruction uses best-effort kill, never nested event-loop execution; explicit close retains awaited cleanup.
 - Windows cleanup uses the native process methods without looking up POSIX-only signals; the pywinpty adapter passes SIGTERM for forced termination. POSIX close retains process-group TERM-then-KILL escalation.

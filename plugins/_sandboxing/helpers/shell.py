@@ -38,6 +38,7 @@ class SandboxInteractiveSession:
         )
         argv = await asyncio.to_thread(manager.interactive_command, self.name)
         master, slave = pty.openpty()
+        termios.tcsetwinsize(slave, (25, 80))  # match winpty; a 0x0 pty makes spinner CLIs loop
         attrs = termios.tcgetattr(slave)
         attrs[3] &= ~termios.ECHO
         termios.tcsetattr(slave, termios.TCSANOW, attrs)
