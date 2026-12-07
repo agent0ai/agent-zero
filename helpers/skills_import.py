@@ -257,7 +257,6 @@ def import_skills(
         raise FileNotFoundError(f"Source not found: {src}")
 
     dest_root = resolve_skills_destination_root(project_name, agent_profile)
-    dest_root.mkdir(parents=True, exist_ok=True)
 
     extracted_root: Optional[Path] = None
     source_dir: Path
@@ -285,10 +284,14 @@ def import_skills(
         if dry_run:
             imported.append(final_dest)
             continue
-        if final_dest.exists():
-            shutil.rmtree(final_dest)
         final_dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(item.src_skill_dir, final_dest)
+        # Stage in a hidden sibling so a failed copy never costs the existing skill.
+        with tempfile.TemporaryDirectory(prefix=".a0-import-", dir=final_dest.parent) as tmp:
+            staged = Path(tmp, final_dest.name)
+            shutil.copytree(item.src_skill_dir, staged)
+            if final_dest.exists():
+                shutil.rmtree(final_dest)
+            staged.rename(final_dest)
         imported.append(final_dest)
 
     return ImportResult(
