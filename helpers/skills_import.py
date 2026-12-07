@@ -194,7 +194,6 @@ def _resolve_conflict(dest: Path, policy: ConflictPolicy) -> Tuple[Path, bool]:
         return dest, False
 
     if policy == "overwrite":
-        shutil.rmtree(dest)
         return dest, True
 
     # rename
@@ -286,6 +285,8 @@ def import_skills(
         if dry_run:
             imported.append(final_dest)
             continue
+        if final_dest.exists():
+            shutil.rmtree(final_dest)
         final_dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(item.src_skill_dir, final_dest)
         imported.append(final_dest)

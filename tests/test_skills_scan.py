@@ -213,3 +213,21 @@ def test_list_skills_has_mcp_style_search():
     assert "skillSearch" in list_store
     assert "matchesSearchQuery" in list_store
     assert "clearSkillSearch()" in list_store
+
+
+def test_overwrite_preview_keeps_existing_skill(tmp_path):
+    skills_import = _load_skills_import_module(tmp_path)
+
+    source = tmp_path / "pack"
+    (source / "example").mkdir(parents=True)
+    (source / "example" / "SKILL.md").write_text("new", encoding="utf-8")
+    existing = tmp_path / "usr" / "skills" / "pack" / "example" / "SKILL.md"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("old", encoding="utf-8")
+
+    preview = skills_import.import_skills(str(source), conflict="overwrite", dry_run=True)
+    assert preview.imported == [existing.parent]
+    assert existing.read_text(encoding="utf-8") == "old"
+
+    skills_import.import_skills(str(source), conflict="overwrite")
+    assert existing.read_text(encoding="utf-8") == "new"

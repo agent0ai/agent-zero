@@ -39,6 +39,7 @@
 ## Key Concepts
 
 - Zip extraction rejects absolute paths, backslash paths, path traversal, and symlink entries before extraction.
+- `dry_run` never touches destinations: `_resolve_conflict` only decides, and the overwrite policy removes an existing skill folder only on a real import, right before copying.
 - Important called helpers/classes observed in the source: `dataclass`, `strip`, `plugins.is_dir`, `Path`, `base_tmp.mkdir`, `time.strftime`, `target.mkdir`, `_candidate_skill_roots`, `Path.expanduser`, `resolve_skills_destination_root`, `dest_root.mkdir`, `build_import_plan`, `ImportResult`, `child.resolve.relative_to`, `direct.is_dir`, `discover_skill_md_files`, `plugins.iterdir`, `files.get_abs_path`, `zipfile.ZipFile`, `archive.extractall`, `shutil.rmtree`.
 - Keep request/response, tool, or helper semantics documented here at the same time as source changes.
 
