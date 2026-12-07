@@ -71,6 +71,19 @@
   processors in the editor.
   Per-file close/check actions discard or accept the current edit checkpoint,
   while the editor's global save remains the only persistence boundary.
+- Global settings open from the `Global settings` button in the Manage agents header and render inside the shared profile editor.
+- The global view opens in Easy mode, hides the identity controls (avatar and name), and keeps instructions, capabilities, and the model preset; a global Easy surface also hides the Instructions field and skips its client validation.
+- The shared mode switch and Easy instructions validation apply as for profiles with layer-aware wording, and the Advanced nav omits the identity section.
+- The editor topbar scope select is the single scope control and doubles as the layer selector: `Global` (user layer `usr/prompts/`) or one project layer (`<project>/.a0proj/prompts/` resolved through `helpers.projects.get_project_meta(project_name, "prompts")`).
+- Scope switches route through the same confirm-and-reload path, reload the whole draft and bind to the loaded scope, so closing without saving never leaks a half-changed scope.
+- One draft carries prompts, the model preset, and tool and skill policies for the selected scope, and catalogs reuse the shared prompt inventory with layer-aware source labels.
+- Global writes go to the selected layer root for cataloged Markdown files and to that scope's plugin config JSON for tool and skill policy and the model preset.
+- The config JSON is `usr/plugins/<name>/config.json` or `<project>/.a0proj/plugins/<name>/config.json`, written through `build_global_change_plan` and `apply_change_plan` on the existing scoped, authenticated, CSRF-protected handler.
+- Empty shared instructions are rejected in every layer, so an override is removed through reset; traversal, non-Markdown and reserved names are rejected, bundled `prompts/` and `agents/` stay read-only, and reset removes only the override in the selected layer.
+- `build_global_editor_state` supplies a neutral profile stub so the shared identity-driven store renders without a profile.
+- The Model preset select starts on the preset in use; the `Use current preset` entry still clears a scoped preset override.
+- Opening the editor from any entry point tears down the stacked previous surface first, so only one store-bound copy stays mounted; a declined unsaved-changes prompt keeps the running surface.
+- The chosen editor mode survives scope and layer switches; fresh opens still start in Easy, and a global layer switch with the Advanced Review open recomputes its plan for the newly selected layer.
 - New profiles require a display name and non-empty agent instructions in both
   Easy and Advanced; existing Advanced prompt edits retain per-file semantics.
 - Easy and Advanced share the same segmented capability controls: Default

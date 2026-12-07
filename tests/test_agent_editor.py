@@ -1556,3 +1556,237 @@ def test_backend_has_no_legacy_save_or_model_request_path() -> None:
     assert "call_llm" not in sources
     assert "call_utility_model" not in sources
     assert "litellm" not in sources
+
+
+def _fake_global_paths(monkeypatch: pytest.MonkeyPatch, *roots: Path) -> None:
+    ordered = [str(root) for root in roots]
+
+    def fake_get_paths(*_args, include_project: bool = True, **_kwargs) -> list[str]:
+        if include_project:
+            return ordered
+        return [path for path in ordered if "projects" not in path]
+
+    monkeypatch.setattr(editor.subagents, "get_paths", fake_get_paths)
+
+
+def test_global_editor_state_reports_user_layer_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_root = tmp_path / "usr" / "prompts"
+    framework_root = tmp_path / "framework" / "prompts"
+    plugins_root = tmp_path / "usr" / "plugins"
+    user_root.mkdir(parents=True)
+    framework_root.mkdir(parents=True)
+    plugins_root.mkdir(parents=True)
+    (framework_root / "agent.system.main.tips.md").write_text("Framework tips")
+    monkeypatch.setattr(editor, "USER_PROMPTS_ROOT", user_root)
+    monkeypatch.setattr(editor, "FRAMEWORK_PROMPTS_ROOT", framework_root)
+
+    def determine_plugin_asset_path(
+        plugin_name: str, _project: str, _profile: str, *parts: str
+    ) -> str:
+        return str(plugins_root / plugin_name / Path(*parts))
+
+    monkeypatch.setattr(
+        editor.plugins,
+        "determine_plugin_asset_path",
+        determine_plugin_asset_path,
+    )
+    _fake_global_paths(monkeypatch, user_root, framework_root)
+    import plugins._model_config.helpers.model_config as model_config
+    monkeypatch.setattr(model_config, "get_configured_preset_name", lambda **_kwargs: "Default")
+
+    state = editor.build_global_editor_state("user")
+    assert state["scope"] == {"layer": "user", "project_name": ""}
+    assert state["profile"]["id"] == ""
+    rows = {item["filename"]: item for item in state["prompts"]}
+    assert rows["agent.system.main.tips.md"]["has_override"] is False
+    assert rows["agent.system.main.tips.md"]["inherited"] == "Framework tips"
+    assert state["tools"]["has_override"] is False
+    assert state["skills"]["has_override"] is False
+    assert isinstance(state["skills"]["catalog"], list)
+    assert isinstance(state["model_presets"], list)
+    assert state["model_preset"] == {
+        "effective": "Default",
+        "override": None,
+        "has_override": False,
+    }
+
+
+def test_global_prompt_catalog_labels_layers_and_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_root = tmp_path / "usr" / "prompts"
+    framework_root = tmp_path / "framework" / "prompts"
+    user_root.mkdir(parents=True)
+    framework_root.mkdir(parents=True)
+    (framework_root / "agent.system.main.tips.md").write_text("Framework tips {{tips}}")
+    (user_root / "agent.system.main.specifics.md").write_text("User specifics")
+    monkeypatch.setattr(editor, "USER_PROMPTS_ROOT", user_root)
+    monkeypatch.setattr(editor, "FRAMEWORK_PROMPTS_ROOT", framework_root)
+    _fake_global_paths(monkeypatch, user_root, framework_root)
+
+    rows = {item["filename"]: item for item in editor.global_prompt_catalog("user")}
+    assert rows["agent.system.main.tips.md"]["source_chain"] == ["Framework"]
+    assert rows["agent.system.main.tips.md"]["has_override"] is False
+    assert rows["agent.system.main.tips.md"]["effective"] == "Framework tips {{tips}}"
+    assert rows["agent.system.main.specifics.md"]["source_chain"] == ["Global"]
+    assert rows["agent.system.main.specifics.md"]["state"] == "Overridden here"
+    assert rows["agent.system.main.specifics.md"]["inherited"] == ""
+    with pytest.raises(ValueError, match="project"):
+        editor.global_prompt_catalog("project")
+
+
+@pytest.mark.asyncio
+async def test_global_editor_user_layer_save_and_reset_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_root = tmp_path / "usr" / "prompts"
+    framework_root = tmp_path / "framework" / "prompts"
+    user_root.mkdir(parents=True)
+    framework_root.mkdir(parents=True)
+    (framework_root / "agent.system.main.tips.md").write_text("Framework tips")
+    monkeypatch.setattr(editor, "USER_PROMPTS_ROOT", user_root)
+    monkeypatch.setattr(editor, "FRAMEWORK_PROMPTS_ROOT", framework_root)
+    _fake_global_paths(monkeypatch, user_root, framework_root)
+    handler = AgentEditor(None, None)  # type: ignore[arg-type]
+    save = {"layer": "user", "prompts": {"set": {"agent.system.main.tips.md": "Mine {{tips}}"}}}
+
+    planned = await handler.process({"action": "plan_global", "patch": save}, None)
+    assert planned["written"][0].endswith("usr/prompts/agent.system.main.tips.md")
+    assert not user_root.exists() or not (user_root / "agent.system.main.tips.md").exists()
+    saved = await handler.process({"action": "save_global", "patch": save}, None)
+    assert saved["ok"] is True
+    assert (user_root / "agent.system.main.tips.md").read_text(encoding="utf-8") == "Mine {{tips}}"
+
+    rows = {item["filename"]: item for item in editor.global_prompt_catalog("user")}
+    assert rows["agent.system.main.tips.md"]["has_override"] is True
+    assert rows["agent.system.main.tips.md"]["state"] == "Overridden here"
+    assert rows["agent.system.main.tips.md"]["inherited"] == "Framework tips"
+
+    reset = {"layer": "user", "prompts": {"set": {}, "reset": ["agent.system.main.tips.md"]}}
+    assert (await handler.process({"action": "save_global", "patch": reset}, None))["ok"] is True
+    assert not (user_root / "agent.system.main.tips.md").exists()
+    rows = {item["filename"]: item for item in editor.global_prompt_catalog("user")}
+    assert rows["agent.system.main.tips.md"]["has_override"] is False
+
+
+@pytest.mark.asyncio
+async def test_global_editor_project_layer_isolated_and_rejects_bad_targets(
+    project_scope: tuple[editor._EditorContext, Path],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _context, _agents = project_scope
+    user_root = tmp_path / "usr" / "prompts"
+    project_root = tmp_path / "usr" / "projects" / "demo" / ".a0proj" / "prompts"
+    user_root.mkdir(parents=True)
+    framework_root = tmp_path / "framework" / "prompts"
+    framework_root.mkdir(parents=True)
+    (framework_root / "agent.system.main.tips.md").write_text("Framework tips")
+    (user_root / "agent.system.main.tips.md").write_text("User tips")
+    monkeypatch.setattr(editor, "USER_PROMPTS_ROOT", user_root)
+    monkeypatch.setattr(editor, "FRAMEWORK_PROMPTS_ROOT", framework_root)
+    _fake_global_paths(monkeypatch, project_root, user_root, framework_root)
+    import plugins._model_config.helpers.model_config as model_config
+    monkeypatch.setattr(model_config, "get_configured_preset_name", lambda **_kwargs: "Default")
+    handler = AgentEditor(None, None)  # type: ignore[arg-type]
+    save = {
+        "layer": "project",
+        "project_name": "demo",
+        "prompts": {"set": {"agent.system.main.tips.md": "Project tips"}},
+    }
+
+    assert (await handler.process({"action": "save_global", "patch": save}, None))["ok"] is True
+    assert (project_root / "agent.system.main.tips.md").read_text(encoding="utf-8") == "Project tips"
+    assert (user_root / "agent.system.main.tips.md").read_text(encoding="utf-8") == "User tips"
+
+    rows = {item["filename"]: item for item in editor.global_prompt_catalog("project", "demo")}
+    assert rows["agent.system.main.tips.md"]["state"] == "Overridden here"
+    assert rows["agent.system.main.tips.md"]["source_chain"] == ["Framework", "Global", "Project · demo"]
+
+    user_rows = {item["filename"]: item for item in editor.global_prompt_catalog("user", "demo")}
+    assert user_rows["agent.system.main.tips.md"]["has_override"] is True
+
+    state = editor.build_global_editor_state("project", "demo")
+    assert state["scope"] == {"layer": "project", "project_name": "demo"}
+    state_rows = {item["filename"]: item for item in state["prompts"]}
+    assert state_rows["agent.system.main.tips.md"]["has_override"] is True
+    assert state["model_preset"] == {
+        "effective": "Default",
+        "override": None,
+        "has_override": False,
+    }
+
+    for patch in (
+        {"layer": "user", "prompts": {"set": {"../escape.md": "x"}}},
+        {"layer": "user", "prompts": {"set": {"notes.txt": "x"}}},
+        {"layer": "user", "prompts": {"set": {"AGENTS.md": "x"}}},
+        {"layer": "unknown", "prompts": {"set": {"agent.system.main.tips.md": "x"}}},
+    ):
+        rejected = await handler.process({"action": "plan_global", "patch": patch}, None)
+        assert rejected.status_code == 400
+    assert not (user_root / "notes.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_global_save_rejects_empty_instructions_in_every_layer(
+    project_scope: tuple[editor._EditorContext, Path],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _context, _agents = project_scope
+    user_root = tmp_path / "usr" / "prompts"
+    project_root = tmp_path / "usr" / "projects" / "demo" / ".a0proj" / "prompts"
+    framework_root = tmp_path / "framework" / "prompts"
+    user_root.mkdir(parents=True)
+    framework_root.mkdir(parents=True)
+    (framework_root / editor.SPECIFICS_FILE).write_text("Framework specifics")
+    monkeypatch.setattr(editor, "USER_PROMPTS_ROOT", user_root)
+    monkeypatch.setattr(editor, "FRAMEWORK_PROMPTS_ROOT", framework_root)
+    _fake_global_paths(monkeypatch, project_root, user_root, framework_root)
+    import plugins._model_config.helpers.model_config as model_config
+    monkeypatch.setattr(model_config, "get_configured_preset_name", lambda **_kwargs: "Default")
+    handler = AgentEditor(None, None)  # type: ignore[arg-type]
+
+    for patch in (
+        {"layer": "user", "prompts": {"set": {editor.SPECIFICS_FILE: ""}}},
+        {"layer": "user", "prompts": {"set": {editor.SPECIFICS_FILE: "  \n"}}},
+        {
+            "layer": "project",
+            "project_name": "demo",
+            "prompts": {"set": {editor.SPECIFICS_FILE: ""}},
+        },
+    ):
+        planned = await handler.process({"action": "plan_global", "patch": patch}, None)
+        saved = await handler.process({"action": "save_global", "patch": patch}, None)
+        assert planned.status_code == 400
+        assert saved.status_code == 400
+    assert not (user_root / editor.SPECIFICS_FILE).exists()
+    assert not (project_root / editor.SPECIFICS_FILE).exists()
+
+    written = {
+        "layer": "project",
+        "project_name": "demo",
+        "prompts": {"set": {editor.SPECIFICS_FILE: "Project specifics"}},
+    }
+    assert (await handler.process({"action": "save_global", "patch": written}, None))["ok"] is True
+    assert (project_root / editor.SPECIFICS_FILE).read_text(encoding="utf-8") == "Project specifics"
+
+    reset = {
+        "layer": "project",
+        "project_name": "demo",
+        "prompts": {"set": {}, "reset": [editor.SPECIFICS_FILE]},
+    }
+    assert (await handler.process({"action": "save_global", "patch": reset}, None))["ok"] is True
+    assert not (project_root / editor.SPECIFICS_FILE).exists()
+    rows = {item["filename"]: item for item in editor.global_prompt_catalog("project", "demo")}
+    assert rows[editor.SPECIFICS_FILE]["has_override"] is False
+    assert rows[editor.SPECIFICS_FILE]["effective"] == "Framework specifics"
+
+    policy = {
+        "layer": "project",
+        "project_name": "demo",
+        "tool_policy": {"mode": "off"},
+    }
+    assert (await handler.process({"action": "save_global", "patch": policy}, None))["ok"] is True
+    config = tmp_path / "usr" / "projects" / "demo" / ".a0proj" / "plugins" / "_tool_access" / "config.json"
+    assert json.loads(config.read_text(encoding="utf-8"))["mode"] == "custom"

@@ -26,6 +26,17 @@ SWITCHER = (
 SWITCHER_MIXIN = ROOT / "plugins" / "_model_config" / "webui" / "switcher-mixin.js"
 
 
+def test_global_editor_opens_from_the_manage_agents_header() -> None:
+    modal = MODAL.read_text(encoding="utf-8")
+    header_start = modal.index('class="agent-manager-list-header"')
+    header_end = modal.index('class="agent-manager-list"', header_start)
+    header = modal[header_start:header_end]
+
+    assert 'class="button agent-manager-global"' in header
+    assert '$store.agentEditor.openGlobal()' in header
+    assert 'agent-global-link' not in modal
+
+
 def test_agent_editor_surface_has_normative_entry_points_and_accessible_controls() -> None:
     modal = MODAL.read_text(encoding="utf-8")
     tool_row = TOOL_ROW.read_text(encoding="utf-8")
@@ -80,7 +91,7 @@ def test_agent_editor_surface_has_normative_entry_points_and_accessible_controls
     assert modal.count('x-model="$store.agentEditor.draft.modelPreset"') == 2
     assert modal.count('$el.value = $store.agentEditor.draft.modelPreset') == 2
     assert 'id="agent-editor-easy-model-preset"' in easy_surface
-    easy_identity = easy_surface[easy_surface.index('<section class="agent-easy-identity">'):easy_surface.index('<section class="agent-easy-field">')]
+    easy_identity = easy_surface[easy_surface.index('<section class="agent-easy-identity"'):easy_surface.index('<section class="agent-easy-field"')]
     assert easy_identity.index('id="agent-editor-name"') < easy_identity.index('id="agent-editor-easy-model-preset"')
     assert easy_surface.index('id="agent-editor-easy-model-preset"') < easy_surface.index('id="agent-editor-instructions"')
     assert '`Use current preset (${$store.agentEditor.state.model_preset.effective})`' in modal
@@ -156,7 +167,7 @@ def test_agent_editor_surface_has_normative_entry_points_and_accessible_controls
     assert "$store.agentEditor.restoreProfile($store.agentEditor.state.profile)" in footer
     assert 'class="btn btn-cancel agent-reset-profile"' in footer
     assert '<x-icon name="restore"></x-icon><span>Reset to default</span>' not in footer
-    assert "x-show=\"$store.agentEditor.draft && !$store.agentEditor.draft.creating" in footer
+    assert "x-show=\"!$store.agentEditor.isGlobal && $store.agentEditor.draft && !$store.agentEditor.draft.creating" in footer
     assert ':disabled="$store.agentEditor.saving || !$store.agentEditor.state?.profile?.scope_has_overrides"' in footer
     avatar_reset = 'x-show="$store.agentEditor.state.profile.metadata.avatar.has_override || $store.agentEditor.draft.avatar" @click="$store.agentEditor.resetAvatar()">Reset</button>'
     assert modal.count(avatar_reset) == 2
@@ -188,9 +199,11 @@ def test_agent_editor_surface_has_normative_entry_points_and_accessible_controls
     assert "This agent has a detailed prompt" not in modal
     assert "Replace with simple instructions" not in modal
     assert "easyInstructionsEditable" not in modal
+    assert '<section class="agent-easy-field" x-show="!$store.agentEditor.isGlobal">' in easy_surface
     assert '<textarea id="agent-editor-instructions"' in modal
     assert ':required="$store.agentEditor.draft?.creating"' in easy_surface
     assert '>Instructions <span class="agent-status-badge compact"' in easy_surface
+    assert '<section class="agent-easy-field" x-show="!$store.agentEditor.isGlobal">' in easy_surface
     assert ">Required</span>" in easy_surface
     assert "<h2" not in modal
     assert "Section 1" not in modal
@@ -226,6 +239,7 @@ def test_agent_editor_surface_has_normative_entry_points_and_accessible_controls
     assert 'id="review-identity-title"' not in modal
     review_identity = modal[modal.index('class="review-identity"'):modal.index('class="change-plan"')]
     assert "draft.profileId\"></code>" not in review_identity
+    assert "planStatus === 'ready' && !$store.agentEditor.isGlobal" in review_identity
     assert "width:92vw" in modal
     assert ".modal-inner.agent-editor-advanced .modal-scroll { max-height:none; }" in modal
     assert '.agent-advanced-content > section[data-agent-editor-section="2"] { height:100%; min-height:0; }' in modal
@@ -246,7 +260,7 @@ def test_agent_editor_surface_has_normative_entry_points_and_accessible_controls
     assert ':title="$store.agentEditor.validationErrors().join(\' \')"' in modal
     assert "Fix the highlighted issues before saving" not in modal
     assert "$store.agentEditor.view === 'editor' && !$store.agentEditor.pendingMutation" in modal
-    assert 'x-show="$store.agentEditor.view === \'editor\' && !$store.agentEditor.draft?.creating"' in modal
+    assert 'x-show="$store.agentEditor.view === \'editor\' && !($store.agentEditor.draft?.creating || $store.agentEditor.isGlobal)"' in modal
     assert 'class="btn btn-ok" x-show="$store.agentEditor.view === \'editor\'"' in modal
     assert "Delete all customizations in" in modal
     assert '.agent-editor input[type="checkbox"]' not in modal
@@ -712,6 +726,16 @@ navigator.clipboard = undefined;
 await store.copyPromptPath();
 if (toasts.at(-1)?.[1] !== "error") throw new Error("missing clipboard reported success");
 store.projectName = "";
+store.intent = { view: "global", contextId: "" };
+store.mode = "easy";
+const keptCreating = store.draft.creating;
+store.draft.creating = false;
+const keptInstructions = store.instructions.value;
+store.instructions.value = "";
+if (store.validationIssues().some(issue => issue.key === "instructions")) throw new Error("hidden global instructions still validated");
+store.instructions.value = keptInstructions;
+store.draft.creating = keptCreating;
+store.intent = { view: "manage", contextId: "" };
 const originalInstructions = store.instructions.value;
 store.instructions.value = '{{ include "base.md" }}\n{{if available}}\n{{endif}}\nSave in {{workdir_path}}.';
 if (store.promptVariableExample !== "{{workdir_path}}") throw new Error("variable hint showed a template directive");
@@ -720,6 +744,10 @@ if (store.promptVariableExample !== "{{agent_profiles}}") throw new Error("varia
 store.instructions.value = "Plain instructions";
 if (store.promptVariableExample !== "{{name}}") throw new Error("variable hint fallback missing");
 store.instructions.value = originalInstructions;
+store.state.model_preset = { has_override: false, effective: "Current" };
+if (store.draftPolicyState().modelPreset !== "Current") throw new Error("the model preset did not start on the preset in use");
+store.state.model_preset = { has_override: true, override: "Codex", effective: "Codex" };
+if (store.draftPolicyState().modelPreset !== "Codex") throw new Error("an override preset did not start selected");
 store.state.model_preset.effective = "Current";
 store.state.model_presets = [{ name: "Codex" }];
 store.draft.modelPreset = "Codex";
@@ -1076,13 +1104,11 @@ store.showManager();
 if (store.view !== "manage" || store.mode !== "easy" || store.draft !== null || store.initialDraft !== null || store.error || Object.keys(store.promptEditBaselines).length) throw new Error("Back did not discard editor state before Manage");
 """
     module_source = harness + "\n" + source + "\n" + checks
-    module_url = "data:text/javascript;base64," + base64.b64encode(
-        module_source.encode("utf-8")
-    ).decode("ascii")
     subprocess.run(
-        ["node", "--input-type=module", "-e", f"await import('{module_url}')"],
-        check=True,
+        ["node", "--input-type=module"],
+        input=module_source,
         text=True,
+        check=True,
     )
 
 
@@ -1151,3 +1177,450 @@ def test_easy_editor_textarea_resizes_instantly() -> None:
     assert rule, "the Easy editor textarea rule is missing"
     assert "resize:vertical" in rule.group(1)
     assert "transition:none" in rule.group(1)
+
+
+GLOBAL_STORE = ROOT / "plugins" / "_agent_editor" / "webui" / "agent-editor-global-store.js"
+GLOBAL_MODAL = ROOT / "plugins" / "_agent_editor" / "webui" / "global.html"
+
+
+def test_global_editor_surface_is_folded_into_the_profile_editor() -> None:
+    modal = MODAL.read_text(encoding="utf-8")
+    store = STORE.read_text(encoding="utf-8")
+
+    assert "agent-editor-global-store" not in modal
+    assert "agentEditorGlobal" not in modal
+    assert not re.search(r'^\s*import\s+"/plugins/', modal, re.MULTILINE), "the component loader rewrites only imports with bindings, so bare side-effect imports fail to resolve in plugin surfaces"
+    assert not GLOBAL_STORE.exists()
+    assert not GLOBAL_MODAL.exists()
+    assert '$store.agentEditor.openGlobal()' in modal
+    assert "Global agent settings" not in modal
+    assert "Global settings" in modal
+    assert "Global agent settings" not in store
+    assert "Global settings" in store
+    assert 'scope-picker' not in modal
+    assert "Every profile, all projects" not in modal
+    assert "navItems" in modal and "navItems" in store
+    assert 'get isGlobal()' in store
+    assert 'makeGlobalDraft()' in store
+    assert 'buildGlobalPatch()' in store
+    assert 'reloadGlobalScope' in store
+    assert 'action: "plan_global"' in store
+    assert 'action: "save_global"' in store
+
+
+def test_global_editor_scope_is_accessible_in_the_shared_editor() -> None:
+    modal = MODAL.read_text(encoding="utf-8")
+    store = STORE.read_text(encoding="utf-8")
+
+    topbar = modal.split('class="agent-editor-heading"', 1)[1].split("</header>", 1)[0]
+    assert "<span>Project</span>" in topbar
+    assert '<option value="">Global</option>' in topbar
+    assert "$store.agentEditor.onScopeChanged()" in topbar
+    assert "Global settings layer" not in modal
+    assert "Global settings project" not in modal
+    assert 'aria-label="Prompt file list"' in modal
+    assert 'setAttribute("aria-label", "Prompt Markdown")' in store
+    assert 'promptEditPending' in modal
+    assert 'Reset to default' in modal
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is required")
+def test_global_save_applies_the_returned_state_to_the_open_draft() -> None:
+    source = re.sub(r"^import .*?;\n", "", STORE.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    harness = r"""
+const createStore = (_name, value) => value;
+const calls = [];
+const toasts = [];
+let savedPrompts = [];
+let savedPreset = {};
+const callJsonApi = async (endpoint, payload) => {
+  calls.push({ endpoint, payload });
+  if (payload?.action === "global_editor") return {
+    ok: true,
+    state: {
+      scope: { layer: payload.layer, project_name: payload.project_name },
+      profile: { id: "", origin: "", built_in: false, deletable: false, metadata: { title: {}, description: {}, context: {}, avatar: {} }, avatar_url: "" },
+      prompts: [
+        { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Shared instructions", inherited: "Framework default", state: "Default", has_override: false, source_chain: [] },
+      ],
+      prompts_complete: true,
+      model_preset: { has_override: false, effective: "Default" },
+      model_presets: [],
+      tools: { policy: { mode: "inherit" }, effective_policy: { mode: "inherit", default: "allow", mcp_default: "allow", allowed: [], blocked: [] }, has_override: false, catalog: [] },
+      skills: { policy: { mode: "inherit" }, effective_policy: { mode: "inherit", default: "allow", allowed: [], blocked: [] }, has_override: false, catalog: [] },
+    },
+  };
+  if (payload?.action === "save_global") return {
+    ok: true, written: [], deleted: [], warnings: [],
+    state: { ...store.state, prompts: savedPrompts, model_preset: savedPreset },
+  };
+  return { ok: true };
+};
+const fetchApi = async () => ({ ok: true, json: async () => ({ ok: true, data: [] }) });
+const closeModal = async () => {};
+const openModal = async () => {};
+const showConfirmDialog = async () => true;
+const chatsStore = { selected: "", selectedContext: null };
+const modelConfigStore = { loadAgentProfiles: async () => {} };
+globalThis.window = globalThis;
+globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
+globalThis.sessionStorage = { setItem: () => {}, getItem: () => "", removeItem: () => {} };
+globalThis.localStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
+globalThis.requestAnimationFrame = callback => callback();
+globalThis.justToast = (...args) => toasts.push(args);
+"""
+    checks = r"""
+const assert = (await import('node:assert/strict')).default;
+store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.view = "editor";
+store.mode = "easy";
+store.section = "2";
+store.layer = "user";
+store.scopeProject = "";
+await store.loadGlobal();
+assert.equal(store.promptDisplayState(store.instructions), "Default");
+
+store.instructions.value = "Rewritten shared instructions";
+savedPrompts = [
+  { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Rewritten shared instructions", inherited: "Framework default", state: "Overridden here", has_override: true, source_chain: [] },
+];
+savedPreset = { has_override: true, effective: "Default", override: "Codex" };
+assert.equal(await store.save(), true);
+assert.equal(store.state.model_preset.has_override, true, "the saved scope state replaces the loaded one");
+assert.equal(store.instructions.has_override, true, "the saved override reaches the open draft row");
+assert.equal(store.promptDisplayState(store.instructions), "Customized by you", "the saved row no longer reads as a default");
+assert.equal(store.dirty, false, "saving refreshes the baseline");
+
+store.resetPrompt(SPECIFICS);
+savedPrompts = [
+  { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Framework default", inherited: "Framework default", state: "Inherited", has_override: false, source_chain: [] },
+];
+savedPreset = { has_override: false, effective: "Default" };
+assert.equal(await store.save(), true);
+assert.equal(store.instructions.has_override, false, "a saved reset clears the override on the draft row");
+assert.equal(store.instructions.reset, false, "a saved reset no longer reports a pending reset");
+assert.equal(store.promptDisplayState(store.instructions), "Default");
+assert.equal(store.state.model_preset.has_override, false);
+assert.equal(store.dirty, false);
+"""
+    module_source = harness + "\n" + source + "\n" + checks
+    subprocess.run(
+        ["node", "--input-type=module"],
+        input=module_source,
+        text=True,
+        check=True,
+    )
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is required")
+def test_global_scope_reload_never_saves_a_draft_from_the_previous_scope() -> None:
+    source = re.sub(r"^import .*?;\n", "", STORE.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    harness = r"""
+const createStore = (_name, value) => value;
+const calls = [];
+let failLoad = false;
+let pendingLoad = null;
+const callJsonApi = async (_endpoint, payload) => {
+  calls.push(payload);
+  if (payload?.action === "global_editor") {
+    if (failLoad) throw new Error("scope unavailable");
+    if (pendingLoad) await pendingLoad;
+    return {
+      ok: true,
+      state: {
+        scope: { layer: payload.layer, project_name: payload.project_name },
+        profile: { id: "", origin: "", built_in: false, deletable: false, metadata: { title: {}, description: {}, context: {}, avatar: {} }, avatar_url: "" },
+        prompts: [
+          { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Shared instructions", inherited: "Framework default", state: "Default", has_override: false, source_chain: [] },
+        ],
+        prompts_complete: true,
+        model_preset: { has_override: false, effective: "Default" },
+        model_presets: [],
+        tools: { policy: { mode: "inherit" }, effective_policy: { mode: "inherit", default: "allow", mcp_default: "allow", allowed: [], blocked: [] }, has_override: false, catalog: [] },
+        skills: { policy: { mode: "inherit" }, effective_policy: { mode: "inherit", default: "allow", allowed: [], blocked: [] }, has_override: false, catalog: [] },
+      },
+    };
+  }
+  return { ok: true, written: [], deleted: [], warnings: [], state: store.state };
+};
+const fetchApi = async () => ({ ok: true, json: async () => ({ ok: true, data: [] }) });
+const closeModal = async () => {};
+const openModal = async () => {};
+const showConfirmDialog = async () => true;
+const chatsStore = { selected: "", selectedContext: null };
+const modelConfigStore = { loadAgentProfiles: async () => {} };
+globalThis.window = globalThis;
+globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
+globalThis.sessionStorage = { setItem: () => {}, getItem: () => "", removeItem: () => {} };
+globalThis.localStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
+globalThis.requestAnimationFrame = callback => callback();
+globalThis.justToast = () => {};
+"""
+    checks = r"""
+const assert = (await import('node:assert/strict')).default;
+store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.view = "editor";
+store.mode = "easy";
+store.section = "2";
+store.layer = "user";
+store.scopeProject = "";
+await store.loadGlobal();
+store.instructions.value = "Edit confirmed as discarded";
+
+let release;
+pendingLoad = new Promise((resolve) => { release = resolve; });
+const switching = store.reloadGlobalScope("project", "demo");
+await null; await null; await null; await null;
+assert.equal(store.loading, true);
+assert.equal(await store.save(), false, "a save during a scope load is refused");
+assert.equal(calls.some(call => call.action === "save_global"), false, "the old draft never reaches the new layer");
+release();
+pendingLoad = null;
+await switching;
+assert.equal(store.layer, "project");
+assert.equal(store.instructions.value, "Shared instructions");
+
+failLoad = true;
+store.instructions.value = "Edit kept by the failed switch";
+await store.reloadGlobalScope("user", "");
+assert.equal(store.layer, "project", "a failed load keeps the loaded layer");
+assert.equal(store.scopeProject, "demo");
+assert.equal(store.projectName, "demo");
+assert.equal(store.instructions.value, "Edit kept by the failed switch", "a failed load keeps the previous draft");
+assert.equal(calls.some(call => call.action === "plan_global"), false, "a failed load previews no plan");
+"""
+    module_source = harness + "\n" + source + "\n" + checks
+    subprocess.run(
+        ["node", "--input-type=module"],
+        input=module_source,
+        text=True,
+        check=True,
+    )
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is required")
+def test_global_editor_uses_the_easy_surface_and_one_scope_selector() -> None:
+    source = re.sub(r"^import .*?;\n", "", STORE.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    harness = r"""
+const createStore = (_name, value) => value;
+const calls = [];
+const toasts = [];
+const confirmations = [];
+let confirmResult = true;
+const callJsonApi = async (endpoint, payload) => {
+  calls.push({ endpoint, payload });
+  if (payload?.action === "global_editor") return {
+    ok: true,
+    state: {
+      scope: { layer: payload.layer, project_name: payload.project_name },
+      profile: { id: "", origin: "", built_in: false, deletable: false, metadata: { title: {}, description: {}, context: {}, avatar: {} }, avatar_url: "" },
+      prompts: [
+        { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Shared instructions", inherited: "Framework default", state: "Default", has_override: false, source_chain: [] },
+      ],
+      prompts_complete: true,
+      model_preset: { has_override: false, effective: "Default" },
+      model_presets: [],
+      tools: { policy: { mode: "inherit" }, effective_policy: { mode: "inherit", default: "allow", mcp_default: "allow", allowed: [], blocked: [] }, has_override: false, catalog: [] },
+      skills: { policy: { mode: "inherit" }, effective_policy: { mode: "inherit", default: "allow", allowed: [], blocked: [] }, has_override: false, catalog: [] },
+    },
+  };
+  if (payload?.action === "save_global") return {
+    ok: true, written: [], deleted: [], warnings: [],
+    state: { ...store.state, model_preset: { has_override: true, effective: "Default" } },
+  };
+  return { ok: true };
+};
+const fetchApi = async () => ({ ok: true, json: async () => ({ ok: true, data: [] }) });
+const closeModal = async () => {};
+const openModal = async () => {};
+const showConfirmDialog = async options => { confirmations.push(options); return confirmResult; };
+const chatsStore = { selected: "", selectedContext: null };
+const modelConfigStore = { loadAgentProfiles: async () => {} };
+globalThis.window = globalThis;
+globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
+globalThis.sessionStorage = { setItem: () => {}, getItem: () => "", removeItem: () => {} };
+globalThis.localStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
+globalThis.requestAnimationFrame = callback => callback();
+globalThis.justToast = (...args) => toasts.push(args);
+"""
+    checks = r"""
+const assert = (await import('node:assert/strict')).default;
+store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.mode = "advanced";
+store.section = "1";
+store.layer = "user";
+store.scopeProject = "";
+await store.mount({ isConnected: true, querySelector: () => null, closest: () => null });
+assert.equal(store.view, "editor");
+assert.equal(store.mode, "easy", "opening global settings starts in Easy mode");
+assert.equal(store.section, "2", "a stale saved Identity section moves to Prompt files");
+assert.equal(store.advancedLoaded, true);
+assert.equal(store.projectName, "", "the scope selector mirrors the loaded layer");
+assert.deepEqual(store.navItems.map(item => item.id), ["2", "3", "4", "5", "6"], "the global nav omits the identity section");
+assert.equal(store.navItems.some(item => item.label === "Identity"), false);
+assert.deepEqual(store.navItems.map(item => item.label), ["Prompt files", "Tools", "MCPs", "Skills", "Review"]);
+assert.equal(store.validationIssues().length, 0, "a loaded global draft starts valid");
+assert.equal(store.title, "Global settings");
+
+store.instructions.value = "";
+assert.equal(store.fieldIssue("instructions"), null, "Easy global hides the instructions field from validation");
+assert.equal(store.validationIssues().length, 0);
+assert.deepEqual(store.buildGlobalPatch().prompts.set, { [SPECIFICS]: "" }, "the emptied edit is captured");
+store.instructions.value = "Rewritten shared instructions";
+assert.deepEqual(store.buildGlobalPatch().prompts.set, { [SPECIFICS]: "Rewritten shared instructions" });
+
+store.projectName = "demo";
+await store.onScopeChanged();
+assert.deepEqual(
+  [store.layer, store.scopeProject, store.loadedLayer, store.loadedProject],
+  ["project", "demo", "project", "demo"],
+  "the topbar selector selects the project layer",
+);
+assert.equal(calls.some(call => call.payload?.action === "global_editor" && call.payload?.project_name === "demo"), true);
+assert.equal(store.projectName, "demo");
+store.projectName = "";
+await store.onScopeChanged();
+assert.equal(store.layer, "user", "the topbar selector returns to the user layer");
+assert.equal(store.scopeProject, "");
+assert.equal(store.projectName, "");
+assert.equal(store.dirty, false, "a scope reload starts clean");
+
+store.instructions.value = "Unsaved layer edit";
+store.projectName = "demo";
+confirmResult = false;
+await store.onScopeChanged();
+assert.equal(store.layer, "user", "a cancelled scope change keeps the loaded layer");
+assert.equal(store.projectName, "", "a cancelled scope change reverts the selector");
+assert.equal(store.instructions.value, "Unsaved layer edit", "a cancelled scope change keeps the draft");
+assert.equal(store.dirty, true);
+confirmResult = true;
+store.projectName = "demo";
+await store.onScopeChanged();
+assert.equal(store.layer, "project", "a confirmed scope change reloads the draft");
+assert.equal(store.scopeProject, "demo");
+assert.equal(store.instructions.value, "Shared instructions", "a scope reload discards unsaved edits");
+assert.equal(store.dirty, false);
+
+store.instructions.value = "Layer override for demo";
+assert.deepEqual(store.buildGlobalPatch().prompts.set, { [SPECIFICS]: "Layer override for demo" });
+const saved = await store.save();
+assert.equal(saved, true);
+assert.equal(calls.some(call => call.payload?.action === "save_global"), true, "Easy saving uses the global plan");
+assert.equal(toasts.at(-1)?.[0], "Global settings saved.");
+assert.equal(store.mode, "easy", "saving keeps the Easy surface");
+assert.equal(store.dirty, false, "saving refreshes the baseline");
+"""
+    module_source = harness + "\n" + source + "\n" + checks
+    subprocess.run(
+        ["node", "--input-type=module"],
+        input=module_source,
+        text=True,
+        check=True,
+    )
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is required")
+def test_agent_editor_replaces_the_stacked_surface_and_keeps_the_mode_across_scopes() -> None:
+    source = re.sub(r"^import .*?;\n", "", STORE.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    harness = r"""
+const createStore = (_name, value) => value;
+const calls = [];
+let isModalOpenResult = false;
+let openCount = 0;
+let closeCount = 0;
+let closeModalResult = true;
+const isModalOpen = () => isModalOpenResult;
+const closeModal = async () => { closeCount++; if (closeModalResult) isModalOpenResult = false; return closeModalResult; };
+const openModal = async () => { openCount++; isModalOpenResult = true; return "opened"; };
+const callJsonApi = async (_endpoint, payload) => {
+  calls.push(payload);
+  if (payload?.action === "global_editor") return {
+    ok: true,
+    state: {
+      scope: { layer: payload.layer, project_name: payload.project_name },
+      profile: { id: "", origin: "", built_in: false, deletable: false, metadata: { title: {}, description: {}, context: {}, avatar: {} }, avatar_url: "" },
+      prompts: [
+        { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Shared instructions", inherited: "Framework default", state: "Default", has_override: false, source_chain: [] },
+      ],
+      prompts_complete: true,
+      model_preset: { has_override: false, effective: "Default" },
+      model_presets: [],
+      tools: { policy: { mode: "inherit" }, effective_policy: { mode: "inherit", default: "allow", mcp_default: "allow", allowed: [], blocked: [] }, has_override: false, catalog: [] },
+      skills: { policy: { mode: "inherit" }, effective_policy: { mode: "inherit", default: "allow", allowed: [], blocked: [] }, has_override: false, catalog: [] },
+    },
+  };
+  if (payload?.action === "plan_global") return { ok: true, written: [], deleted: [], warnings: [] };
+  return { ok: true };
+};
+const fetchApi = async () => ({ ok: true, json: async () => ({ ok: true, data: [] }) });
+const showConfirmDialog = async () => true;
+const chatsStore = { selected: "", selectedContext: null };
+const modelConfigStore = { loadAgentProfiles: async () => {} };
+globalThis.window = globalThis;
+globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
+globalThis.sessionStorage = { setItem: () => {}, getItem: () => "", removeItem: () => {} };
+globalThis.localStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
+globalThis.requestAnimationFrame = callback => callback();
+globalThis.justToast = () => {};
+"""
+    checks = r"""
+const assert = (await import('node:assert/strict')).default;
+const root = { isConnected: true, querySelector: () => null, closest: () => null };
+
+store.root = root;
+store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.mode = "advanced";
+store.section = "2";
+isModalOpenResult = true;
+await store.openGlobal();
+assert.equal(closeCount, 1, "a stacked previous surface is torn down first");
+assert.equal(openCount, 1, "the replacement surface opens once");
+assert.equal(store.intent.view, "global");
+
+isModalOpenResult = true;
+closeModalResult = false;
+const vetoed = await store.open({ view: "edit", profileId: "researcher" });
+assert.equal(vetoed, false, "a declined discard keeps the running editor open");
+assert.equal(closeCount, 2, "a vetoed replacement attempts the teardown");
+assert.equal(openCount, 1, "a vetoed replacement opens no new surface");
+assert.equal(store.intent.view, "global", "a vetoed replacement keeps the current intent");
+
+closeModalResult = true;
+const second = await store.open({ view: "manage" });
+assert.equal(second, "opened");
+assert.equal(closeCount, 3, "the confirmed replacement tears the previous surface down");
+assert.equal(openCount, 2, "a fresh entry point opens one surface");
+assert.equal(store.intent.view, "manage");
+
+store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.mode = "advanced";
+store.section = "2";
+store.layer = "user";
+store.scopeProject = "";
+store.projectName = "";
+await store.loadGlobal();
+assert.equal(store.mode, "advanced", "a scope reload keeps the chosen editor mode");
+await store.setMode("advanced", "6", false);
+store.projectName = "demo";
+await store.onScopeChanged();
+assert.equal(store.layer, "project");
+assert.equal(store.mode, "advanced", "switching layers keeps the Advanced view");
+assert.equal(store.section, "6");
+assert.deepEqual(calls.at(-1), { action: "plan_global", patch: store.buildGlobalPatch() }, "Review recomputes the plan for the new layer");
+store.projectName = "";
+await store.onScopeChanged();
+assert.equal(store.layer, "user");
+assert.equal(store.mode, "advanced", "switching back keeps the Advanced view");
+store.projectName = "demo";
+await store.onScopeChanged();
+store.projectName = "";
+await store.onScopeChanged();
+assert.equal(store.dirty, false, "navigation-only scope switches never mark the draft dirty");
+"""
+    module_source = harness + "\n" + source + "\n" + checks
+    subprocess.run(
+        ["node", "--input-type=module"],
+        input=module_source,
+        text=True,
+        check=True,
+    )
