@@ -108,10 +108,13 @@ class SandboxWorker:
                 raise SandboxError('Sandbox name is already owned by another caller')
             if self.ready and info.status == 'running':
                 return manager
+        from helpers.plugins import find_plugin_dir
+        plugin_dir = find_plugin_dir(self.plugin)
+        if not plugin_dir:
+            raise SandboxError(f'Plugin {self.plugin} not found')
         self.ready = False
         self._set_progress('starting', 'sandbox', 'Initializing sandbox')
         root = Path(__file__).resolve().parents[1]
-        plugin_dir = root / 'plugins' / self.plugin
         command = ['/bin/sh', '/worker/boot.sh']
         support = request_dir / 'support'
         support.mkdir(exist_ok=True)
@@ -119,7 +122,7 @@ class SandboxWorker:
             if Path(filename).name != filename:
                 raise ValueError('Invalid support filename')
             shutil.copyfile(source, support / filename)
-        mounts = [SandboxMount(plugin_dir, '/plugin'),
+        mounts = [SandboxMount(Path(plugin_dir), '/plugin'),
                   SandboxMount(root / 'plugins/_sandboxing/sandbox', '/worker'),
                   SandboxMount(request_dir, '/request'),
                   SandboxMount(support, '/support'), *self.mounts]

@@ -147,6 +147,23 @@ def test_worker_call_resolves_the_manager_once(tmp_path, monkeypatch):
     assert len(resolved) == 1
 
 
+def test_worker_mounts_the_resolved_plugin_directory(tmp_path, monkeypatch):
+    instances = tmp_path / 'instances'
+    request = instances / '.worker-inputs/service-custom/request.json'
+    created = {}
+    fake = SimpleNamespace(
+        config=SimpleNamespace(instances_dir=instances),
+        create=lambda name, **kwargs: created.update(kwargs),
+        read_file=lambda name, path, **kw: request.read_text())
+    monkeypatch.setattr(worker_module, 'get_manager', lambda: fake)
+    custom = tmp_path / 'usr/plugins/custom'
+    monkeypatch.setattr('helpers.plugins.find_plugin_dir', lambda name: str(custom) if name == 'custom' else None)
+    SandboxWorker('custom', idle_seconds=None).start()
+    assert created['mounts'][0] == SandboxMount(custom, '/plugin')
+    with pytest.raises(SandboxError, match='not found'):
+        SandboxWorker('missing', idle_seconds=None).start()
+
+
 def test_guest_loop_answers_a_request_and_acknowledges_its_removal(tmp_path):
     source = (Path(__file__).resolve().parents[1] / 'plugins/_sandboxing/sandbox/worker.py').read_text()
     for guest in ('/plugin', '/request', '/var/lib/a0-worker'):

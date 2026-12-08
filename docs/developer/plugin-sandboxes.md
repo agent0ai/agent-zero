@@ -20,11 +20,9 @@ Use [`helpers.sandbox.get_manager()`](../../helpers/sandbox.py) for the configur
 instance-scoped lifecycle rather than building another runtime. The bundled
 [`SandboxWorker`](../../helpers/sandbox_worker.py) provides blocking `call`, async
 `acall`, explicit `aprepare` and `stop`; construction alone does not provision.
-Its current source lookup is `plugins/<plugin>/`, so it is not a drop-in for custom
-plugins under `usr/plugins/`. For those, use the same manager with explicit
-`SandboxMount` source paths, plugin ownership, `service=True`, `share_usr=False`
-and child lifetime (`standalone=False`), following the worker's private input and
-bounded result handling. Mount only required plugin-owned or authorized data;
+It mounts the plugin directory the loader resolves at `/plugin`, preferring
+`usr/plugins/<plugin>/` over `plugins/<plugin>/`, so custom plugins use it the same
+way as bundled ones. Mount only required plugin-owned or authorized data;
 preserve authentication, credential handling and user-data ownership.
 
 Keep manifests/installers with the plugin and execute them inside its persistent
