@@ -1,14 +1,17 @@
 import asyncio
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Callable, Awaitable
 from urllib.parse import urlencode
 
-from plugins._telegram_integration.helpers.sandbox import Bot, TelegramEvent, worker, decode, rpc
+from plugins._telegram_integration.helpers.sandbox import Bot, TelegramEvent, worker, decode, events_stamp, rpc
 from helpers import integration_commands
 
 from helpers.errors import format_error
 from helpers.print_style import PrintStyle
+
+POLL_HEARTBEAT_SECONDS = 20
 
 # Data models
 
@@ -116,9 +119,15 @@ async def start_polling(instance):
     await cache_bot_info(instance)
     await rpc({'action': 'start_polling', 'name': instance.name})
     async def poll():
+        stamp, fetched = None, float('-inf')
         while True:
-            events = await rpc({'action': 'events', 'name': instance.name})
-            await dispatch_events(instance, events)
+            # Worker requests are serialized and costly, so fetch only after a new event stamp.
+            # The periodic fetch still reports stopped guest polling.
+            current = await asyncio.to_thread(events_stamp)
+            if current != stamp or time.monotonic() - fetched > POLL_HEARTBEAT_SECONDS:
+                stamp, fetched = current, time.monotonic()
+                events = await rpc({'action': 'events', 'name': instance.name})
+                await dispatch_events(instance, events)
             await asyncio.sleep(.25)
     instance.task = asyncio.create_task(poll())
     return instance.task

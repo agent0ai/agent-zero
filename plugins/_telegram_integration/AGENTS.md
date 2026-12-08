@@ -32,6 +32,7 @@
 - Restart bots when their token, delivery mode, group mode, webhook URL, or webhook secret changes. Polling may start on the next job-loop tick after saving settings.
 - Webhook dispatch requires an active webhook and a matching nonempty secret header. Setup requires a random 32–256 character secret using letters, digits, `_` or `-`; polling and webhook removal revoke HTTP delivery.
 - Provision the guest on connection test or when an enabled bot needs it. Recreate registered bots after a guest restart. Stop the worker when the last bot stops. Keep SDK errors sanitized and request secrets out of logs.
+- The guest writes `/var/lib/a0-worker/events.stamp` after queuing each event. Polling bots read it through the sandbox manager and request `events` only when it changes, plus a 20 s heartbeat that detects stopped guest polling. Worker requests are serialized across all bots, so `events` must never wait in the guest: replies and other bots would queue behind it.
 - Support global, project, profile, and combined configurations and activation using framework precedence. Each explicitly saved configuration owns separate Telegram bots; inherited configuration does not create another connection. Reusing a Telegram bot ID (including a rotated token) across configurations is rejected on save and pauses all conflicting connections on read, preserving files for review.
 - Global runtime keys remain bot names. Scoped keys include a stable scope digest; state mappings, webhooks, attachments, and replies use those keys. Project/profile-owned bots stay inside their owning scope; new contexts start in that project/profile. Global bots retain default-project and per-user routing.
 - Preserve existing names, including spaces and Unicode, so global session keys do not change on upgrade. Reject path separators/control characters and pause runtime-key collisions. Never infer administrators, merge allowlists, drop scoped overrides, or silently choose between duplicate bot tokens during migration.
@@ -54,7 +55,7 @@
 - Smoke-test connection checks, polling or webhook delivery, per-user context reuse, attachments, and replies when practical.
 - Run `tests/test_telegram_config_scope.py` for all scopes, duplicate-token shutdown, inherited activation, current authorization, revocation, and session isolation.
 - Run `tests/test_telegram_migration.py` for exact configuration/state preservation, private backups, webhook-secret upgrades, symlink preservation, and retry after interrupted or failed writes.
-- Run `python -m pytest -q tests/test_telegram_commands.py tests/test_telegram_webhook_security.py` for command routing, menu bounds, configuration normalization, bot lifecycle, and administrator-only policy persistence and revocation regressions.
+- Run `python -m pytest -q tests/test_telegram_commands.py tests/test_telegram_webhook_security.py` for command routing, menu bounds, configuration normalization, bot lifecycle, stamp-gated event polling, and administrator-only policy persistence and revocation regressions.
 
 ## Child DOX Index
 

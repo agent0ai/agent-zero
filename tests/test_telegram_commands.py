@@ -311,6 +311,31 @@ class TelegramCommandsTests(unittest.TestCase):
         envelope = template.replace("{{sender}}", "Tester").replace("{{body}}", "literal /goal")
         self.assertEqual(commands.parse_slash_invocation(envelope)["command_name"], "")
 
+    def test_polling_fetches_events_only_after_a_new_stamp(self):
+        stamps = [None, None, "1", "1", "2", "2"]
+        actions = []
+
+        async def rpc(payload):
+            actions.append(payload["action"])
+            return []
+
+        async def check():
+            instance = bot_manager.BotInstance(name="bot", bot=SimpleNamespace(token="token"), handlers={})
+            pause = asyncio.sleep
+            with patch.object(bot_manager, "remove_webhook", new_callable=AsyncMock), \
+                 patch.object(bot_manager, "cache_bot_info", new_callable=AsyncMock), \
+                 patch.object(bot_manager, "rpc", rpc), \
+                 patch.object(bot_manager, "events_stamp", lambda: stamps.pop(0) if stamps else "2"), \
+                 patch.object(bot_manager.asyncio, "sleep", lambda _: pause(0)):
+                await bot_manager.start_polling(instance)
+                while stamps:
+                    await pause(0.01)
+                await pause(0.05)
+                await bot_manager.stop_polling(instance)
+        asyncio.run(check())
+        # The first fetch also checks liveness; unchanged stamps skip the serialized worker request.
+        self.assertEqual(actions, ["start_polling", "events", "events", "events"])
+
 
 
 if __name__ == "__main__":

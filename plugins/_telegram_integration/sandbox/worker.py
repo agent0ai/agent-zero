@@ -2,8 +2,10 @@
 import asyncio
 import base64
 import io
+from pathlib import Path
 import sys
 import threading
+import time
 
 sys.path.insert(0, '/plugin/sandbox')
 import bot_manager
@@ -19,6 +21,14 @@ METHODS = {'get_me', 'set_my_commands', 'set_webhook', 'delete_webhook', 'send_m
            'send_document', 'send_photo', 'send_voice', 'send_audio', 'send_video',
            'send_chat_action', 'get_file', 'answer_callback_query'}
 RAW_METHODS = {'sendMessage', 'editMessageText', 'editMessageReplyMarkup'}
+EVENTS_STAMP = Path('/var/lib/a0-worker/events.stamp')
+
+
+def stamp_events():
+    # The host reads this file cheaply and requests events only after it changes.
+    temporary = EVENTS_STAMP.with_suffix('.tmp')
+    temporary.write_text(str(time.time_ns()), encoding='utf-8')
+    temporary.replace(EVENTS_STAMP)
 
 
 def serialize(value):
@@ -37,6 +47,7 @@ async def dispatch(payload):
         def callback(kind):
             async def receive(event):
                 await queue.put({'kind': kind, 'event': serialize(event)})
+                stamp_events()
             return receive
         bot_manager.command_names = payload['commands']
         instance = bot_manager.create_bot(name, payload['token'], callback('message'), callback('start'),

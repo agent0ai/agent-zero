@@ -2,9 +2,18 @@
 import asyncio
 import base64
 from pathlib import Path
+from helpers.sandbox import SandboxError, get_manager
 from helpers.sandbox_worker import SandboxWorker
 
 worker = SandboxWorker('_telegram_integration', idle_seconds=None)
+
+
+def events_stamp():
+    """Read the guest's latest-event stamp without a serialized worker request."""
+    try:
+        return get_manager().read_file(worker.name, 'var/lib/a0-worker/events.stamp')
+    except (OSError, SandboxError):
+        return None
 
 
 async def rpc(payload):
