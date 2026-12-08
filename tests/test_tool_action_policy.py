@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from agent import Agent
-from helpers import responses_tools, skills, tool_policy
+from helpers import parallel_tools, responses_tools, skills, tool_policy
 from helpers.errors import RepairableException
 from helpers.tool_actions import BUNDLED_ACTIONS, action_policy_id, bundled_path
 from plugins._agent_editor.helpers import editor
@@ -227,8 +227,11 @@ async def test_scheduler_skill_uses_whole_tool_access(monkeypatch):
     assert skills.get_loaded_skill_names(agent) == []
 
     policy(monkeypatch)
+    with pytest.raises(ValueError, match='scheduler.*"scheduled-tasks", which is not loaded'):
+        parallel_tools._ensure_parallel_tool_allowed("scheduler", {"action": "list_tasks"}, agent)
     first = agent.get_tool("scheduler", None, {"action": "list_tasks"}, "", agent.loop_data)
     assert skills.get_loaded_skill_names(agent) == ["scheduled-tasks"]
+    parallel_tools._ensure_parallel_tool_allowed("scheduler", {"action": "list_tasks"}, agent)
     agent.loop_data.current_tool = first
     await EnforceToolPolicy(agent).execute(tool_name="scheduler", tool_args=first.args)
     response = await first.execute()

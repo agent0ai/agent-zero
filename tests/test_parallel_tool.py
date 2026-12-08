@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from helpers import parallel_tools
+from helpers import parallel_tools, skills
 from helpers.tool import Response
 
 
@@ -62,6 +62,12 @@ class _FakeAgent:
         self.context = _FakeContext()
         self.agent_name = "A0"
         self.number = 0
+
+
+@pytest.fixture(autouse=True)
+def _no_skill_tools(monkeypatch):
+    # Stub agents have no profile to resolve plugin skill bindings from.
+    monkeypatch.setattr(parallel_tools.skill_tools, "registered", lambda _agent: {})
 
 
 class _FakeDeferredTask:
@@ -192,6 +198,17 @@ def test_normalize_parallel_tool_calls_rejects_disallowed_tools(tool_name: str) 
                 }
             ]
         )
+
+
+def test_normalize_parallel_tool_calls_rejects_only_skill_loading() -> None:
+    def normalize(**tool_args):
+        return parallel_tools.normalize_parallel_tool_calls(
+            [{"tool_name": "skills_tool", "tool_args": tool_args}]
+        )
+
+    with pytest.raises(ValueError, match="skills_tool.*sequentially"):
+        normalize(action="load", skill_name="browser-automation")
+    assert normalize(action="search", query="browser")[0].tool_name == "skills_tool"
 
 
 @pytest.mark.asyncio
@@ -360,6 +377,7 @@ async def test_direct_parallel_worker_inherits_chat_model_override(monkeypatch) 
     )
     override = {"preset_name": "Text only"}
     parent.set_data("chat_model_override", override)
+    skills.set_loaded_skill_names(parent.agent0, ["scheduled-tasks"])
     current_user_message = object()
     parent.agent0.last_user_message = current_user_message
     observed = {}
@@ -367,6 +385,7 @@ async def test_direct_parallel_worker_inherits_chat_model_override(monkeypatch) 
     async def fake_execute_tool_call(agent, *_args, **_kwargs):
         observed["override"] = agent.context.get_data("chat_model_override")
         observed["last_user_message"] = agent.last_user_message
+        observed["skills"] = skills.get_loaded_skill_names(agent)
         return "done"
 
     async def remove_context(context_id):
@@ -387,6 +406,7 @@ async def test_direct_parallel_worker_inherits_chat_model_override(monkeypatch) 
         assert await parallel_tools._run_direct_tool_job(parent_id, job) == "done"
         assert observed["override"] == override
         assert observed["last_user_message"] is current_user_message
+        assert observed["skills"] == ["scheduled-tasks"]
     finally:
         AgentContext.remove(parent_id)
 

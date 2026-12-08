@@ -7,8 +7,9 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, TYPE_CHECKING
 
-from helpers import extract_tools
+from helpers import extract_tools, skill_tools, skills
 from helpers.tool import coerce_bool
+from helpers.tool_actions import requested_actions
 from helpers.defer import DeferredTask, THREAD_BACKGROUND
 from helpers.extension import call_extensions_async
 from helpers.print_style import PrintStyle
@@ -115,7 +116,9 @@ def normalize_parallel_tool_calls(raw_calls: Any) -> list[NormalizedToolCall]:
     return calls
 
 
-def _ensure_parallel_tool_allowed(tool_name: str, tool_args: dict[str, Any]) -> None:
+def _ensure_parallel_tool_allowed(
+    tool_name: str, tool_args: dict[str, Any], agent: "Agent | None" = None
+) -> None:
     if tool_name == "parallel":
         raise ValueError("`parallel` cannot be nested inside another `parallel` call.")
     if (
@@ -129,6 +132,17 @@ def _ensure_parallel_tool_allowed(tool_name: str, tool_args: dict[str, Any]) -> 
     if tool_name in DISALLOWED_PARALLEL_TOOLS:
         raise ValueError(
             f"`{tool_name}` cannot be used inside `parallel`; call it sequentially."
+        )
+    # A skill loads into the calling chat; a worker only inherits what is loaded there.
+    if tool_name == "skills_tool" and "load" in requested_actions("local:skills_tool", tool_args):
+        raise ValueError(
+            "`skills_tool` cannot load a skill inside `parallel`; call it sequentially."
+        )
+    binding = skill_tools.registered(agent).get(tool_name)
+    if binding and binding.skill_name not in skills.get_loaded_skill_names(agent):
+        raise ValueError(
+            f'`{tool_name}` comes from skill "{binding.skill_name}", which is not loaded; '
+            "load the skill sequentially first."
         )
 
 
@@ -221,7 +235,7 @@ async def start_parallel_jobs(
     calls: list[NormalizedToolCall],
 ) -> list[ParallelJob]:
     for call in calls:
-        _ensure_parallel_tool_allowed(call.tool_name, call.tool_args)
+        _ensure_parallel_tool_allowed(call.tool_name, call.tool_args, agent)
     jobs: list[ParallelJob] = []
     context = agent.context
     job_store = _jobs_for_context(context)
@@ -524,6 +538,9 @@ async def _run_direct_tool_job(parent_context_id: str, job: ParallelJob) -> str:
 
         worker_agent = worker_context.agent0
         worker_agent.last_user_message = parent_context.agent0.last_user_message
+        skills.set_loaded_skill_names(
+            worker_agent, skills.get_loaded_skill_names(parent_context.agent0)
+        )
         worker_agent.loop_data = LoopData()
         return await execute_tool_call(
             worker_agent,
@@ -543,7 +560,7 @@ async def execute_tool_call(
     *,
     log_item: "LogItem | None" = None,
 ) -> str:
-    _ensure_parallel_tool_allowed(tool_name, tool_args)
+    _ensure_parallel_tool_allowed(tool_name, tool_args, agent)
 
     tool = _resolve_parallel_tool(agent, tool_name, tool_args, strict=True)
     if not tool:

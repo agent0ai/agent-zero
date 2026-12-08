@@ -6,7 +6,7 @@ Only `tool_name` and `tool_args` are used; if an item is copied from a full repl
 Batch all independent calls that are ready now into one `tool_calls` list, even when they use different tools. Do not split by tool type.
 
 Rules:
-- do not use for one simple call, dependent steps, ordered steps, shared mutable state, or state/tool-availability changes that must happen in the parent context
+- do not use for one simple call, dependent steps, ordered steps, shared mutable state, or state/tool-availability changes that must happen in the parent context, such as loading a skill
 - never nest `parallel`
 - Never include `document_query` in `tool_calls`; it is too heavy for parallel workers, so call it sequentially.
 - Call `goal` sequentially in the owning chat; direct parallel workers have a temporary context and cannot read or update the parent goal.
