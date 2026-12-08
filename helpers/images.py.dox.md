@@ -13,7 +13,8 @@
 - Top-level functions:
 - `prepare_content(content: Any) -> Any`
 - `is_local_ref(url: str) -> bool`
-- `to_data_url(url: str) -> str`
+- `to_data_url(url: str) -> str`: Serializes a local image for a model request, downscaled by `downscale`.
+- `downscale(data: bytes) -> bytes`: Fits images within `MAX_IMAGE_SIDE` (2048 px) in their own format, applying EXIF rotation; smaller images and bytes PIL cannot open or save pass through unchanged. Stored files keep full resolution.
 - `resolve_ref(url: str) -> Path`
 - `compress_image(image_data: bytes, max_pixels: int=..., quality: int=...) -> bytes`: Compress an image by scaling it down and converting to JPEG with quality settings.
 

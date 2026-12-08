@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 def prepare_content(content: Any) -> Any:
@@ -43,8 +43,28 @@ def to_data_url(url: str) -> str:
     mime_type = mimetypes.guess_type(path.name)[0]
     if not mime_type or not mime_type.startswith("image/"):
         raise ValueError(f"Image attachment must have an image MIME type: {path}")
-    encoded = base64.b64encode(path.read_bytes()).decode("utf-8")
+    encoded = base64.b64encode(downscale(path.read_bytes())).decode("utf-8")
     return f"data:{mime_type};base64,{encoded}"
+
+
+# OpenAI and Anthropic downscale past this on their side, so larger images only cost upload bytes.
+MAX_IMAGE_SIDE = 2048
+
+
+def downscale(data: bytes) -> bytes:
+    """Fit an image within MAX_IMAGE_SIDE, keeping its format; other bytes pass through."""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            if max(img.size) <= MAX_IMAGE_SIDE:
+                return data
+            image_format = img.format
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
+            output = io.BytesIO()
+            img.save(output, format=image_format, quality=90)
+            return output.getvalue()
+    except Exception:
+        return data
 
 
 def resolve_ref(url: str) -> Path:

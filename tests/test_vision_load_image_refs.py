@@ -78,6 +78,31 @@ def test_prepare_content_keeps_missing_local_image_refs_strict():
         )
 
 
+def test_model_image_data_urls_fit_the_provider_side_limit(tmp_path):
+    import base64
+    import io
+
+    from PIL import Image
+
+    def sent(name, size):
+        path = tmp_path / name
+        Image.new("RGB", size, "white").save(path)
+        url = images.to_data_url(str(path))
+        assert url.startswith("data:image/png;base64,")
+        return path.read_bytes(), base64.b64decode(url.split(",", 1)[1])
+
+    original, encoded = sent("wide.png", (4096, 1024))
+    assert Image.open(io.BytesIO(encoded)).size == (2048, 512)
+    assert Image.open(io.BytesIO(encoded)).format == "PNG"
+    assert len(encoded) < len(original)
+
+    original, encoded = sent("small.png", (2048, 100))
+    assert encoded == original
+
+    svg = b"<svg xmlns='http://www.w3.org/2000/svg'/>"
+    assert images.downscale(svg) == svg
+
+
 @pytest.mark.anyio
 async def test_vision_load_materializes_local_image_to_chat_artifact(monkeypatch, tmp_path):
     _install_tool_stub(monkeypatch)
