@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from helpers.ws_limits import peer_ws_max_payload_bytes
 from helpers.ws_manager import WsPayloadTooLargeError, get_shared_ws_manager
@@ -79,7 +79,7 @@ class PendingExecOperation:
     loop: asyncio.AbstractEventLoop
     future: asyncio.Future[dict[str, Any]]
     context_id: str | None = None
-    on_output: Callable[[str], Any] | None = None
+    on_output: Callable[[str, bool], Awaitable[None]] | None = None
 
 
 @dataclass
@@ -1515,7 +1515,7 @@ def store_pending_exec_op(
     future: asyncio.Future[dict[str, Any]],
     loop: asyncio.AbstractEventLoop,
     context_id: str | None = None,
-    on_output: Callable[[str], Any] | None = None,
+    on_output: Callable[[str, bool], Awaitable[None]] | None = None,
 ) -> None:
     with _state_lock:
         _pending_exec_ops[op_id] = PendingExecOperation(
@@ -1532,12 +1532,12 @@ def clear_pending_exec_op(op_id: str) -> None:
         _pending_exec_ops.pop(op_id, None)
 
 
-def notify_pending_exec_output(op_id: str, *, sid: str, output: str) -> None:
+def notify_pending_exec_output(op_id: str, *, sid: str, output: str, append: bool) -> None:
     """Hand output streamed by the host to the operation that asked for it."""
     with _state_lock:
         pending = _pending_exec_ops.get(op_id)
     if pending and pending.sid == sid and pending.on_output:
-        pending.loop.call_soon_threadsafe(pending.on_output, output)
+        asyncio.run_coroutine_threadsafe(pending.on_output(output, append), pending.loop)
 
 
 def resolve_pending_exec_op(

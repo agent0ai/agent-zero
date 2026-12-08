@@ -212,12 +212,13 @@ def test_host_execution_output_reaches_the_step_log(monkeypatch):
             self.on_output = on_output
 
         async def execute(self):
-            self.on_output("collecting")
+            await self.on_output("collecting")
             live.append((tool.log.content, tool.log.heading))
             return SimpleNamespace(message="4 tests passed", break_loop=False)
 
     tool = object.__new__(CodeExecution)
     tool.name = "code_execution_tool"
+    tool.set_progress = lambda output: asyncio.sleep(0)
     tool.agent = SimpleNamespace(handle_intervention=lambda: asyncio.sleep(0))
     tool.args = {"runtime": "python", "code": "print(1)", "destination": "host"}
     tool.allow_running = False

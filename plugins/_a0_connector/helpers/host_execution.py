@@ -42,7 +42,7 @@ class HostExecution:
         self.agent = agent
         self.args = args
         self._allow_running = allow_running
-        self._on_output = on_output  # receives the output so far while the host still runs
+        self._on_output = on_output  # async; receives the output so far while the host still runs
 
     @staticmethod
     def _runtime_requires_write_access(runtime: str) -> bool:
@@ -165,6 +165,13 @@ class HostExecution:
             payload["timeouts"] = timeouts
         wait_timeout = self._wait_timeout_for_runtime(runtime, exec_config)
 
+        streamed = ""
+
+        async def on_output(output: str, append: bool) -> None:
+            nonlocal streamed
+            streamed = streamed + output if append else output
+            await self._on_output(streamed)
+
         loop = asyncio.get_running_loop()
         future: asyncio.Future[dict[str, Any]] = loop.create_future()
         store_pending_exec_op(
@@ -173,7 +180,7 @@ class HostExecution:
             future=future,
             loop=loop,
             context_id=context_id,
-            on_output=self._on_output,
+            on_output=on_output if self._on_output else None,
         )
 
         try:

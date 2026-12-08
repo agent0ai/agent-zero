@@ -238,15 +238,18 @@ async def test_host_execution_streams_output_from_the_executing_host_only(remote
     class StreamingManager:
         async def emit_to(self, namespace, sid, event, payload, **kwargs):
             assert payload["stream"] is True
-            for sender, output in (("another-sid", "forged"), (sid, "collecting")):
-                ws_runtime.notify_pending_exec_output(payload["op_id"], sid=sender, output=output)
+            for sender, output, append in (("another-sid", "forged", True), (sid, "collec", True), (sid, "ting", True), (sid, "redrawn", False)):
+                ws_runtime.notify_pending_exec_output(payload["op_id"], sid=sender, output=output, append=append)
             ws_runtime.resolve_pending_exec_op(payload["op_id"], sid=sid, payload={"ok": True, "result": {"output": "done"}})
 
     monkeypatch.setattr(host_execution, "get_shared_ws_manager", lambda: StreamingManager())
     seen = []
 
+    async def on_output(output):
+        seen.append(output)
+
     response = await host_execution.HostExecution(
-        remote_input.agent, {"runtime": "output", "session": 3}, on_output=seen.append
+        remote_input.agent, {"runtime": "output", "session": 3}, on_output=on_output
     ).execute()
 
-    assert seen == ["collecting"] and response.message == "done"
+    assert seen == ["collec", "collecting", "redrawn"] and response.message == "done"

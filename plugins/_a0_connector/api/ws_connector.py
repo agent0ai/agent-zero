@@ -274,7 +274,10 @@ class WsConnector(WsHandler):
 
         if event == "connector_exec_op_output":
             notify_pending_exec_output(
-                str(data.get("op_id", "")), sid=sid, output=str(data.get("output") or "")
+                str(data.get("op_id", "")),
+                sid=sid,
+                output=str(data.get("output") or ""),
+                append=bool(data.get("append")),
             )
             return None
 
