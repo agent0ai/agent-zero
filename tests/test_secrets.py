@@ -1,4 +1,5 @@
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -315,6 +316,27 @@ def test_dotenv_writes_refresh_all_secret_managers(tmp_path, monkeypatch, reload
                 assert manager.mask_values(value) == secrets.alias_for_key(key)
         expected_env = value if reload_env else "synthetic-old-value"
         assert secrets.dotenv.get_dotenv_value(key) == expected_env
+
+
+def test_concurrent_dotenv_writes_keep_every_key(tmp_path, monkeypatch):
+    path = tmp_path / "runtime.env"
+    monkeypatch.setattr(secrets.dotenv, "get_dotenv_file_path", lambda: str(path))
+    keys = [f"SYNTHETIC_KEY_{index}" for index in range(8)]
+
+    for _ in range(25):
+        path.write_text("")
+        barrier = threading.Barrier(len(keys))
+
+        def write(key):
+            barrier.wait()
+            secrets.dotenv.save_dotenv_value(key, "synthetic-value", reload_env=False)
+
+        threads = [threading.Thread(target=write, args=(key,)) for key in keys]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert [key for key in keys if f"{key}=synthetic-value" not in path.read_text()] == []
 
 
 @pytest.mark.parametrize("key", ["API_KEY_TEST_PROVIDER", "TEST_PROVIDER_API_KEY", "TEST_PROVIDER_API_TOKEN"])
