@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -47,7 +48,7 @@ def worker(tmp_path, monkeypatch):
     def start(cancel=None, *, mounts=None):
         result.ready = True
         return fake
-    monkeypatch.setattr(result, '_paths', lambda: (fake, exchange))
+    monkeypatch.setattr(result, '_paths', lambda manager=None: (fake, exchange))
     monkeypatch.setattr(result, 'start', start)
     original_write = result._write_request
     last_id = ['']
@@ -112,6 +113,61 @@ def test_batch_worker_stops_after_success(worker):
         'id': json.loads((exchange / 'request.json').read_text())['id'], 'result': 'done'})
     assert service.call({}) == 'done'
     assert stopped == [service.name]
+
+
+def test_worker_call_resolves_the_manager_once(tmp_path, monkeypatch):
+    instances = tmp_path / 'instances'
+    (instances / 'service-test').mkdir(parents=True)
+    (instances / 'service-test/metadata.json').write_text('{}')
+    request_ids = []
+    def read(*args, **kwargs):
+        request = json.loads((instances / '.worker-inputs/service-test/request.json').read_text())
+        request_ids.append(request.get('id') or request_ids[-1])
+        return json.dumps({'id': request_ids[-1], 'result': 'done'})
+    fake = SimpleNamespace(
+        config=SimpleNamespace(instances_dir=instances), read_file=read,
+        inspect=lambda name: SimpleNamespace(service=True, status='running', ownership={'plugin_id': '_test'}))
+    resolved = []
+    monkeypatch.setattr(worker_module, 'get_manager', lambda: resolved.append(fake) or fake)
+    service = SandboxWorker('_test', idle_seconds=None)
+    service.ready = True
+    assert service.call({}) == 'done'
+    assert len(resolved) == 1
+
+
+def test_guest_loop_answers_a_request_and_acknowledges_its_removal(tmp_path):
+    source = (Path(__file__).resolve().parents[1] / 'plugins/_sandboxing/sandbox/worker.py').read_text()
+    for guest in ('/plugin', '/request', '/var/lib/a0-worker'):
+        assert f"'{guest}" in source
+        source = source.replace(f"'{guest}", f"'{tmp_path}{guest}")
+    request, state = tmp_path / 'request', tmp_path / 'var/lib/a0-worker'
+    for directory in (request, state, tmp_path / 'plugin/sandbox'):
+        directory.mkdir(parents=True)
+    (tmp_path / 'plugin/sandbox/worker.py').write_text('def handle(payload):\n    return payload[::-1]\n')
+    SandboxWorker._write_request(request, {'boot': 'boot'})
+
+    def wait(name, expected):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                if json.loads((state / name).read_text()) == expected:
+                    return True
+            except (OSError, ValueError):
+                pass
+            time.sleep(.01)
+        return False
+
+    guest = subprocess.Popen([sys.executable, '-c', source])
+    try:
+        assert wait('ready.json', {'boot': 'boot'})
+        SandboxWorker._write_request(request, {'id': 'first', 'payload': 'abc'})
+        assert wait('response.json', {'id': 'first', 'result': 'cba'})
+        SandboxWorker._write_request(request, {})
+        assert wait('ack.json', {'id': 'first'})
+        assert not (state / 'response.json').exists()
+    finally:
+        guest.kill()
+        guest.wait()
 
 
 def test_worker_does_not_stop_another_owners_sandbox(worker):

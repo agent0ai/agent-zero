@@ -77,8 +77,9 @@ class SandboxWorker:
         from plugins._sandboxing.helpers.storage import prepare_workspace
         return prepare_workspace(path, seed, gid=self.uid)
 
-    def _paths(self):
-        manager = get_manager()
+    def _paths(self, manager=None):
+        if manager is None:
+            manager = get_manager()
         # This directory is masked in usr mounts and never exposed to other guests.
         request_dir = manager.config.instances_dir / '.worker-inputs' / self.name
         request_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -180,10 +181,10 @@ class SandboxWorker:
         with self.lock:
             self.busy = True
             failed = False
-            request_id = None
+            request_id = directory = None
             try:
                 manager = self.start(cancel, mounts=mounts)
-                _, directory = self._paths()
+                _, directory = self._paths(manager)
                 request_id = uuid.uuid4().hex
                 self._write_request(directory, {'id': request_id, 'payload': payload})
                 deadline = time.monotonic() + timeout
@@ -210,8 +211,8 @@ class SandboxWorker:
                 raise
             finally:
                 self.busy = False
-                _, directory = self._paths()
-                self._write_request(directory, {})
+                if directory:
+                    self._write_request(directory, {})
                 if self.ready and request_id:
                     # Let the guest discard speech/document results before stopping.
                     deadline = time.monotonic() + 1

@@ -1,7 +1,10 @@
 """Guest-only, serialized file RPC. The host mounts /request read-only."""
+import ctypes
 import json
+import os
 from pathlib import Path
 import runpy
+import select
 import time
 
 state = Path('/var/lib/a0-worker')
@@ -14,6 +17,19 @@ def write(name, payload):
     temporary.replace(state / name)
 
 
+def watch_requests():
+    """Return an inotify descriptor woken by the host's atomic request replacement, or None to poll."""
+    libc = ctypes.CDLL(None)
+    fd = libc.inotify_init1(os.O_CLOEXEC)
+    if fd < 0:
+        return None
+    if libc.inotify_add_watch(fd, b'/request', 0x80) < 0:  # IN_MOVED_TO
+        os.close(fd)
+        return None
+    return fd
+
+
+watch = watch_requests()
 write('ready.json', {'boot': json.loads(Path('/request/request.json').read_text()).get('boot')})
 last_id = None
 while True:
@@ -33,4 +49,8 @@ while True:
         except Exception as exc:
             response = {'error': f'{type(exc).__name__}: {exc}'}
         write('response.json', {'id': request_id, **response})
-    time.sleep(.05)
+    # Sleep until the host replaces the request; the timeout bounds latency should the watch be lost.
+    if watch is None:
+        time.sleep(.05)
+    elif select.select([watch], [], [], 1)[0]:
+        os.read(watch, 4096)
