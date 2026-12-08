@@ -277,16 +277,16 @@
 }
 
 .message-body .message-markdown-table-wrap table {
-  width: 100%;
+  width: auto;
   table-layout: auto;
 }
 
+/* Wrap at spaces only; .message lets words break anywhere, which squeezes narrow columns. */
 .message-body .message-markdown-table-wrap th,
 .message-body .message-markdown-table-wrap td {
   white-space: normal;
   overflow-wrap: normal;
   word-break: normal;
-  min-width: min-content;
 }
 
 .message-body .code-block-wrapper{
