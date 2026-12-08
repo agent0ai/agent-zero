@@ -1140,6 +1140,7 @@ async def test_parallel_collect_promotes_history_after_wrapper_result() -> None:
     await tool.after_execution(response)
 
     assert agent.history_events[0][0] == "tool"
+    assert agent.history_events[0][2]["jobs"][0]["result"] == "Loaded images (1)"
     assert agent.history_events[1] == (
         "message",
         False,
