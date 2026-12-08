@@ -218,6 +218,7 @@ def get_remote_releases(author: str, repo: str) -> GitRemoteReleasesResult:
 
 
 def get_remote_commits_since_local(repo_path: str) -> GitRemoteCommitsInfo:
+    repo = None
     try:
         repo = Repo(repo_path)
         if repo.bare:
@@ -289,9 +290,13 @@ def get_remote_commits_since_local(repo_path: str) -> GitRemoteCommitsInfo:
             last_remote_commit_at="",
             error=str(e),
         )
+    finally:
+        if repo is not None:
+            repo.close()
 
 
 def get_repo_release_info(repo_path: str) -> GitRepoReleaseInfo:
+    repo = None
     try:
         repo = Repo(repo_path)
         if repo.bare:
@@ -386,6 +391,9 @@ def get_repo_release_info(repo_path: str) -> GitRepoReleaseInfo:
             release=None,
             error=str(e),
         )
+    finally:
+        if repo is not None:
+            repo.close()
 
 
 def get_git_info():
@@ -601,6 +609,7 @@ def update_repo(repo_path: str, auto_stash: bool = True) -> Repo:
 
 def get_repo_status(repo_path: str) -> dict:
     """Get Git repository status, ignoring A0 project metadata files."""
+    repo = None
     try:
         repo = Repo(repo_path, expand_vars=False)
         if repo.bare:
@@ -669,6 +678,9 @@ def get_repo_status(repo_path: str) -> dict:
         }
     except Exception as e:
         return {"is_git_repo": False, "error": str(e)}
+    finally:
+        if repo is not None:
+            repo.close()
 
 
 def repo_web_url(url: str) -> str:
