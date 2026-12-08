@@ -50,8 +50,9 @@ reports back when it finishes, often after checking the result itself.
 
 ![Agent Zero delegating a parser fix to Claude Code in A0 Launcher](../res/usage/coding-agents/delegate-claude-code.png)
 
-Expand the step that runs the agent to see what it did: each tool it used,
-followed by its own report.
+The step is named after the agent and its task. While the agent works, the
+step shows its messages and each tool it uses as they happen. Expand it later
+to read the whole run.
 
 ![Claude Code's steps and report inside the Agent Zero step](../res/usage/coding-agents/claude-code-steps.png)
 

@@ -55,8 +55,10 @@ def test_delegation_applies_the_policy_and_continues_sessions(tmp_path, capsys):
     first = _run(tmp_path, capsys, permissions="edits")
     again = _run(tmp_path, capsys, session="s1")
 
-    assert "· edit a.py\n" in first and "Working" not in first and "\n\nfix it -> ['yes', 'no', 'no']" in first
-    assert first.rstrip().endswith("[fake session s1, stop reason: end_turn]")
+    assert first == (
+        f"fake · {tmp_path}\n\n· edit a.py\n· edit /etc/passwd\n· execute a.py\n\n"
+        "fix it -> ['yes', 'no', 'no']\n\n[fake session s1, stop reason: end_turn]\n"
+    )
     assert "fix it -> ['yes', 'yes', 'yes']" in again and "old reply" not in again
 
 
@@ -76,3 +78,12 @@ def test_login_shell_path_survives_rc_banners(tmp_path, monkeypatch):
     monkeypatch.setenv("SHELL", str(shell))
 
     assert acp_agent._login_path() == "/from/rc/bin"
+
+
+def test_delegation_steps_are_titled_after_the_agent_and_its_task():
+    from plugins._a0_acp.extensions.python.tool_execute_before._60_acp_agent_step import delegation_title
+
+    include = "§§include(/a0/plugins/_a0_acp/skills/acp-agents/scripts/acp_agent.py)\n\n"
+    assert delegation_title(include + 'run("claude", """Fix the\n parser.""", cwd="/p")') == "Claude Code: Fix the parser."
+    assert delegation_title(include + "with open(f) as w:\n    run('goose', message=brief, command=['goose', 'acp'])") == "goose"
+    assert delegation_title(include + "print(1)") == "" == delegation_title(include + "run(")

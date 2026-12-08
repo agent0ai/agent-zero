@@ -45,6 +45,7 @@ def run(agent, message, cwd=None, session=None, permissions="all", command=None,
         if not shutil.which(name, path=env.get("PATH")):
             return print(f"{title} is not available here: {name} is not installed. Ask the user to install it.")
     argv[0] = shutil.which(argv[0], path=env.get("PATH"))
+    print(f"{title} · {cwd}\n", flush=True)
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as log, subprocess.Popen(
         argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8"
     ) as proc:
@@ -55,22 +56,33 @@ def run(agent, message, cwd=None, session=None, permissions="all", command=None,
             stop = client.call("session/prompt", sessionId=session_id, prompt=[{"type": "text", "text": message}])
         except (AcpError, OSError) as error:
             if getattr(error, "code", None) == _AUTH_REQUIRED:
-                return print(f"{title} needs a sign-in. Ask the user to sign in with {title}'s own login on this computer, then retry.")
+                return client.say(f"{title} needs a sign-in. Ask the user to sign in with {title}'s own login on this computer, then retry.\n", "end")
             log.seek(0)
-            return print(f"{title} failed: {error}", *log.read().splitlines()[-20:], sep="\n")
+            return client.say("\n".join([f"{title} failed: {error}", *log.read().splitlines()[-20:]]) + "\n", "end")
         except KeyboardInterrupt:
             if client.session_id:
                 client.send(method="session/cancel", params={"sessionId": client.session_id})
             raise
-        print("\n" * bool(client.seen) + ("".join(client.answer).strip() or "(no answer)"))
-        print(f"\n[{title} session {session_id}, stop reason: {stop.get('stopReason')}]")
+        if client.said != "text":
+            client.say("(no answer)", "text")
+        client.say(f"[{title} session {session_id}, stop reason: {stop.get('stopReason')}]\n", "end")
 
 
 class _Client:
     def __init__(self, proc, policy, cwd):
         self.proc, self.policy, self.cwd = proc, policy, cwd
         self.next_id, self.session_id, self.replaying = 0, "", False
-        self.answer, self.calls, self.seen = [], {}, set()
+        self.calls, self.seen, self.said, self.tail = {}, set(), "", "\n\n"
+
+    def say(self, text, kind):
+        """Print the transcript as it happens, with a blank line where prose and tool lines meet."""
+        if kind != self.said:
+            text = text.lstrip("\n")
+            if not text:
+                return
+            text = "\n" * (2 - len(self.tail) + len(self.tail.rstrip("\n"))) + text
+        print(text, end="", flush=True)
+        self.said, self.tail = kind, (self.tail + text)[-2:]
 
     def open(self, capabilities, session):
         if session:
@@ -129,14 +141,12 @@ class _Client:
             # Titles sharpen while a call runs ("Terminal" becomes the command), so print them when it ends.
             if call.get("status") in ("completed", "failed") and call.get("title") and call_id not in self.seen and not self.replaying:
                 self.seen.add(call_id)
-                if self.answer and not self.answer[-1].endswith("\n\n"):
-                    self.answer.append("\n\n")
                 title = " ".join(call["title"].split())
-                print(f"· {title[:100]}{'…' * (len(title) > 100)}", flush=True)
+                self.say(f"· {title[:100]}{'…' * (len(title) > 100)}\n", "tool")
         elif kind == "agent_message_chunk" and not self.replaying:
             content = update.get("content") or {}
             if content.get("type") == "text":
-                self.answer.append(content.get("text") or "")
+                self.say(content.get("text") or "", "text")
 
     def decide(self, params):
         call = params.get("toolCall") or {}

@@ -28,8 +28,11 @@ function drawMessageCodeExe({
 }) {
   const commandText = String(kvps?.code ?? "");
   let title = "Code Execution";
-  // show command at the start and end
-  if (commandText && /done_all|code_execution_tool/.test(heading || "")) {
+  if (kvps?.title) {
+    // a backend extension named what this code does
+    title = cleanStepTitle(kvps.title);
+  } else if (commandText && /done_all|code_execution_tool/.test(heading || "")) {
+    // show command at the start and end
     const s = kvps.session;
     title = `${s != null ? `[${s}] ` : ""}${kvps.runtime || "bash"}> ${commandText.trim()}`;
   } else {
