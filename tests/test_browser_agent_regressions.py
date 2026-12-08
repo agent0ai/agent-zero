@@ -1672,7 +1672,6 @@ def test_browser_viewer_defaults_to_interactive_with_screencast_and_snapshot_fal
     assert "imageViewerStore.open(src, { name: \"Browser screenshot\" });" in browser_tool_handler
     assert "if (staticUri) {" in browser_tool_handler
     assert "openStaticScreenshot(staticUri);" in browser_tool_handler
-    assert "delete displayKvps[BROWSER_SNAPSHOT_META_KEY];" in browser_tool_handler
     assert "startBrowserScreenshotPreview(button, image, resolveBrowserPayload)" in browser_tool_handler
     assert "FRAME_FALLBACK_SCREENSHOT_SECONDS" not in ws_browser
     assert '"browser_viewer_state"' in ws_browser
@@ -1789,7 +1788,7 @@ def test_browser_annotate_mode_ui_and_prompt_hooks():
     assert "options.sendImmediately" in browser_store
     assert "clampAnnotationTrayPosition" in browser_store
     assert '"browser_viewer_annotation"' in browser_store
-    assert 'event?.key === "." && (event.metaKey || event.ctrlKey)' in browser_store
+    assert 'matchesChordKey(event, ".") && (event.metaKey || event.ctrlKey)' in browser_store
     assert "Browser annotations" in browser_store
     assert "Instruction:" in browser_store
     assert "Page ${pageIndex + 1}" in browser_store
@@ -1901,7 +1900,7 @@ def test_browser_content_helper_keeps_label_wrapped_controls_referenceable():
         PROJECT_ROOT / "plugins" / "_browser" / "assets" / "browser-page-content.js"
     ).read_text(encoding="utf-8")
 
-    assert 'const VERSION = "14"' in helper
+    assert 'const VERSION = "15"' in helper
     assert "function patchOpenShadowDom" in helper
     assert "Element.prototype.attachShadow = patched" in helper
     assert "const REQUIRED_API_NAMES = Object.freeze([" in helper
@@ -2470,6 +2469,40 @@ async def test_browser_start_failure_stops_chromium_and_display(monkeypatch, can
         await core.ensure_started()
     assert stopped == ['chromium', 'guest']
     assert core.context is None
+
+
+@pytest.mark.anyio
+async def test_requests_queued_behind_a_failed_launch_share_its_error_and_later_ones_retry(monkeypatch):
+    stages = []
+    core = _BrowserRuntimeCore('failed-start', on_startup=lambda stage, message: stages.append((stage, message)))
+    launches = []
+
+    async def fail_start():
+        launches.append(True)
+        await asyncio.sleep(0)
+        raise RuntimeError('Chromium started but did not open a window\nChromium reported: Corrupt session')
+
+    monkeypatch.setattr(core, '_start', fail_start)
+    monkeypatch.setattr(core.interactive_view, 'close', lambda: None)
+    results = await asyncio.gather(*(core.ensure_started() for _ in range(3)), return_exceptions=True)
+    assert [str(result) for result in results] == [
+        'Chromium started but did not open a window\nChromium reported: Corrupt session'] * 3
+    assert launches == [True]
+    assert stages == [('error', 'Browser startup failed: Chromium started but did not open a window')]
+    with pytest.raises(RuntimeError):
+        await core.ensure_started()
+    assert launches == [True, True]
+
+
+@pytest.mark.parametrize('content', ['', '{"download": {"default_dir', 'null'])
+def test_preferences_damaged_by_a_restart_do_not_block_startup(tmp_path, content):
+    core = _BrowserRuntimeCore('damaged-profile', profile=str(tmp_path / 'profile'), downloads=str(tmp_path / 'downloads'))
+    preferences = tmp_path / 'profile/Default/Preferences'
+    preferences.parent.mkdir(parents=True)
+    preferences.write_text(content, encoding='utf-8')
+    core._prepare_download_preferences()
+    assert json.loads(preferences.read_text(encoding='utf-8'))['download']['default_directory'] == str(tmp_path / 'downloads')
+    assert core._initial_url() == 'https://duckduckgo.com/'
 
 
 @pytest.mark.anyio

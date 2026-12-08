@@ -1,6 +1,6 @@
 ---
 name: a2a-chat
-description: Message another Agent Zero or FastA2A-compatible agent at its connection URL and continue the same remote conversation on follow-up.
+description: "Message another Agent Zero or FastA2A-compatible agent by URL; follow-ups continue the conversation."
 triggers: [agent-to-agent, A2A, another Agent Zero, remote agent]
 metadata:
   tool:

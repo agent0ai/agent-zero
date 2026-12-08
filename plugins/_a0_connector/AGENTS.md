@@ -14,7 +14,7 @@
 
 ## Local Contracts
 
-- `helpers/host_computer_use.py` logs the dedicated `computer_use_remote` type with an `icon://desktop_windows` action headline. The WebUI extensions own the lilac `DSK` badge and process-step registration.
+- `helpers/host_computer_use.py` logs the dedicated `computer_use_remote` type with an `icon://desktop_windows` action headline. The card shows one line per outcome without the capture notes, session features or window entries, plus the arguments and a screenshot thumbnail; View details keeps the full result. The WebUI extensions own the lilac `DSK` badge and process-step registration.
 - The shared editor logs host edits as `type="text_editor"` so the WebUI routes its messages through the `_text_editor` plugin's `get_message_handler` JS extension; keep remote edits visually consistent with local edits.
 - Remote text editing reuses the shipped `_text_editor` patch and log helpers. Disabling local editor discovery does not remove these Python modules; removing the bundled dependency is unsupported.
 - Preserve session-auth and `auth.handlers` activation assumptions.
@@ -23,6 +23,7 @@
 - Advertise connected-host file and shell routes from their independent connector capabilities. The shared `text_editor`, `code_execution_tool` and `input` tools use `destination=host`. Preserve explicit legacy policy restrictions and connector permissions.
 - `host-computer-use/SKILL.md` declares `computer_use_remote`. The plugin binds its handler after a chat loads the skill and the routed connector advertises enabled Computer Use without a re-arm requirement. Retain the existing whole-tool and action Tool Access IDs, connector HTTP/WebSocket capability names, and independent host grant.
 - Computer Use prompts keep `element_index` top-level and semantic `target` syntax in backend skills. macOS `app-scoped-semantic-targeting` enables explicit app/window scope; older clients use the indexed window workflow. Native `get_window_state.mode` only labels output and stays out of model-facing guidance.
+- `computer_use_remote` addresses the host session and saves screenshots under the calling chat, also from a `parallel` worker, whose own context and folder are temporary.
 - `computer_use_remote` starts a missing chat session inside the first requested action only after the host returns `COMPUTER_USE_SESSION_REQUIRED` before dispatch. Start once on the same socket/context and resume with the returned session ID and a fresh operation ID. Never auto-replace an explicit session binding, retry permission/ambiguous failures, or start from `status`/`stop_session`; keep existing host enablement, trust, and platform approval checks. Attach the requested action's capture, not an extra startup capture.
 - Host Computer Use skills begin with `list_windows` or `capture`. Linux X11/XWayland viewer guidance lives in `skills/host-computer-use-linux/references/x11-viewers.md` and requires independently enabled host code execution for shell techniques. Permission denials remain stop conditions; the internal Docker/Xpra desktop and standalone X11 backend selection are unchanged.
 - Agent-scoped skill discovery includes this plugin's `skills/` root only when a routed connected socket has connector capability metadata. WebUI-only sockets do not qualify; disabled capabilities still count as a connected CLI. Filter roots on each discovery without mutating cached paths or persisting visibility settings. The root `a0-development` skill exposes [A0 CLI setup](../../skills/a0-development/references/setup-a0-cli.md) while disconnected.
@@ -95,6 +96,8 @@
 - The protected v1 `agents_list` response uses the shared agent presentation
   catalog rather than applying connector-specific visibility rules.
 - Computer Use receipts describe transport success unless the connector returns explicit effect evidence. Linux target-bound typing requires a verified active/focused `window_id`; window activation uses focus, never a press action on an application or window node. Do not retry an identical failed Computer Use call.
+- Editor MCP relay: `helpers/mcp_relay.py` adds the stdio MCP servers an editor sent over ACP to `MCPConfig.get_for_agent` for that context only, through the `_functions/helpers/mcp_handler/MCPConfig/get_for_agent/end` hook. Sources are clients subscribed to the context whose `remote_exec` hello lists `processes` names; configured servers win name clashes. Command lines and environment stay on the CLI host; Core starts processes only by advertised name through `connector_exec_op` with `runtime="process"` (`start`, `write`, long-polled `read`, `stop`), reusing exec pending/disconnect handling. Cache overlays per context and rebuild when base servers or relaying sids change.
+- `connector_context_complete` for a connector-started run is queued for each streaming sid and sent only after that loop has flushed the run's log events, so clients never end a turn before its final answer. The running-to-idle fallback covers other runs and skips runs started by `connector_send_message`.
 - Accepted WebSocket user-message replay metadata may include attachment basenames only; strip paths, query strings, fragments, and bytes before logging them in `kvps`.
 
 ## Work Guidance
@@ -107,6 +110,7 @@
 - Run `tests/test_remote_input_policy.py` for default access without editor grants, remote-input authorization, zero dispatch on denial, prompt/schema gating, and preserved host access controls.
 - Run `python -m pytest tests/test_a0_connector_chat_search.py plugins/_sidebar_folders/tests/test_search.py -q` for the query branch, unchanged list shape, input validation and shared excerpt behavior.
 - Cross-platform first-call session startup and no-retry boundaries are covered in the sibling connector's `tests/test_plugin_backend.py`. Core skill loading, live availability, schema and dispatch policy are covered by `tests/test_a0_connector_prompt_gating.py`.
+- `tests/test_a0_connector_mcp_relay.py` covers the relay against a real stdio MCP server, overlay caching and clash rules.
 - Launcher gateway regression coverage lives in
   `tests/test_a0_connector_launcher_gateway.py`.
 - Generic composer control dispatch, scope, validation, and security contracts are covered by `tests/test_a0_connector_composer_controls.py`.

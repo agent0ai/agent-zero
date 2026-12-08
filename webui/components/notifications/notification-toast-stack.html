@@ -15,6 +15,7 @@
             <template x-for="(toast, index) in $store.notificationStore.toastStack" :key="toast.toastId">
                 <div class="toast-item" x-data
                      :class="$store.notificationStore.getNotificationClass(toast.type)"
+                     :data-toast-group="toast.group || null"
                      @click="$store.notificationStore.handleToastClick(toast.toastId, $event)"
                      @mouseenter="$store.notificationStore.clearToastTimer(toast.toastId)"
                      @mouseleave="if (!$el.matches(':focus-within')) $store.notificationStore.restartToastTimer(toast.toastId)"

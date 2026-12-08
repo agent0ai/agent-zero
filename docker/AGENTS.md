@@ -6,7 +6,7 @@
 
 ## Ownership
 
-- The root `Dockerfile` builds the local and published images on pinned Tuxee.
+- The root `Dockerfile` builds the local and published images on `agent0ai/tuxee:latest`; build with `--pull` to pick up new Tuxee releases.
 - `run/` owns runtime files, Compose and release self-update hooks.
 - `sandbox/` owns the Trixie Python and Node sandbox recipe and the PRoot build.
 

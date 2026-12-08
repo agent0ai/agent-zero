@@ -1,4 +1,4 @@
-"""Touch taps must activate controls without leaving Bootstrap tooltips open."""
+"""Taps and clicks must activate controls without leaving Bootstrap tooltips open."""
 
 import mimetypes
 from pathlib import Path
@@ -16,6 +16,7 @@ def test_touch_taps_suppress_tooltips_and_mouse_hover_still_works():
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
       </head><body>
+      <input aria-label="Before">
       <div class="surface-toolbar"><button title="Helpful description" onclick="window.clicks++">Action</button></div>
       <script>window.clicks = 0;</script>
       </body></html>"""
@@ -66,10 +67,16 @@ def test_touch_taps_suppress_tooltips_and_mouse_hover_still_works():
                     playwright.expect(page.locator(".tooltip.show")).to_have_count(1)
                     page.mouse.move(300, 400)
                     playwright.expect(page.locator(".tooltip")).to_have_count(0)
-                    button.focus()
+                    button.click()
+                    page.mouse.move(300, 400)
+                    playwright.expect(page.locator(".tooltip")).to_have_count(0)
+                    page.get_by_label("Before").focus()
+                    page.keyboard.press("Tab")
                     playwright.expect(page.locator(".tooltip.show")).to_have_text("Helpful description")
                     page.keyboard.press("Enter")
-                    assert page.evaluate("window.clicks") == 1
+                    assert page.evaluate("window.clicks") == 2
+                    page.keyboard.press("Shift+Tab")
+                    playwright.expect(page.locator(".tooltip")).to_have_count(0)
                 page.evaluate("tooltips.cleanup()")
                 context.close()
         finally:

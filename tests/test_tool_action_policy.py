@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from agent import Agent
-from helpers import responses_tools, skills, tool_policy
+from helpers import parallel_tools, responses_tools, skills, tool_policy
 from helpers.errors import RepairableException
 from helpers.tool_actions import BUNDLED_ACTIONS, action_policy_id, bundled_path
 from plugins._agent_editor.helpers import editor
@@ -222,10 +222,24 @@ async def test_scheduler_skill_uses_whole_tool_access(monkeypatch):
     monkeypatch.setattr(skills, "get_visibility_policy", lambda _agent: skills.normalize_visibility_policy(None))
     monkeypatch.setattr(tool_policy, "get_policy", lambda _agent: tool_policy.normalize_policy(None))
     assert responses_tools.build_responses_function_tools(agent) == ([], {})
+    policy(monkeypatch, blocked=[tool_id])
     assert isinstance(agent.get_tool("scheduler", None, {}, "", agent.loop_data), Unknown)
+    assert skills.get_loaded_skill_names(agent) == []
 
-    loader = SkillsTool(agent, "skills_tool", None, {}, "", agent.loop_data)
-    assert '"tool_name": "scheduler"' in loader._load("scheduled-tasks").message
+    policy(monkeypatch)
+    with pytest.raises(ValueError, match='scheduler.*"scheduled-tasks", which is not loaded'):
+        parallel_tools._ensure_parallel_tool_allowed("scheduler", {"action": "list_tasks"}, agent)
+    first = agent.get_tool("scheduler", None, {"action": "list_tasks"}, "", agent.loop_data)
+    assert skills.get_loaded_skill_names(agent) == ["scheduled-tasks"]
+    parallel_tools._ensure_parallel_tool_allowed("scheduler", {"action": "list_tasks"}, agent)
+    agent.loop_data.current_tool = first
+    await EnforceToolPolicy(agent).execute(tool_name="scheduler", tool_args=first.args)
+    response = await first.execute()
+    assert response.message.startswith(
+        'Your call did not run: tool "scheduler" comes from skill "scheduled-tasks"'
+    )
+    assert '"tool_name": "scheduler"' in response.message
+    assert response.additional["skill_instructions"]["name"] == "scheduled-tasks"
     schemas, names = responses_tools.build_responses_function_tools(agent)
     assert names == {"scheduler": "scheduler"}
     assert schemas[0]["parameters"]["required"] == ["action"]
@@ -303,7 +317,9 @@ async def test_document_query_skill_registers_callable_with_existing_tool_access
                 await EnforceToolPolicy(agent).execute(tool_name="document_query")
 
     loader = SkillsTool(agent, "skills_tool", None, {}, "", agent.loop_data)
-    await check(False, "skill")
+    assert tool_policy.resolve_tool(agent, "document_query").source == "skill"
+    first = agent.get_tool("document_query", None, {}, "", agent.loop_data)
+    assert 'comes from skill "document-query"' in (await first.execute()).message
     shadow = tmp_path / "document-query"
     shadow.mkdir()
     override = shadow / "SKILL.md"

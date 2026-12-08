@@ -162,6 +162,7 @@ class RemoteFileMetadata:
 class RemoteExecMetadata:
     enabled: bool
     updated_at: float
+    processes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -796,9 +797,13 @@ def select_remote_file_target_sid(context_id: str, *, require_writes: bool = Fal
 
 
 def store_sid_remote_exec_metadata(sid: str, payload: dict[str, Any]) -> RemoteExecMetadata:
+    processes = payload.get("processes")
     metadata = RemoteExecMetadata(
         enabled=bool(payload.get("enabled")),
         updated_at=time.time(),
+        processes=tuple(str(name) for name in processes if str(name).strip())
+        if isinstance(processes, list)
+        else (),
     )
     with _state_lock:
         _sid_remote_exec_metadata[sid] = metadata
@@ -819,6 +824,18 @@ def remote_exec_metadata_for_sid(sid: str) -> dict[str, Any] | None:
         "enabled": metadata.enabled,
         "updated_at": metadata.updated_at,
     }
+
+
+def context_process_sids(context_id: str) -> dict[str, str]:
+    """Map process names that clients subscribed to context_id can relay to their sid."""
+    with _state_lock:
+        sids = sorted(_context_subscriptions.get(context_id, set()))
+        return {
+            name: sid
+            for sid in sids
+            if (metadata := _sid_remote_exec_metadata.get(sid)) is not None and metadata.enabled
+            for name in metadata.processes
+        }
 
 
 def select_remote_exec_target_sid(context_id: str, *, require_writes: bool = False) -> str | None:

@@ -142,3 +142,141 @@ def test_saved_tool_logs_keep_their_specialized_renderer(page, tool_name, code):
     assert result["badge"] == code
     assert "Saved tool call" in result["text"]
     assert result["originalTool"] == tool_name
+
+
+def test_skill_cards_keep_instruction_and_reference_bodies_in_details(page):
+    result = page.evaluate(r'''async () => {
+        const path = '/extensions/webui/';
+        runtimeInfo.webuiExtensions.js.get_tool_message_handler = [path + 'get_tool_message_handler/skills-handler.js'];
+        runtimeInfo.webuiExtensions.js.get_message_handler = [path + 'get_message_handler/skills-handler.js'];
+        runtimeInfo.webuiExtensions.js.get_process_step_types = [path + 'get_process_step_types/skills-types.js'];
+        const {setMessages} = await import('/js/messages.js');
+        const {getStore} = await import('/js/AlpineStore.js');
+        getStore('preferences').detailMode = 'expanded';
+        const header = 'Skill: demo\nPath: /skills/demo\n\n';
+        const body = '\nContent (SKILL.md body):\nDescription: Body text';
+        const legacyContent = header + 'Description:\nShort description\n' + body;
+        const currentContent = header + body;
+        const filePath = 'references/guide.md';
+        const referenceContent = 'Skill file: demo/' + filePath + '\n\nFull reference text.';
+        const error = 'Error: skill file not found.';
+        const logs = [
+            {no:0, id:'legacy-load', type:'tool', heading:'Loading skill: demo',
+                content:legacyContent, kvps:{_tool_name:'skills_tool'}},
+            {no:1, id:'current-load', type:'skills_tool', heading:'icon://school Loading skill: demo',
+                content:currentContent, kvps:{action:'load', skill_name:'demo'}},
+            {no:2, id:'reference', type:'skills_tool', heading:'icon://school Reading skill: demo/' + filePath,
+                content:referenceContent, kvps:{action:'read_file', skill_name:'demo', file_path:filePath}},
+            {no:3, id:'missing-reference', type:'skills_tool', heading:'icon://school Reading skill: demo/missing.md',
+                content:error, kvps:{action:'read_file', skill_name:'demo', file_path:'missing.md'}},
+        ];
+        await setMessages(logs);
+        const steps = [...document.querySelectorAll('.process-step.SKL')];
+        const details = getStore('stepDetail');
+        const showStepDetail = details.showStepDetail;
+        const recorded = [];
+        details.showStepDetail = log => recorded.push(log.content);
+        try {
+            steps.forEach(step => step.querySelector('.action-detail').click());
+        } finally {
+            details.showStepDetail = showStepDetail;
+        }
+        return {
+            summaries: steps.map(step => step.querySelector('.process-step-detail-content')?.textContent || ''),
+            action: steps[1].querySelector('.kvps-key')?.textContent,
+            referenceHasPath: steps[2].querySelector('.msg-kvps').textContent.includes(filePath),
+            fullDetails: recorded.length === logs.length && logs.every((log, index) => recorded[index] === log.content),
+        };
+    }
+    ''')
+    assert result == {
+        "summaries": ["Short description", "", "", "Error: skill file not found."],
+        "action": "Action",
+        "referenceHasPath": True,
+        "fullDetails": True,
+    }
+
+
+def test_tool_card_summaries_keep_recorded_headings_actions_and_details(page):
+    page.evaluate(r'''async () => {
+        const core = '/extensions/webui/';
+        const plugin = (name, point, file) => '/plugins/_' + name + '/extensions/webui/' + point + '/' + file;
+        Object.assign(runtimeInfo.webuiExtensions.js, {
+            get_tool_message_handler: [
+                plugin('text_editor', 'get_tool_message_handler', 'text-editor-handler.js'),
+                plugin('memory', 'get_tool_message_handler', 'memory-handler.js'),
+                plugin('notify_user', 'get_tool_message_handler', 'notify-user-handler.js'),
+            ],
+            get_message_handler: [
+                plugin('memory', 'get_message_handler', 'memory-handler.js'),
+                core + 'get_message_handler/skills-handler.js',
+                core + 'get_message_handler/vision-handler.js',
+            ],
+            get_process_step_types: [
+                plugin('memory', 'get_process_step_types', 'memory-types.js'),
+                core + 'get_process_step_types/skills-types.js',
+                core + 'get_process_step_types/vision-types.js',
+            ],
+        });
+        const {cleanStepTitle, setMessages} = await import('/js/messages.js');
+        const {getStore} = await import('/js/AlpineStore.js');
+        getStore('preferences').detailMode = 'expanded';
+        const path = '/workspace/demo.txt';
+        const text = '\n>>>\n1 File text.\n2 More file text.\n<<<';
+        const memories = 'id: one\nContent: First match.\nLong excerpt.\n\nid: two\nContent: Second match.';
+        const catalogue = 'Available skills (4):\n- One\n- Two\n- Three\n- Four\n\nTip: load a skill.';
+        const visionStatus = 'Analyzed 1 image(s); 0 skipped.';
+        const cases = [
+            ['tool', 'Reading ' + path, path + ' 2 lines' + text,
+                {_tool_name:'text_editor', action:'read', path}, '2 lines', ['Action', 'Path']],
+            ['tool', 'Reading ' + path + ' (remote)', path + ' 2 lines' + text,
+                {_tool_name:'text_editor_remote', action:'read', path}, '2 lines', ['Action', 'Path']],
+            ['tool', 'Writing ' + path, path + ' written 2 lines' + text,
+                {_tool_name:'text_editor', action:'write', path, content:'File text.\nMore file text.'},
+                '2 lines written', ['Action', 'Path']],
+            ['tool', 'Patching ' + path, path + ' patched 1 edits applied 2 lines now' + text,
+                {_tool_name:'text_editor', action:'patch', path, edits:[{from:1, to:1, content:'File text.'}]},
+                '1 edit applied', ['Action', 'Path']],
+            ['tool', "Using tool 'memory_load'", memories,
+                {_tool_name:'memory_load', query:'demo', limit:5},
+                '2 memories found\nFirst match.', ['Query']],
+            ['memory', 'icon://saved_search Searching memories: demo', memories,
+                {query:'demo', limit:5}, '2 memories found\nFirst match.', ['Query']],
+            ['tool', "Using tool 'notify_user'", 'The notification has been sent to the user.',
+                {_tool_name:'notify_user', action:'send', message:'Ready', priority:'normal', title:'Demo', type:'info'},
+                'The notification has been sent to the user.', ['Action', 'Message', 'Priority']],
+            ['skills_tool', 'icon://school Listing skills', catalogue,
+                {}, '4 skills found\n- One\n- Two\n- Three', []],
+            ['vision_load', 'icon://imagesmode Loading images: demo.png', visionStatus + '\n\nFull analysis.',
+                {paths:['/workspace/demo.png'], query:'Describe the image'},
+                visionStatus, ['Paths', 'Query']],
+        ];
+        const logs = cases.map(([type, heading, content, kvps], no) =>
+            ({no, id:'card-' + no, type, heading, content, kvps}));
+        await setMessages(logs);
+        const details = getStore('stepDetail');
+        const showStepDetail = details.showStepDetail;
+        try {
+            for (const log of logs) {
+                const step = document.querySelector('.process-step[data-log-no="' + log.no + '"]');
+                const [, , , , summary, keys] = cases[log.no];
+                const check = (condition, name) => {
+                    if (!condition) throw new Error(log.heading + ' changed ' + name);
+                };
+                check(step.querySelector('.step-title').textContent === cleanStepTitle(log.heading), 'heading');
+                check(step.querySelector('.process-step-detail-content').textContent === summary, 'summary');
+                const rows = [...step.querySelectorAll('.kvps-row')];
+                check(rows.map(row => row.querySelector('.kvps-key').textContent).join() === keys.join(), 'fields');
+                if (log.kvps.action) {
+                    check(rows[0].querySelector('.kvps-val').textContent === log.kvps.action, 'action');
+                }
+                let detail;
+                details.showStepDetail = data => { detail = data; };
+                step.querySelector('.action-detail').click();
+                check(detail?.content === log.content, 'recorded output');
+                check(JSON.stringify(detail.kvps) === JSON.stringify(log.kvps), 'recorded arguments');
+            }
+        } finally {
+            details.showStepDetail = showStepDetail;
+        }
+    }''')

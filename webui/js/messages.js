@@ -2829,12 +2829,20 @@ function renderLatexElements(container) {
   });
 }
 
+// Fenced and inline code keep their literal text; split() puts code at odd indexes.
+function replaceOutsideCode(str, pattern, replacement) {
+  return str
+    .split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/)
+    .map((part, index) => (index % 2 ? part : part.replace(pattern, replacement)))
+    .join("");
+}
+
 function convertImgFilePaths(str) {
-  return str.replace(/img:\/\//g, "/api/image_get?path=");
+  return replaceOutsideCode(str, /img:\/\//g, "/api/image_get?path=");
 }
 
 function convertFilePaths(str) {
-  return str.replace(/file:\/\//g, "/api/download_work_dir_file?path=");
+  return replaceOutsideCode(str, /file:\/\//g, "/api/download_work_dir_file?path=");
 }
 
 function escapeHTML(str) {

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import sys
 import uuid
 from collections import OrderedDict, deque
 from collections.abc import Callable
@@ -19,6 +20,10 @@ from plugins._browser.sandbox.raw_cdp import RawCDPClient
 
 
 _SHUTDOWN_GRACE_SECONDS = 5
+_SHADOW_DISCOVERY_TIMEOUT_SECONDS = 2
+_LOG_PREFIX = re.compile(r"^\[[^\]]*\]\s*")
+# Lower log levels and stack frames would push the cause out of the short error tail.
+_LOG_NOISE = re.compile(r"\[[^\]]*:(INFO|WARNING|VERBOSE\d*):|#\d+ ")
 
 
 class CDPError(RuntimeError):
@@ -59,6 +64,9 @@ class CDPContext:
         self.closed = False
         self.closing = False
         self.next_id = 0
+        self._shadow_html_supported: bool | None = None
+        self.errors: deque[str] = deque(maxlen=3)
+        self.output: asyncio.Task | None = None
         self.reader = asyncio.create_task(self._read())
 
     @classmethod
@@ -81,9 +89,10 @@ class CDPContext:
             "/bin/sh", "-c", 'exec "$@" 3<&0 4>&1 </dev/null >&2',
             "a0-chromium", os.fspath(executable), *flags, *args,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            limit=128 * 1024 * 1024, env=env,
+            stderr=asyncio.subprocess.PIPE, limit=128 * 1024 * 1024, env=env,
         )
         context = cls(process, proxy or {})
+        context.output = asyncio.create_task(context._relay_output())
         try:
             if proxy and (proxy.get("username") or proxy.get("password")):
                 # Restored tabs can request credentials before a page session exists.
@@ -92,9 +101,32 @@ class CDPContext:
             # Discovery can precede native session restoration or creation of the first tab.
             await context.wait_for_page(lambda page: True)
             return context
+        except Exception as exc:
+            exited = context.closed
+            await context.close()
+            if exited:
+                reason = f"Chromium exited during startup (exit code {process.returncode})"
+            elif isinstance(exc, TimeoutError):
+                reason = "Chromium started but did not open a window"
+            else:
+                reason = f"Chromium startup failed: {exc}"
+            if context.errors:
+                reason += "\nChromium reported: " + " | ".join(context.errors)
+            raise CDPError(reason) from exc
         except BaseException:
             await context.close()
             raise
+
+    async def _relay_output(self):
+        # Chromium's log stays in the guest's output; its last errors explain a failed launch.
+        async for raw in self.process.stderr:
+            line = raw.decode(errors="replace")
+            # An unread pipe would eventually block Chromium, so a failed write must not end the relay.
+            with contextlib.suppress(OSError, ValueError):
+                sys.stderr.write(line)
+                sys.stderr.flush()
+            if line.strip() and not _LOG_NOISE.match(line):
+                self.errors.append(_LOG_PREFIX.sub("", line).strip()[:300])
 
     @property
     def pages(self) -> list[CDPPage]:
@@ -281,6 +313,10 @@ class CDPContext:
                     if not self.closed:
                         self.reader.cancel()
             await asyncio.gather(self.reader, return_exceptions=True)
+            if self.output:
+                # Chromium's last words arrive at exit; a surviving child must not hold shutdown.
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(self.output, 1)
             for task in tuple(self.jobs):
                 task.cancel()
             await asyncio.gather(*self.jobs, return_exceptions=True)
@@ -547,13 +583,79 @@ class CDPPage:
         collect(tree["frameTree"])
         return frames
 
+    async def _isolated_world(self, session: CDPSession, frame_id: str | None = None) -> int:
+        world = await session.send("Page.createIsolatedWorld", {
+            "frameId": frame_id or self._frame_id, "worldName": "agent-zero-browser",
+        })
+        return world["executionContextId"]
+
+    async def register_closed_shadow_roots(self, frames: list[CDPFrame]) -> None:
+        session = await self.session()
+        group = uuid.uuid4().hex
+        try:
+            async with asyncio.timeout(_SHADOW_DISCOVERY_TIMEOUT_SECONDS):
+                for frame in frames:
+                    with contextlib.suppress(CDPError):
+                        world = await self._isolated_world(session, frame.frame_id)
+                        await self._register_frame_closed_shadow_roots(session, world, group)
+        finally:
+            with contextlib.suppress(CDPError, ConnectionError, TimeoutError):
+                await session.send("Runtime.releaseObjectGroup", {"objectGroup": group}, timeout=1)
+
+    async def _register_frame_closed_shadow_roots(self, session: CDPSession, world: int, group: str) -> None:
+        async def object_id(expression):
+            remote = self._remote(await session.send("Runtime.evaluate", {
+                "expression": expression, "contextId": world, "objectGroup": group,
+            }))
+            return remote["objectId"]
+
+        async def shadow_html(node_id):
+            result = await session.send("DOM.getOuterHTML", {"objectId": node_id, "includeShadowDOM": True})
+            return result["outerHTML"]
+
+        if self.context._shadow_html_supported is None:
+            # Older Chromium builds silently ignore includeShadowDOM.
+            probe = await object_id("(() => { const host = document.createElement('div');"
+                                    " host.attachShadow({mode: 'open'}); return host; })()")
+            self.context._shadow_html_supported = '<template shadowrootmode="open"' in await shadow_html(probe)
+
+        document_id = await object_id("document")
+        if self.context._shadow_html_supported and '<template shadowrootmode="closed"' not in await shadow_html(document_id):
+            return
+
+        # Bound each tree's nesting to Chromium's JSON depth limit.
+        options = {"depth": 32, "pierce": True}
+        stack = [(await session.send("DOM.describeNode", {"objectId": document_id, **options}))["node"]]
+        handles = []
+        while stack:
+            node = stack.pop()
+            if node.get("shadowRootType") == "closed":
+                with contextlib.suppress(CDPError):
+                    resolved = await session.send("DOM.resolveNode", {
+                        "backendNodeId": node["backendNodeId"], "executionContextId": world, "objectGroup": group,
+                    })
+                    if handle := resolved["object"].get("objectId"):
+                        handles.append({"objectId": handle})
+            if node.get("childNodeCount") and "children" not in node:
+                try:
+                    node = (await session.send("DOM.describeNode", {"backendNodeId": node["backendNodeId"], **options}))["node"]
+                except CDPError:
+                    continue
+            stack.extend(node.get("children", ()))
+            stack.extend(root for root in node.get("shadowRoots", ()) if root.get("shadowRootType") in {"closed", "open"})
+
+        if handles:
+            self._remote(await session.send("Runtime.callFunctionOn", {
+                "executionContextId": world, "arguments": handles,
+                "functionDeclaration": "function(...roots) {"
+                " globalThis.__spaceBrowserDomHelper__?.registerClosedShadowRoots(...roots); }",
+            }))
+
     async def _evaluate(self, script, arg, isolated, frame_id=None):
         session = await self.session()
         params = {"awaitPromise": True, "returnByValue": True, "userGesture": True}
         if isolated:
-            world = await session.send("Page.createIsolatedWorld", {
-                "frameId": frame_id or self._frame_id, "worldName": "agent-zero-browser"})
-            params["contextId"] = world["executionContextId"]
+            params["contextId"] = await self._isolated_world(session, frame_id)
         elif frame_id and frame_id != self._frame_id:
             raise ValueError("Only the main document supports page-world evaluation")
         source = script.strip()

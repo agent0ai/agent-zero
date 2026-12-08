@@ -78,6 +78,7 @@ Direct child DOX files:
 
 | Child | Scope |
 | --- | --- |
+| [_a0_acp/AGENTS.md](_a0_acp/AGENTS.md) | Agent Client Protocol: editor sessions and delegation to external ACP agents. |
 | [_a0_cleaner/AGENTS.md](_a0_cleaner/AGENTS.md) | Container storage scans, automatic housekeeping, reviewed cleanup and scheduler integration. |
 | [_a0_connector/AGENTS.md](_a0_connector/AGENTS.md) | HTTP and WebSocket connector integration with remote tools and runtime bridges. |
 | [_a2a_chat/AGENTS.md](_a2a_chat/AGENTS.md) | FastA2A agent-to-agent chat tool. |
@@ -106,14 +107,13 @@ Direct child DOX files:
 | [_notify_user/AGENTS.md](_notify_user/AGENTS.md) | User notification tool for chats that run on their own. |
 | [_oauth/AGENTS.md](_oauth/AGENTS.md) | OAuth-backed model-provider connections and local proxy routes. |
 | [_onboarding/AGENTS.md](_onboarding/AGENTS.md) | First-time model onboarding wizard. |
-| [_orchestrator/AGENTS.md](_orchestrator/AGENTS.md) | External terminal coding-agent orchestration skill, adapter status, and settings UI. |
 | [_pin_to_top/AGENTS.md](_pin_to_top/AGENTS.md) | Built-in chat, task, and project-folder sidebar pinning. |
 | [_plugin_installer/AGENTS.md](_plugin_installer/AGENTS.md) | Plugin install and update flows from ZIP, Git, and Plugin Index. |
 | [_plugin_scan/AGENTS.md](_plugin_scan/AGENTS.md) | LLM-guided security scanner for third-party plugins. |
 | [_plugin_validator/AGENTS.md](_plugin_validator/AGENTS.md) | Plugin manifest, structure, convention, and security validator. |
 | [_promptinclude/AGENTS.md](_promptinclude/AGENTS.md) | Promptinclude scanning and prompt injection. |
 | [_scheduler/AGENTS.md](_scheduler/AGENTS.md) | Scheduler agent tool, Scheduled Tasks WebUI, CRUD API endpoints, and sidebar task list. |
-| [_search_engine/AGENTS.md](_search_engine/AGENTS.md) | Web-search skill and historical search-log presentation. |
+| [_search_engine/AGENTS.md](_search_engine/AGENTS.md) | Web-search providers, shared CLI and skill, and historical search-log presentation. |
 | [_sidebar_folders/AGENTS.md](_sidebar_folders/AGENTS.md) | Project folder presentation, filters, sorting, drag ordering, and chat project moves. |
 | [_tunnel/AGENTS.md](_tunnel/AGENTS.md) | On-demand remote-control providers, sandbox installers, and settings. |
 | [_sandboxing/AGENTS.md](_sandboxing/AGENTS.md) | Direct PRoot sandbox lifecycle, runtime OCI image cache, execution destinations, and management UI. |

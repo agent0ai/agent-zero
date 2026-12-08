@@ -1,6 +1,5 @@
-"""Web search CLI: python -m plugins._searxng.search QUERY (or --status)."""
+"""On-demand SearXNG backend for the Search Engine plugin."""
 from contextlib import contextmanager
-import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -112,22 +111,9 @@ def search(query, manager):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('query', nargs='?')
-    parser.add_argument('--status', action='store_true', help='Show current setup/query status without waiting or starting a sandbox')
-    args = parser.parse_args(argv)
-    if (args.status and args.query is not None) or (not args.status and not args.query):
-        parser.error('provide a query or --status')
-    from helpers import dotenv
-    dotenv.load_dotenv()
-    try:
-        manager = get_manager()
-        result = status(manager) if args.status else search(args.query, manager)
-        print(json.dumps(result, ensure_ascii=False), flush=True)
-        return 0
-    except (SandboxError, OSError, ValueError, Timeout) as exc:
-        print(json.dumps({'error': str(exc)}), flush=True)
-        return 1
+    from plugins._search_engine.search import main as web_search
+
+    return web_search(argv)
 
 
 if __name__ == '__main__':

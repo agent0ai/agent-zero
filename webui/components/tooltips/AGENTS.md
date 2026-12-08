@@ -18,7 +18,7 @@
 
 ## Work Guidance
 
-- Surface toolbar controls show Bootstrap tooltips on hover and keyboard focus. Keep tooltips inside their owning dialog or popover and preserve visible tips when a control moves.
+- Bootstrap tooltips use the hover trigger only; surface toolbar controls also show them on keyboard focus (`:focus-visible`), so mouse-click focus never holds a tip open after the pointer leaves. Keep tooltips inside their owning dialog or popover and preserve visible tips when a control moves.
 - Prefer concise tooltip text and stable positioning around icon-only controls.
 
 ## Verification

@@ -48,6 +48,7 @@ from helpers import dirty_json, files, media_artifacts
 from helpers.print_style import PrintStyle
 from helpers.tool import Tool, Response
 from helpers.defer import DeferredTask
+from helpers.extension import extensible
 from helpers.responses_tools import original_tool_name
 
 
@@ -986,6 +987,7 @@ class MCPConfig(BaseModel):
         return cls.get_project_instance(project_key, force=True)
 
     @classmethod
+    @extensible
     def get_for_agent(cls, agent: Any) -> "MCPConfig":
         try:
             from helpers import projects

@@ -35,6 +35,7 @@ from plugins._browser.helpers.calls import run_browser_calls, multi_group_key
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 DOM_HELPER_PATH = PLUGIN_DIR / "assets" / "browser-dom-helper.js"
+DOM_HELPER_VERSION = "3"
 CONTENT_HELPER_PATH = PLUGIN_DIR / "assets" / "browser-page-content.js"
 DEFAULT_VIEWPORT = {"width": 1024, "height": 768}
 CHROME_SINGLETON_FILES = ("SingletonLock", "SingletonCookie", "SingletonSocket")
@@ -571,6 +572,7 @@ class _BrowserRuntimeCore:
         self._dom_helper_source: str | None = None
         self._content_helper_source: str | None = None
         self._start_lock: asyncio.Lock | None = None
+        self.start_failure: Exception | None = None
         self._registry_lock: asyncio.Lock | None = None
         self._closing = False
         self._pending_popups: dict[asyncio.Future[int], CDPPage] = {}
@@ -669,19 +671,27 @@ class _BrowserRuntimeCore:
         if self._start_lock is None:
             self._start_lock = asyncio.Lock()
 
+        known_failure = self.start_failure
         async with self._start_lock:
             if self.context and not self.context.closed:
                 return
+            if self.start_failure is not known_failure:
+                # The launch this request waited on failed; repeating it would only stack the delay.
+                raise self.start_failure
             if self.context:
                 await self._close_chromium()
             try:
                 await self._start()
                 self.on_startup('ready', 'Browser is running')
-            except (Exception, asyncio.CancelledError):
+            except (Exception, asyncio.CancelledError) as exc:
                 await self._close_chromium()
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(self.interactive_view.close)
-                self.on_startup('error', 'Browser startup failed; retry to resume')
+                if isinstance(exc, Exception):
+                    self.start_failure = exc
+                # The status names the failure; Chromium's own lines travel with the failed request.
+                self.on_startup('error', f'Browser startup failed: {str(exc).splitlines()[0]}' if str(exc)
+                                else 'Browser startup failed; retry to resume')
                 raise
 
     async def _close_chromium(self) -> None:
@@ -778,9 +788,17 @@ class _BrowserRuntimeCore:
             self.saved_tabs = None
             self.on_tabs(None)
 
+    def _read_preferences(self) -> dict:
+        # Like Chromium, start over when a restart left this file missing or unreadable.
+        try:
+            preferences = json.loads((self.profile_dir / "Default" / "Preferences").read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            return {}
+        return preferences if isinstance(preferences, dict) else {}
+
     def _prepare_download_preferences(self) -> None:
         path = self.profile_dir / "Default" / "Preferences"
-        preferences = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        preferences = self._read_preferences()
         downloads = preferences.setdefault("download", {})
         if downloads.get("default_directory") and ("homepage" in preferences or "homepage_is_newtabpage" in preferences):
             return
@@ -831,8 +849,7 @@ class _BrowserRuntimeCore:
         raw_url = str(url or "").strip()
         if raw_url:
             return raw_url
-        path = self.profile_dir / "Default" / "Preferences"
-        preferences = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        preferences = self._read_preferences()
         if preferences.get("homepage_is_newtabpage"):
             return "chrome://newtab/"
         return preferences.get("homepage") or "https://duckduckgo.com/"
@@ -1246,7 +1263,11 @@ class _BrowserRuntimeCore:
         await self.ensure_started()
         resolved_id = self._resolve_browser_id(browser_id)
         page = self._page(resolved_id)
-        await self._ensure_content_helper(page)
+        frames = await self._ensure_content_helper(page)
+        try:
+            await page.register_closed_shadow_roots(frames)
+        except (CDPError, TimeoutError):
+            PrintStyle.debug("Closed shadow roots unavailable during browser capture", exc_info=True)
         result = await page.evaluate(
             "(payload) => globalThis.__spaceBrowserPageContent__.capture(payload || null)",
             payload or None,
@@ -2452,18 +2473,19 @@ class _BrowserRuntimeCore:
         for stream_id in list(self.screencasts):
             await self.stop_screencast(stream_id)
 
-    async def _ensure_content_helper(self, page: CDPPage) -> None:
-        await self._ensure_dom_helper(await page.document_frames())
+    async def _ensure_content_helper(self, page: CDPPage) -> list[CDPFrame]:
+        frames = await page.document_frames()
+        await self._ensure_dom_helper(frames)
         has_helper = await page.evaluate(
-            "() => globalThis.__spaceBrowserPageContent__?.version === '14' && "
+            "() => globalThis.__spaceBrowserPageContent__?.version === '15' && "
             "globalThis.__spaceBrowserPageContent__.ready?.()",
             isolated_context=True,
         )
-        if has_helper:
-            return
-        if self._content_helper_source is None:
-            self._content_helper_source = CONTENT_HELPER_PATH.read_text(encoding="utf-8")
-        await page.evaluate(self._content_helper_source, isolated_context=True)
+        if not has_helper:
+            if self._content_helper_source is None:
+                self._content_helper_source = CONTENT_HELPER_PATH.read_text(encoding="utf-8")
+            await page.evaluate(self._content_helper_source, isolated_context=True)
+        return frames
 
     async def _ensure_dom_helper(self, frames: list[CDPFrame]) -> None:
         if self._dom_helper_source is None:
@@ -2472,17 +2494,19 @@ class _BrowserRuntimeCore:
             try:
                 state = await target.evaluate(
                     "() => ({version: globalThis.__spaceBrowserDomHelper__?.version || '',"
-                    " ready: Boolean(globalThis.__spaceBrowserDomHelper__?.captureDocument && globalThis.__spaceBrowserDomHelper__?.elementForNode)})",
+                    " ready: Boolean(globalThis.__spaceBrowserDomHelper__?.captureDocument && "
+                    "globalThis.__spaceBrowserDomHelper__?.elementForNode && "
+                    "globalThis.__spaceBrowserDomHelper__?.registerClosedShadowRoots)})",
                     isolated_context=True,
                 )
             except Exception:
                 continue
-            if state["version"] and (state["version"] != "2" or not state["ready"]):
-                raise RuntimeError(
-                    "Reload the browser page before updating the DOM helper "
-                    "to remove legacy message listeners."
-                )
-            if state["version"] == "2" and state["ready"]:
+            if state["version"]:
+                if state["version"] != DOM_HELPER_VERSION or not state["ready"]:
+                    raise RuntimeError(
+                        "Reload the browser page before updating the DOM helper "
+                        "to remove legacy message listeners."
+                    )
                 continue
             with contextlib.suppress(Exception):
                 await target.evaluate(self._dom_helper_source, isolated_context=True)

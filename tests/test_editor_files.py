@@ -97,6 +97,15 @@ globalThis.ace = { require(name) {
   return { getModeForPath(path) { assert.equal(path, tab.path); return { mode: 'ace/mode/python' }; } };
 }};
 assert.equal(editorStore.sourceEditorMode(tab), 'ace/mode/python');
+const aceSession = { setMode() {}, setUseWrapMode() {}, on() {} };
+const aceEditor = { session: aceSession, renderer: { setShowGutter() {}, setScrollMargin() {} }, setTheme() {}, setOptions() {}, setValue() {} };
+aceSession.$editor = aceEditor;
+globalThis.ace = { edit: () => aceEditor, config: { loadModule() {} }, require: () => null };
+editorStore.viewMode = 'source';
+editorStore._root = { querySelector: () => ({}), contains: () => true };
+editorStore.queueRender = () => {};
+editorStore.initSourceEditor();
+assert.equal(editorStore.sourceEditor.__v_skip, true, 'Alpine must neither proxy nor walk the cyclic Ace graph');
 let prevented = 0, stopped = 0, previewSearches = 0;
 const find = { ctrlKey: true, key: 'f', preventDefault() { prevented++; }, stopPropagation() { stopped++; } };
 editorStore.openSearch = () => previewSearches++;

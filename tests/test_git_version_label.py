@@ -1,3 +1,4 @@
+import gc
 import subprocess
 import sys
 import types
@@ -79,3 +80,26 @@ def test_git_version_label_hides_commit_distance_on_main(tmp_path):
     assert info.release is not None
     assert info.release.short_tag == "v1.9"
     assert info.release.version == "M v1.9"
+
+
+def test_repo_readers_leave_no_git_helpers_running(tmp_path):
+    import psutil
+
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    origin.mkdir()
+    init_repo_with_tag(origin, "main")
+    run_git(tmp_path, "clone", "-q", str(origin), str(clone))
+    add_commit(origin, "two\n")
+
+    def cat_file_helpers():
+        return [child for child in psutil.Process().children() if "cat-file" in child.cmdline()]
+
+    # GitPython repos sit in reference cycles, so only closing them stops the helpers before a gc pass.
+    gc.disable()
+    try:
+        assert git.get_remote_commits_since_local(str(clone)).commits_since_local == 1
+        assert git.get_repo_release_info(str(clone)).head is not None
+        assert git.get_repo_status(str(clone))["last_commit"] is not None
+        assert cat_file_helpers() == []
+    finally:
+        gc.enable()

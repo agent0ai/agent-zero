@@ -8,10 +8,10 @@
 
 - `webui/thumbnail.jpg` owns the 256×256 plugin catalog artwork, kept below 20 KB.
 
-- `search.py` owns the CLI, status, process lock and sandbox lifecycle through the shared `helpers.sandbox` Python/CLI API.
+- `search.py` owns SearXNG queries, status, process lock and sandbox lifecycle through the shared `helpers.sandbox` API. Its original command delegates to the shared Search Engine CLI.
 - `sandbox/` owns pinned source installation, bootstrap requirements, settings and the guest query script.
 - `hooks.py` owns lazy installation metadata and locked shutdown/removal.
-- `_search_engine/skills/web-search/` owns agent-facing discovery and usage; no search tool or tool prompt is registered.
+- `_search_engine` owns the shared CLI, agent-facing discovery and usage.
 
 ## Local Contracts
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import uuid
 from typing import Any
 
-from helpers import chat_media, history, media_artifacts
+from helpers import chat_media, history, media_artifacts, parallel_tools
 from helpers.print_style import PrintStyle
 from helpers.tool import Response, Tool, coerce_bool
 from helpers.ws_manager import ConnectionNotFoundError, get_shared_ws_manager
@@ -126,7 +126,7 @@ class ComputerUseRemote(Tool):
                 break_loop=False,
             )
 
-        context_id = self.agent.context.id
+        context_id = self._chat_id()
         sid = select_computer_use_target_sid(context_id)
         if not sid:
             return Response(
@@ -251,7 +251,8 @@ class ComputerUseRemote(Tool):
         ).print(f"{agent_name}: Response from tool '{self.name}'")
         PrintStyle(font_color="#85C1E9").print(text)
         if getattr(self, "log", None) is not None:
-            self.log.update(content=text)
+            image = next((part["image_url"]["url"] for part in raw_content if part.get("type") == "image_url"), "")
+            self.log.update(content=text, **({"screenshot": f"img://{image}"} if image.startswith("/") else {}))
         self._prune_prior_capture_history()
 
     async def _dispatch_payload(self, *, sid: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -935,6 +936,13 @@ class ComputerUseRemote(Tool):
             },
         )
 
+    def _chat_id(self) -> str:
+        """The chat that owns the host session and its screenshots, also inside `parallel`."""
+        context = self.agent.context
+        get_data = getattr(context, "get_data", None)
+        parent_id = get_data(parallel_tools.PARALLEL_WORKER_PARENT_CONTEXT_KEY) if get_data else ""
+        return str(parent_id or context.id)
+
     @staticmethod
     def _coerce_token_estimate(value: object) -> int:
         try:
@@ -973,7 +981,7 @@ class ComputerUseRemote(Tool):
             path_error = exc
         else:
             saved = chat_media.save_image_file(
-                context_id=self.agent.context.id,
+                context_id=self._chat_id(),
                 path=image_path,
                 category="screenshots",
                 source="computer-use",
@@ -1001,7 +1009,7 @@ class ComputerUseRemote(Tool):
                     default_extension=".png",
                 )
                 saved = chat_media.save_image_base64(
-                    context_id=self.agent.context.id,
+                    context_id=self._chat_id(),
                     data=encoded,
                     mime_type=mime,
                     category="screenshots",

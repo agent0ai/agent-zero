@@ -24,14 +24,17 @@ def page():
     <script>globalThis.runtimeInfo = {webuiExtensions: {js: {
       get_process_step_types: [
         '/plugins/_text_editor/extensions/webui/get_process_step_types/text-editor-types.js',
-        '/plugins/_code_execution/extensions/webui/get_process_step_types/code-exe-types.js'
+        '/plugins/_code_execution/extensions/webui/get_process_step_types/code-exe-types.js',
+        '/plugins/_a0_connector/extensions/webui/get_process_step_types/computer-use-types.js'
       ],
       get_tool_message_handler: [
-        '/plugins/_sandboxing/extensions/webui/get_tool_message_handler/sandbox-handler.js'
+        '/plugins/_sandboxing/extensions/webui/get_tool_message_handler/sandbox-handler.js',
+        '/plugins/_browser/extensions/webui/get_tool_message_handler/browser-tool-handler.js'
       ],
       get_message_handler: [
         '/plugins/_text_editor/extensions/webui/get_message_handler/_10_text_editor_handler.js',
-        '/plugins/_code_execution/extensions/webui/get_message_handler/code-exe-handler.js'
+        '/plugins/_code_execution/extensions/webui/get_message_handler/code-exe-handler.js',
+        '/plugins/_a0_connector/extensions/webui/get_message_handler/computer-use-handler.js'
       ]
     }, html: {}}};</script>
     </head><body><div id="chat-history"></div></body></html>"""
@@ -85,6 +88,111 @@ def test_sandbox_step_shows_only_action_and_name(page):
       check(JSON.stringify(values(steps[0])) === '["create","eth-python"]', 'create fields');
       check(JSON.stringify(values(steps[1])) === '["list"]', 'default action');
       check(!steps[0].textContent.includes('running'), 'raw response rendered');
+    }""")
+
+
+def test_browser_cards_hide_arguments_and_results_but_keep_details(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const state = {id: 4, currentUrl: 'https://recorded.example.test/', title: 'Result payload'};
+      const url = 'https://requested.example.test/';
+      const screenshot = 'img:///tmp/saved-browser-preview.jpg';
+      const result = JSON.stringify({result: 'Result payload', state});
+      const batch = JSON.stringify([{ok: true, result: state}, {ok: false, error: 'Result payload'}]);
+      const failure = 'Browser evaluate failed: {"message":"Result payload"}';
+      const notice = 'Browser action failed. See View details.';
+      const cases = [
+        ['open', {url}, result, url, ''],
+        ['screenshot', {}, result, state.currentUrl, 'saved-browser-preview.jpg'],
+        ['close', {browser_id: 4}, JSON.stringify({browsers: [{id: 7}], last_interacted_browser_id: 7}), '', ''],
+        ['evaluate', {script: 'Argument payload'}, result, '', ''],
+        ['cdp', {params: {value: 'Argument payload'}}, result, '', ''],
+        ['content', {}, 'Result payload from the page', '', ''],
+        ['list', {}, JSON.stringify({browsers: [state], last_interacted_browser_id: state.id}), '', ''],
+        ['type', {text: 'Argument payload'}, result, '', ''],
+        ['evaluate', {}, '{"result":"Result payload\n<< 100 Characters hidden >>', '', ''],
+        ['evaluate', {}, failure, '', notice],
+        ['multi', {calls: [{text: 'Argument payload'}]}, batch, '', notice],
+        ['multi', {browser_failed: true}, '[{"result":{"document":"\n<< 5000 Characters hidden >>\n"}},{"ok":false}]', '', notice],
+        ['content', {browser_failed: false}, 'Browser content failed: a quoted page message', '', ''],
+      ];
+      const logs = cases.map(([action, args, content], no) => row(no, 'tool', {
+        heading: `Browser: ${action}`, content,
+        kvps: {_tool_name: 'browser', action, browser_snapshot: {uri: screenshot, browser_id: 4}, ...args},
+      }));
+      await msgs.setMessages(logs);
+      const steps = historyEl.querySelectorAll('.process-step.WWW');
+      check(steps.length === cases.length, 'Browser renderer did not handle every tool row');
+      cases.forEach(([action, _, __, expectedUrl, expectedContent], index) => {
+        const step = steps[index];
+        const closing = action === 'close';
+        const fields = [...step.querySelectorAll('.kvps-key')].map(field => field.textContent);
+        const expected = ['Action', ...(expectedUrl ? ['Url'] : []), ...(closing ? [] : ['Screenshot'])];
+        check(fields.join(',') === expected.join(','), `Unexpected fields for ${action}: ${fields}`);
+        check(step.querySelector('.step-title').textContent === logs[index].heading, `Changed heading for ${action}`);
+        check(!!step.querySelector('.browser-screenshot-kvp-button') === !closing, `Screenshot changed for ${action}`);
+        check((step.querySelector('.process-step-detail-content')?.textContent || '') === expectedContent, `Inline payload for ${action}`);
+        if (expectedUrl) check(step.textContent.includes(expectedUrl), `URL missing for ${action}`);
+      });
+
+      const detailStore = (await import('/components/modals/process-step-detail/step-detail-store.js')).store;
+      const canvasStore = (await import('/components/canvas/right-canvas-store.js')).store;
+      const show = detailStore.showStepDetail;
+      const open = canvasStore.openModalSurface;
+      let detail, opened;
+      detailStore.showStepDetail = data => detail = data;
+      canvasStore.openModalSurface = (surface, payload) => opened = {surface, payload};
+      try {
+        steps[2].querySelector('.action-detail').click();
+        check(detail?.kvps.browser_id === 4, 'Requested tab ID lost from details');
+        steps[3].querySelector('.action-detail').click();
+        check(detail?.kvps.script === 'Argument payload', 'Browser argument lost from details');
+        check(JSON.parse(detail.content).result === 'Result payload', 'Browser result lost from details');
+        await steps[3].querySelector('.action-visibility').__actionHandler();
+        check(opened?.surface === 'browser' && opened.payload.browserId === 4, 'Open Browser lost its tab target');
+        steps[9].querySelector('.action-detail').click();
+        check(detail?.content === failure, 'Browser diagnostic lost from details');
+        steps[11].querySelector('.action-detail').click();
+        check(detail?.content === logs[11].content, 'Truncated batch diagnostic lost from details');
+        check(!Object.hasOwn(detail.kvps, 'browser_failed'), 'Internal failure flag shown in details');
+      } finally {
+        detailStore.showStepDetail = show;
+        canvasStore.openModalSurface = open;
+      }
+    }""")
+
+
+def test_computer_use_cards_show_one_line_and_a_screenshot(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const note = ' Inspect the attached screenshot before the next action; do not claim or proceed from assumed state.';
+      const shot = 'img:///a0/usr/chats/c/screenshots/computer-use/s.png';
+      const session = 'Computer-use session started: session_id=f6f8 size=1920x1080, backend=wayland/linux, contract=v1, features=portal-remote-desktop, a0-tag. Load skill `host-computer-use-linux` before using Linux AT-SPI structural actions.';
+      const cases = [
+        ['capture', {}, `${session}\nCurrent screen attached: Computer-use capture id=17ea 1920x1080, coordinates=normalized_global_screen [0,1].${note}`, 'Session started, 1920x1080, wayland/linux', shot],
+        ['capture', {}, `Current screen attached: Computer-use capture id=17ea 1920x1080.${note}`, '', shot],
+        ['click', {x: 0.5, y: 0.5}, `Clicked left button 1 time(s). Latest screen attached: Computer-use capture id=2.${note}`, 'Clicked left button 1 time(s).', shot],
+        ['list_windows', {}, "Computer-use native window list: 2 window(s). Prefer get_window_state.\n- window_id=1 app='a'\n- window_id=2 app='b'", '2 windows', ''],
+        ['status', {}, 'COMPUTER_USE_SESSION_REQUIRED: ' + 'x'.repeat(300), 'COMPUTER_USE_SESSION_REQUIRED: ' + 'x'.repeat(129) + '…', ''],
+      ];
+      const logs = cases.map(([action, args, content, _, screenshot], no) => row(no, 'computer_use_remote', {
+        heading: `icon://desktop_windows Computer use: ${action}`, content,
+        kvps: {action, session_id: 'f6f8', ...args, ...(screenshot && {screenshot})},
+      }));
+      await msgs.setMessages(logs);
+      const steps = historyEl.querySelectorAll('.process-step.DSK');
+      check(steps.length === cases.length, 'computer use handler did not render every row');
+      cases.forEach(([action, args, _, expected, screenshot], index) => {
+        const step = steps[index];
+        const fields = [...step.querySelectorAll('.kvps-key')].map(field => field.textContent);
+        const wanted = ['Action', ...Object.keys(args).map(key => key.toUpperCase() === key ? key : key[0].toUpperCase() + key.slice(1)), ...(screenshot ? ['Screenshot'] : [])];
+        check(fields.join(',') === wanted.join(','), `Fields for ${action}: ${fields}`);
+        check(!!step.querySelector('img.kvps-img') === !!screenshot, `Screenshot for ${action}`);
+        const shown = step.querySelector('.process-step-detail-content')?.textContent || '';
+        check(shown === expected, `Card text for ${action}: ${shown}`);
+      });
     }""")
 
 

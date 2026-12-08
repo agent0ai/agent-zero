@@ -14,11 +14,13 @@ from plugins._browser.helpers.config import (
     get_browser_config,
 )
 from plugins._browser.helpers.runtime import (
+    close_all_runtimes,
     get_runtime,
     has_restorable_browser_tabs,
     browser_startup_request,
     browser_startup_status,
 )
+from plugins._browser.helpers.sandbox import BrowserStartupError
 
 
 FRAME_READ_TIMEOUT_SECONDS = 0.5
@@ -51,11 +53,26 @@ class WsBrowser(WsHandler):
         data: dict[str, Any],
         sid: str,
     ) -> dict[str, Any] | WsResult | None:
+        try:
+            return await self._process(event, data, sid)
+        except BrowserStartupError as exc:
+            # The failed launch is already a toast; the code lets the panel skip its own error line.
+            return self._error("BROWSER_STARTUP_FAILED", str(exc), data)
+
+    async def _process(
+        self,
+        event: str,
+        data: dict[str, Any],
+        sid: str,
+    ) -> dict[str, Any] | WsResult | None:
         if not event.startswith("browser_"):
             return None
 
         if event == "browser_startup_status":
             return {"startup": await asyncio.to_thread(browser_startup_status, self._context_id(data))}
+        if event == "browser_restart":
+            await close_all_runtimes()
+            return {"restarted": True}
         if event == "browser_viewer_subscribe":
             with browser_startup_request(self._context_id(data)):
                 return await self._subscribe(data, sid)
@@ -279,6 +296,8 @@ class WsBrowser(WsHandler):
                 result = await runtime.call("list")
             else:
                 return self._error("UNKNOWN_COMMAND", f"Unknown browser command: {command}", data)
+        except BrowserStartupError:
+            raise
         except Exception as exc:
             return self._error("COMMAND_FAILED", str(exc), data)
 

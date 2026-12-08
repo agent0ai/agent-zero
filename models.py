@@ -52,6 +52,8 @@ if TYPE_CHECKING:
 
 DEFAULT_LITELLM_GLOBAL_KWARGS: dict[str, Any] = {
     "drop_params": True,
+    # LiteLLM's own fallback is 6000 s for Responses; a stalled stream fails like Chat Completions.
+    "timeout": 600,
 }
 
 # LiteLLM documents drop_params as both a module-level switch and per-call kwarg.

@@ -52,6 +52,9 @@ IMPLICIT_PRESET_SLOT_DEFAULTS = {
     },
 }
 LOCAL_PROVIDERS = {"ollama", "lm_studio", "llama_cpp", "omlx", "vllm"}
+# Sent instead of a missing key to self-hosted endpoints whose LiteLLM transport
+# refuses keyless requests; servers that do not check keys ignore it.
+KEYLESS_API_KEY_PLACEHOLDER = "sk-no-key-required"
 LOCAL_EMBEDDING = {"huggingface"}
 _PROVIDER_METADATA_CACHE: dict | None = None
 
@@ -83,14 +86,23 @@ def _model_type_for_label(label: str) -> str:
     return "embedding" if label == "Embedding Model" else "chat"
 
 
-def provider_requires_api_key(provider: str, model_type: str = "chat") -> bool:
+def _provider_api_key_mode(provider: str, model_type: str = "chat") -> str:
     provider_id = str(provider or "").strip().lower()
     if not provider_id:
-        return False
+        return ""
     cfg = get_provider_config(model_type, provider_id) or get_provider_config("chat", provider_id) or {}
     meta = get_provider_metadata(model_type, provider_id) or get_provider_metadata("chat", provider_id)
-    mode = str(meta.get("api_key_mode") or cfg.get("api_key_mode") or "required").strip().lower()
-    return mode not in {"none", "optional", "oauth"}
+    return str(meta.get("api_key_mode") or cfg.get("api_key_mode") or "required").strip().lower()
+
+
+def provider_requires_api_key(provider: str, model_type: str = "chat") -> bool:
+    mode = _provider_api_key_mode(provider, model_type)
+    return bool(mode) and mode not in {"none", "optional", "oauth"}
+
+
+def provider_allows_missing_api_key(provider: str, model_type: str = "chat") -> bool:
+    """True for self-hosted providers that may run without any key (not OAuth)."""
+    return _provider_api_key_mode(provider, model_type) in {"none", "optional"}
 
 
 def _get_presets_path(project_name: str | None = None) -> str:

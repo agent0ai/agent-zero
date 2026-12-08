@@ -1,6 +1,6 @@
 # SearXNG
 
-The `web-search` skill runs `python -m plugins._searxng.search 'query'` from the Agent Zero repository root in the local terminal. `--status` reports progress without waiting or starting a sandbox. Stdout is JSON (up to ten results and unavailable engines); setup/wait notices go to stderr. No dedicated search tool is registered.
+The [Search Engine CLI](../_search_engine/README.md) uses SearXNG by default. With SearXNG selected, `--status` reports progress without waiting or starting a sandbox. Stdout is JSON (up to ten results and unavailable engines); setup/wait notices go to stderr.
 
 First use creates `service-searxng` through the shared `helpers.sandbox` Python/CLI API and installs pinned SearXNG into the image's existing Python. No additional interpreter, virtual environment, compiler or outer SearXNG installation is needed. Shared dependency constraints apply. The guest calls Flask's WSGI search endpoint directly, with no HTTP listener or Valkey server.
 

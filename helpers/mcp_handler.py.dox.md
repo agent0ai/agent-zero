@@ -91,6 +91,7 @@
 - Global MCP configuration remains backed by settings; project MCP configuration is loaded through `helpers.projects` and merged with global config when an active agent context has `context.project`.
 - Project-scoped MCP servers overlay global servers by normalized name. The resulting `MCPConfig` cache key is derived from both config strings so project instances refresh when either scope changes.
 - Server status and detail responses include `scope`, and MCP tools resolve through `MCPConfig.get_for_agent(agent)` before execution.
+- `MCPConfig.get_for_agent` is `@extensible`; `end` hooks may return a per-context overlay, which must be the same cached object on repeated calls because `get_tool` recurses into the effective config. Settings status/detail APIs keep reading the global or project instance.
 - MCP tool names are qualified as `server_name.tool_name`; server names are normalized without dots, and the tool portion may contain dots.
 - Agent-facing MCP prompt descriptions filter through the central profile tool
   policy, and `MCPTool.execute()` rechecks the same policy with the explicit MCP

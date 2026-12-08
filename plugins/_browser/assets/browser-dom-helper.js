@@ -1,7 +1,7 @@
 (() => {
   const DOM_HELPER_CHANNEL = "a0.browser.dom_helper";
   const DOM_HELPER_KEY = "__spaceBrowserDomHelper__";
-  const VERSION = "2";
+  const VERSION = "3";
   const REQUEST_TIMEOUT_MS = 800;
 
   if (globalThis[DOM_HELPER_KEY]?.version === VERSION && globalThis[DOM_HELPER_KEY]?.elementForNode) {
@@ -95,6 +95,7 @@
   ]);
 
   const childFramesById = new Map();
+  const closedShadowRoots = new WeakMap();
   const elementsByNodeId = new Map();
   const nodeIdsByElement = new WeakMap();
   const pendingRequests = new Map();
@@ -166,6 +167,29 @@
     return String(element?.tagName || "").toUpperCase();
   }
 
+  function shadowRootFor(element) {
+    return element?.shadowRoot || closedShadowRoots.get(element);
+  }
+
+  function registerClosedShadowRoots(...roots) {
+    for (const root of roots) {
+      if (root instanceof ShadowRoot && root.mode === "closed" && root.host.ownerDocument === document) {
+        closedShadowRoots.set(root.host, root);
+      }
+    }
+  }
+
+  function composedParent(element) {
+    const parent = element.parentNode;
+    if (parent?.nodeType === 11) return parent.host;
+    if (getTagName(parent) === "SLOT" && parent.assignedNodes?.().length) return null;
+    const shadowRoot = shadowRootFor(parent);
+    if (!shadowRoot) return parent;
+    // The DOM hides assignedSlot when its containing shadow root is closed.
+    return element.assignedSlot || Array.from(shadowRoot.querySelectorAll("slot"))
+      .find((slot) => slot.assignedNodes?.().includes(element));
+  }
+
   function getAttributeNamesSafe(element) {
     try {
       if (typeof element?.getAttributeNames === "function") {
@@ -228,9 +252,9 @@
       if (isComputedStyleHidden(getComputedStyleSafe(current))) {
         return true;
       }
-      current = current.parentElement;
+      current = composedParent(current);
     }
-    return false;
+    return current?.nodeType !== 9;
   }
 
   function isHiddenElement(element) {
@@ -253,7 +277,7 @@
     if (isComputedStyleHidden(getComputedStyleSafe(element))) {
       return true;
     }
-    return isEffectivelyHiddenByAncestor(element.parentElement);
+    return isEffectivelyHiddenByAncestor(composedParent(element));
   }
 
   function normalizeInteractiveEventName(value) {
@@ -690,9 +714,21 @@
       + `</space-browser-frame-document>`;
   }
 
+  function readableChildNodes(node) {
+    const assigned = getTagName(node) === "SLOT" ? node.assignedNodes?.() : null;
+    const children = assigned?.length ? assigned : (shadowRootFor(node) || node).childNodes;
+    return Array.from(children).flatMap((child) => {
+      if (getTagName(child) !== "SLOT") return [child];
+      return isHiddenElement(child) ? [] : readableChildNodes(child);
+    });
+  }
+
   async function serializeChildNodes(parentNode, frameChain, payload = {}) {
+    const children = isContentSnapshotMode(payload)
+      ? readableChildNodes(parentNode)
+      : Array.from(parentNode.childNodes);
     const parts = [];
-    for (const childNode of Array.from(parentNode?.childNodes || [])) {
+    for (const childNode of children) {
       parts.push(await serializeNode(childNode, frameChain, payload));
     }
     return parts.join("");
@@ -703,23 +739,14 @@
     if (!tagName) {
       return "";
     }
-    if (isContentSnapshotMode(payload) && isHiddenElement(element)) {
+    const content = isContentSnapshotMode(payload);
+    if (content && isHiddenElement(element)) {
       return "";
     }
-    const openTag = `<${tagName}${serializeAttributes(element, frameChain)}>`;
-    const lightDom = await serializeChildNodes(element, frameChain, payload);
-    let shadowDom = "";
-    try {
-      const shadowRoot = element?.shadowRoot;
-      if (shadowRoot) {
-        const shadowInnerHtml = await serializeChildNodes(shadowRoot, frameChain, payload);
-        shadowDom = isContentSnapshotMode(payload)
-          ? shadowInnerHtml
-          : `<space-browser-shadow-root>${shadowInnerHtml}</space-browser-shadow-root>`;
-      }
-    } catch {
-      shadowDom = "";
+    if (content && tagName === "slot") {
+      return serializeChildNodes(element, frameChain, payload);
     }
+
     let frameDom = "";
     if (isFrameLikeElement(element)) {
       frameDom = renderFrameDocument(
@@ -727,14 +754,21 @@
         element,
         payload
       );
-      if (isContentSnapshotMode(payload)) {
-        return frameDom;
-      }
+      if (content) return frameDom;
     }
+
+    const openTag = `<${tagName}${serializeAttributes(element, frameChain)}>`;
     if (VOID_TAGS.has(tagName)) {
-      return `${openTag}${shadowDom}${frameDom}`;
+      return `${openTag}${frameDom}`;
     }
-    return `${openTag}${lightDom}${shadowDom}${frameDom}</${tagName}>`;
+    const children = await serializeChildNodes(element, frameChain, payload);
+    const rawShadowRoot = content ? null : shadowRootFor(element);
+    let shadowDom = "";
+    if (rawShadowRoot) {
+      const shadowHtml = await serializeChildNodes(rawShadowRoot, frameChain, payload);
+      shadowDom = `<space-browser-shadow-root>${shadowHtml}</space-browser-shadow-root>`;
+    }
+    return `${openTag}${children}${shadowDom}${frameDom}</${tagName}>`;
   }
 
   async function serializeNode(node, frameChain, payload = {}) {
@@ -763,12 +797,28 @@
     return serializeChildNodes(doc, frameChain, payload);
   }
 
+  function selectorRoots(doc) {
+    const roots = [];
+    const remaining = [doc];
+    while (remaining.length) {
+      const root = remaining.pop();
+      roots.push(root);
+      const elements = root.querySelectorAll("*");
+      for (let i = elements.length - 1; i >= 0; i--) {
+        const shadowRoot = shadowRootFor(elements[i]);
+        if (shadowRoot) remaining.push(shadowRoot);
+      }
+    }
+    return roots;
+  }
+
   async function serializeSelectorTargets(doc, selectors, frameChain, payload = {}) {
+    const roots = selectorRoots(doc);
     const targets = {};
     for (const selector of selectors) {
       let elements = [];
       try {
-        elements = [...(doc?.querySelectorAll?.(selector) || [])];
+        elements = roots.flatMap((root) => Array.from(root.querySelectorAll(selector)));
       } catch (error) {
         throw createNamedError(
           "BrowserDomHelperSelectorError",
@@ -1360,9 +1410,13 @@
       return child[DOM_HELPER_KEY].elementForNode(chain.slice(1), nodeId);
     },
     frameId: helperFrameId,
+    isHiddenElement,
+    readableChildNodes,
+    registerClosedShadowRoots,
     scrollNode(frameChain, nodeId) {
       return routeOperation("scroll_node", { frameChain, nodeId });
     },
+    selectorRoots,
     submitNode(frameChain, nodeId) {
       return routeOperation("submit_node", { frameChain, nodeId });
     },

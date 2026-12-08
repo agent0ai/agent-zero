@@ -2,7 +2,11 @@
 
 The internal browser controls full Chromium over a private DevTools pipe and displays it through Tuxee’s minimal Xvnc in an on-demand child sandbox. Every chat sees the same Chromium windows and tabs. Use the Browser header to switch windows or open another one. Within each window, use Chromium’s own tabs, address bar and settings. DuckDuckGo is the initial homepage and can be changed in Chromium.
 
+If the Browser warns that the tab limit has been reached, close some tabs or raise **Agent tab limit** under **Browsing** in **Browser Settings**.
+
 The agent can call `list` to find a tab you opened, then select its `browser_id`. It can also open a tab in a specific `window_id` or request a new window. Resetting a chat preserves the shared browser. Bring Your Own Browser uses the host connector. On Chromium, enabling Browser in Host Access grants the same raw CDP commands and events as Container mode. Screenshots and uploads also retain their Agent Zero artifact and file handling.
+
+Browser cards in the chat show the action, relevant URL, and screenshot preview when available. Open **View details** for the recorded arguments and result, including tab IDs.
 
 PRoot presents the internal browser as root, so the guest launches Chromium with
 `--no-sandbox`. Chromium’s renderer sandbox is disabled. A managed policy inside
@@ -28,6 +32,9 @@ hint while the internal runtime starts; there is no elapsed timer.
 The Start button stays hidden while launch is pending. If a reply is lost, the panel
 checks the original operation and attaches when it finishes without opening another
 tab. Confirmed failures allow retry; a disconnected status channel shows reconnecting.
+When Chromium itself fails to start, a notification says whether it exited or opened no
+window, quotes its last error lines and offers **Restart Chromium**. That restarts the
+Browser runtime and its sandbox, not Agent Zero. The tool result carries the same cause.
 
 Authenticated clients can poll the `/ws` event `browser_startup_status` with `{"context_id":"…"}`
 or POST `/api/plugins/_browser/status` with the usual session and CSRF token. Both

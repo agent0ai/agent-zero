@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import subprocess
 
@@ -69,3 +70,32 @@ console.log(JSON.stringify({{ sentence, strike }}));
     assert "<strong>~1-2% end-to-end</strong>" in result["sentence"]
     assert "<del>" not in result["sentence"]
     assert "<del>removed</del>" in result["strike"]
+
+
+def test_path_rewrites_skip_fenced_and_inline_code() -> None:
+    source = read("webui", "js", "messages.js")
+    functions = "\n".join(
+        extract_js_function(source, name)
+        for name in ("replaceOutsideCode", "convertImgFilePaths", "convertFilePaths")
+    )
+    vendor = PROJECT_ROOT / "webui" / "vendor" / "marked" / "marked.esm.js"
+    markdown = (
+        "See [notes](file:///tmp/notes.txt) and ![chart](img:///tmp/chart.png).\n\n"
+        "```text\nfile:///tmp/example.txt\nimg:///tmp/example.png\n```\n\n"
+        "~~~\nfile:///tmp/tilde.txt\n~~~\n\n"
+        "Inline `img:///tmp/inline.png` stays literal."
+    )
+    script = f"""
+import {{ marked }} from {str(vendor)!r};
+{functions}
+const html = marked.parse(convertFilePaths(convertImgFilePaths({markdown!r})), {{ breaks: true }});
+console.log(JSON.stringify(html));
+"""
+    html = json.loads(run_node(script))
+
+    assert 'href="/api/download_work_dir_file?path=/tmp/notes.txt"' in html
+    assert 'src="/api/image_get?path=/tmp/chart.png"' in html
+    assert "file:///tmp/example.txt\nimg:///tmp/example.png" in html
+    assert "file:///tmp/tilde.txt" in html
+    assert "<code>img:///tmp/inline.png</code>" in html
+    assert html.count("/api/") == 2

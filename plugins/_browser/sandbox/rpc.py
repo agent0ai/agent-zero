@@ -36,6 +36,12 @@ async def main():
     async def invoke(message):
         nonlocal core
         request_id = message['id']
+        known_failure = getattr(core, 'start_failure', None)
+
+        def failed_launch():
+            # A launch that failed while this request ran; the host reports it to the user.
+            failure = getattr(core, 'start_failure', None)
+            return {} if failure is known_failure else {'startup_failed': str(failure) or type(failure).__name__}
         try:
             method = message['method']
             if method == 'init':
@@ -74,12 +80,12 @@ async def main():
                     core.request_context_id.reset(context)
                     core.request_options.reset(config)
                     core.request_uploads.reset(uploads)
-            await send({'id': request_id, 'result': result})
+            await send({'id': request_id, 'result': result, **failed_launch()})
         except asyncio.CancelledError:
             # _evaluate_page has completed its interruption/recovery before this ack.
             await send({'id': request_id, 'cancelled': True})
         except Exception as exc:
-            await send({'id': request_id, 'error': str(exc), 'error_type': type(exc).__name__})
+            await send({'id': request_id, 'error': str(exc) or type(exc).__name__, 'error_type': type(exc).__name__, **failed_launch()})
         finally:
             tasks.pop(request_id, None)
 

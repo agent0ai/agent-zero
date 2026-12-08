@@ -1,7 +1,7 @@
 (() => {
   const GLOBAL_KEY = "__spaceBrowserPageContent__";
   const DOM_HELPER_KEY = "__spaceBrowserDomHelper__";
-  const VERSION = "14";
+  const VERSION = "15";
   const REQUIRED_API_NAMES = Object.freeze([
     "annotate",
     "boundingBoxFor",
@@ -567,15 +567,12 @@
   }
 
   function getReadableChildNodes(element) {
-    const shadowRoot = element?.shadowRoot;
-    if (shadowRoot) {
-      const shadowNodes = [...(shadowRoot.childNodes || [])].flatMap((childNode) => expandSlotNodes(childNode));
-      if (shadowNodes.length) {
-        return shadowNodes;
-      }
+    const helper = globalThis[DOM_HELPER_KEY];
+    if (element?.ownerDocument === globalThis.document && typeof helper?.readableChildNodes === "function") {
+      return helper.readableChildNodes(element);
     }
-
-    return [...(element?.childNodes || [])].flatMap((childNode) => expandSlotNodes(childNode));
+    const root = element?.shadowRoot || element;
+    return Array.from(root?.childNodes || []).flatMap(expandSlotNodes);
   }
 
   function getReadableElementChildren(element) {
@@ -772,6 +769,11 @@
   function isHiddenElement(element) {
     if (!isElementNode(element)) {
       return true;
+    }
+
+    const helper = globalThis[DOM_HELPER_KEY];
+    if (element.ownerDocument === globalThis.document && typeof helper?.isHiddenElement === "function") {
+      return helper.isHiddenElement(element);
     }
 
     const tagName = getTagName(element);
@@ -1963,14 +1965,14 @@
       };
     }
 
+    const roots = doc === globalThis.document ? getDomHelper()?.selectorRoots?.(doc) : [doc];
     return {
       includeMetaData: false,
       items: selectors.map((selector) => {
         let targets = [];
         try {
-          targets = doc === globalThis.document
-            ? querySelectorAllDeep(selector, doc)
-            : [...(doc?.querySelectorAll?.(selector) || [])];
+          targets = roots ? roots.flatMap((root) => Array.from(root.querySelectorAll(selector)))
+            : querySelectorAllDeep(selector, doc);
         } catch (error) {
           throw createNamedError(
             "BrowserPageContentSelectorError",
@@ -2115,7 +2117,7 @@
       resolvedTargets.items.forEach((item) => {
         const blocks = [];
         if (resolvedTargets.includeMetaData && item.key === "document") {
-          const meta = collectMetaLines(parsedDocument);
+          const meta = collectMetaLines();
           if (meta) {
             blocks.push(meta);
           }

@@ -12,7 +12,7 @@
 - Legacy `tools/memory_{load,save,delete,forget}.py` files re-export that implementation for saved prompts/calls. Their names fix the action regardless of supplied arguments; only `memory` is advertised to models.
 - The memory tool logs messages as its own `memory` type with icon verb headlines; `extensions/webui/get_message_handler/` owns the shared `MEM` badge presentation in the behavior adjustment brain pink accent and `extensions/webui/get_process_step_types/` registers the types.
 - `get_tool_message_handler` reuses the memory renderer for saved `type="tool"` logs with legacy memory names.
-- Memory search steps show the action, query, match count and a short excerpt when recall returns matches. Full results stay in View details.
+- Memory search steps show the recorded action, query, match count and a short excerpt when recall returns matches. Saved `memory_load` calls use this summary even when they have no action field. Full results stay in View details.
 - `api/` and `webui/` own memory dashboard and knowledge reindex/import flows.
 - `extensions/webui/` owns the welcome-screen Memory card and the quick-actions dropdown entries.
 - `prompts/`, `default_config.yaml`, and `plugin.yaml` own memory prompts, defaults, and metadata.

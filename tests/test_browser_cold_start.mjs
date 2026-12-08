@@ -14,12 +14,14 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function setup(request, rightCanvasStore = {}) {
   const timers = new Map(); let nextTimer = 0;
+  const toasts = [];
   const websocket = {addHandlers() {}, request};
   const source = readFileSync(new URL('../plugins/_browser/webui/browser-store.js', import.meta.url), 'utf8')
     .replace(/^import [\s\S]*?;\n/gm, '').replace('export const store', 'const store');
   const model = vm.runInNewContext(source+'\nmodel;', {
     getNamespacedClient:()=>websocket, createStore:(_, model)=>model,
     registerUrlHandler() {}, console, Error, rightCanvasStore,
+    toastFrontendNotice: (...args) => toasts.push(args),
     setTimeout(fn) {const id=++nextTimer;timers.set(id,fn);return id;},
     clearTimeout(id) {timers.delete(id);},
   });
@@ -30,7 +32,7 @@ function setup(request, rightCanvasStore = {}) {
     contextIdForNewBrowser:async()=> 'fixture', contextIdForActiveBrowser:async()=> 'fixture',
   });
   for(const name of ['applyActiveFrameState','applySnapshot','cancelAnnotationDraft','clearAnnotationHover']) model[name]=()=>{};
-  return {model,timers, async recoveryTick() {
+  return {model,timers,toasts, async recoveryTick() {
     const entry=[...timers].find(([,fn])=>fn.name !== 'poll');
     assert.ok(entry,'Expected pending recovery, not a second launch');
     timers.delete(entry[0]);entry[1]();await flush();
@@ -108,6 +110,58 @@ test('server-confirmed failures expose retry only after startup finishes', async
   assert.equal(model.error,'Chromium launch failed');
   assert.equal(model.isBusy(),false);assert.equal(model.activeBrowserId,null);
   assert.equal(opens,1);
+});
+
+test('a failed launch is left to the Restart Chromium toast', async () => {
+  const {model}=setup(async event=>event==='browser_startup_status' ? ok({startup:idle})
+    : ok({browser_error:{code:'BROWSER_STARTUP_FAILED',error:'Chromium started but did not open a window'}}));
+  await model.command('open');
+  assert.equal(model.error,'');
+  assert.equal(model.isBusy(),false);assert.equal(model.activeBrowserId,null);
+});
+
+for (const [restored, expected] of [
+  [visible, ['browser_restart','browser_viewer_subscribe']],
+  [empty, ['browser_restart','browser_viewer_subscribe','browser_viewer_command','browser_viewer_subscribe']],
+]) {
+  test(`Restart Chromium ${restored === visible ? 'reattaches to the restored session' : 'opens a first tab when no session is restored'}`, async () => {
+    const events=[];let listing=restored;
+    const {model}=setup(async event=>{
+      if(event==='browser_startup_status')return ok({startup:ready});
+      events.push(event);
+      if(event==='browser_restart')return ok({restarted:true});
+      if(event==='browser_viewer_command')listing=visible;
+      return ok(listing);
+    });
+    Object.assign(model,{isVisibleBrowserSurface:()=>true,refreshStatus:async()=>{},refreshExtensionsList:async()=>{},
+      ensureContextId:async()=>'fixture'});
+    model.applyBrowserListing(visible.browsers,'fixture');model.setActiveBrowserId(1,'fixture');
+    await model.restartChromium();
+    assert.deepEqual(events,expected);
+    assert.equal(model.activeBrowserId,1);assert.equal(model.error,'');assert.equal(model.isBusy(),false);
+  });
+}
+
+test('opening a Browser window at the tab limit shows a warning toast and clears the footer', async () => {
+  const {model, toasts} = setup(async (event, data) => {
+    if (event === 'browser_startup_status') return ok({startup:ready});
+    assert.equal(event, 'browser_viewer_command');
+    assert.equal(data.new_window, true);
+    return ok({browser_error:{
+      code:'COMMAND_FAILED',
+      error:'Browser tab limit reached (38/32). Navigate an existing browser_id or close tabs with close/close_all before opening more.',
+    }});
+  });
+  model.applyBrowserListing(visible.browsers, 'fixture');
+  model.setActiveBrowserId(1, 'fixture');
+  await model.command('open', {new_window:true});
+  assert.equal(model.error, '');
+  assert.equal(model.activeBrowserId, 1);
+  assert.equal(model.isBusy(), false);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0][0], 'warning');
+  assert.equal(toasts[0][1], 'Close some browser tabs or raise the Agent tab limit in Browser settings → More settings → Browsing.');
+  assert.equal(toasts[0][2], 'Browser tab limit reached');
 });
 
 test('an unavailable status connection never makes an unconfirmed launch look stopped', async () => {

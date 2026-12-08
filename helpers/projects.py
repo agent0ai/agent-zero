@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from typing import NotRequired, TypedDict, TYPE_CHECKING, cast
 
 from helpers import files, dirty_json, persist_chat, file_tree, extension
@@ -51,7 +52,10 @@ class BasicProjectData(TypedDict):
 class GitStatusData(TypedDict, total=False):
     is_git_repo: bool
     remote_url: str
+    web_url: str
     current_branch: str
+    branches: list[dict]
+    worktrees: list[dict]
     is_dirty: bool
     untracked_count: int
     last_commit: dict
@@ -171,6 +175,32 @@ def load_project_header(name: str):
     header: dict = dirty_json.parse(files.read_file(abs_path))  # type: ignore
     header["name"] = name
     return header
+
+
+def _project_path(name: str) -> Path:
+    path = Path(get_project_folder(validate_project_name(name)))
+    if path.is_symlink() or not (path / PROJECT_META_DIR / PROJECT_HEADER_FILE).is_file():
+        raise ValueError("Project folder not found.")
+    return path
+
+
+def connect_project_git(name: str, url: str, token: str = "") -> GitStatusData:
+    from helpers import git
+
+    path = _project_path(name)
+    git.clone_into(path, url, token, exclude=PROJECT_META_DIR)
+    header = load_basic_project_data(name)
+    header["git_url"] = url.strip()
+    save_project_header(name, header)
+    return cast(GitStatusData, git.get_repo_status(str(path)))
+
+
+def switch_project_git_branch(name: str, branch: str) -> GitStatusData:
+    from helpers import git
+
+    path = _project_path(name)
+    git.switch_branch(str(path), branch)
+    return cast(GitStatusData, git.get_repo_status(str(path)))
 
 
 def _default_file_structure_settings():

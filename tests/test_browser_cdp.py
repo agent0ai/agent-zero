@@ -236,6 +236,28 @@ signal.pause()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("script, expected", [
+    ("echo '[1:1:1208/004640:ERROR:process_singleton_posix.cc:367] The profile appears to be in use' >&2; exit 21",
+     "Chromium exited during startup (exit code 21)\nChromium reported: The profile appears to be in use"),
+    ("echo '[1:1:1208/004640:FATAL:session.cc:9] Corrupt session' >&2; echo '#0 0x55d5 base::debug' >&2;"
+     " echo '[1:1:1208/004640:WARNING:x.cc:1] noise' >&2; exec sleep 30",
+     "Chromium started but did not open a window\nChromium reported: Corrupt session"),
+])
+async def test_failed_launch_names_its_shape_and_chromiums_own_error(monkeypatch, tmp_path, capfd, script, expected):
+    monkeypatch.setattr(cdp, "_SHUTDOWN_GRACE_SECONDS", .1)
+    command = cdp.CDPContext.command
+    monkeypatch.setattr(cdp.CDPContext, "command",
+                        lambda self, method, params=None, **options: command(self, method, params, timeout=.5))
+    executable = tmp_path / "chromium"
+    executable.write_text("#!/bin/sh\n" + script + "\n")
+    executable.chmod(0o755)
+    with pytest.raises(CDPError) as failure:
+        await asyncio.wait_for(cdp.CDPContext.launch(executable, []), 10)
+    assert str(failure.value) == expected
+    assert expected.rsplit(": ", 1)[1] in capfd.readouterr().err  # The guest log keeps Chromium's output.
+
+
+@pytest.mark.asyncio
 async def test_authenticated_proxy_uses_only_configured_endpoint(tmp_path):
     requests = []
     async def serve(reader, writer):

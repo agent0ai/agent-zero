@@ -14,6 +14,7 @@
 - Discovery gives same-name tool files precedence by path. The `Agent.get_tool/end` extension resolves registered skill handlers after ordinary file lookup and retains the selected handler's policy identity.
 - Execution rechecks the current registration against the selected handler's plugin, skill name, and legacy denial IDs. Factory object identity may vary between lookups.
 - Text-protocol instructions come from the loaded skill. Native Responses uses the same skill's structured schema.
+- A call to a registered callable whose visible skill is not loaded loads that skill, provided `skills_tool` load and Tool Access both allow the call. The handler does not run: the call returns the skill body with a note to call again, logged as a skill load. A denied call leaves the loaded-skill ledger unchanged. Inside `parallel` such a call is refused before any job starts; `helpers/parallel_tools.py` owns that rule.
 
 ## Verification
 

@@ -349,8 +349,10 @@ class FakeElement {{
   hasAttribute(name) {{ return this.attributes.has(name); }}
   setAttribute(name, value) {{ this.attributes.set(name, String(value)); }}
   removeAttribute(name) {{ this.attributes.delete(name); }}
+  closest() {{ return null; }}
 }}
 globalThis.Element = FakeElement;
+globalThis.document = {{ body: {{}} }};
 let instance = null;
 class Tooltip {{
   static getInstance(element) {{ return instance?.element === element ? instance : null; }}

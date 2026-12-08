@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from helpers.log import Log
 from plugins._browser.sandbox import runtime as runtime_module
 from plugins._browser.helpers.config import normalize_browser_config
 from plugins._browser.helpers.runtime import BrowserRuntime
@@ -98,6 +99,34 @@ async def test_browser_inspection_skips_history_capture_but_preserves_visual_act
     assert not response.message.startswith("Browser "), response.message
     assert sum(call.args[0] == "screenshot_file" for call in runtime.call.await_args_list) == int(capture)
     assert tool.log.update.call_count == int(capture)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_batch_failure_is_logged_before_result_truncation(monkeypatch, wrapped):
+    from plugins._browser.helpers import browser_handler as tool_module
+
+    items = [
+        {"ok": True, "result": {"document": "Readable content " * 1000}},
+        {"ok": False, "error": "Action failed"},
+    ]
+    result = {"result": items} if wrapped else items
+    runtime = SimpleNamespace(call=AsyncMock(return_value=result))
+    monkeypatch.setattr(tool_module, "get_runtime", AsyncMock(return_value=runtime))
+    monkeypatch.setattr(tool_module, "activate_browser_model", lambda agent: None)
+    tool = object.__new__(Browser)
+    tool.agent = SimpleNamespace(context=SimpleNamespace(id="batch", log=Log()))
+    tool.name = "browser"
+    tool.method = ""
+    tool.args = {"action": "multi", "calls": [{"action": "content"}, {"action": "detail", "ref": 1}]}
+    tool.log = tool.get_log_object()
+
+    assert tool.log.kvps["browser_failed"] is False
+    response = await tool.execute(**tool.args)
+    tool.log.update(content=response.message)
+    assert json.loads(response.message) == result
+    assert "Characters hidden" in tool.log.content and "Action failed" in tool.log.content
+    assert tool.log.kvps["browser_failed"] is True
 
 
 def test_format_result_minifies_tool_json() -> None:
@@ -310,6 +339,7 @@ async def test_evaluate_timeout_is_non_breaking_tool_error(monkeypatch):
     tool = object.__new__(Browser)
     tool.agent = SimpleNamespace(context=SimpleNamespace(id="evaluate-test"))
     tool.method = ""
+    tool.log = SimpleNamespace(update=Mock())
     monkeypatch.setattr(tool_module, "activate_browser_model", lambda agent: None)
     monkeypatch.setattr(tool_module, "get_runtime", AsyncMock(return_value=SimpleNamespace(
         call=None,
@@ -322,6 +352,7 @@ async def test_evaluate_timeout_is_non_breaking_tool_error(monkeypatch):
     result = await asyncio.wait_for(tool.execute(action="evaluate", browser_id=3, script="hang"), 2)
     assert result.break_loop is False
     assert result.message == "Browser evaluate failed: evaluate timed out after 0.1 seconds; affected tab reloaded to cancel pending JavaScript"
+    tool.log.update.assert_called_once_with(browser_failed=True)
 
 
 @pytest.mark.asyncio

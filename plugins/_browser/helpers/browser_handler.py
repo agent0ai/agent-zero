@@ -97,13 +97,13 @@ class Browser(Tool):
             PrintStyle.warning(f"Browser model preset could not be activated: {exc}")
         try:
             if action == "evaluate" and (not isinstance(script, str) or not script.strip()):
-                return Response(
-                    message="Browser evaluate failed: evaluate requires a non-empty 'script' string",
-                    break_loop=False,
+                return self._respond(
+                    "Browser evaluate failed: evaluate requires a non-empty 'script' string",
+                    failed=True,
                 )
             runtime = await get_runtime(self.agent.context.id, agent=self.agent)
         except Exception as exc:
-            return Response(message=f"Browser runtime unavailable: {exc}", break_loop=False)
+            return self._respond(f"Browser runtime unavailable: {exc}", failed=True)
 
         if isinstance(modifiers, str):
             modifiers = [modifiers] if modifiers else None
@@ -372,19 +372,28 @@ class Browser(Tool):
             elif action == "close_all":
                 result = await runtime.call("close_all_browsers")
             else:
-                return Response(
-                    message=f"Unknown browser action: {action}",
-                    break_loop=False,
-                )
+                return self._respond(f"Unknown browser action: {action}", failed=True)
             await self._record_history_screenshot(runtime, action, result, browser_id, calls=calls)
         except Exception as exc:
-            return Response(message=f"Browser {action} failed: {exc}", break_loop=False)
+            return self._respond(f"Browser {action} failed: {exc}", failed=True)
         finally:
             if startup_hint is not None:
                 startup_hint.cancel()
                 await asyncio.gather(startup_hint, return_exceptions=True)
 
-        return Response(message=self._format_result(action, result), break_loop=False)
+        items = result.get("result") if isinstance(result, dict) else result
+        failed = (
+            isinstance(result, dict) and (result.get("ok") is False or (action != "content" and bool(result.get("error"))))
+        ) or (
+            action == "multi" and isinstance(items, list)
+            and any(isinstance(item, dict) and item.get("ok") is False for item in items)
+        )
+        return self._respond(self._format_result(action, result), failed=failed)
+
+    def _respond(self, message: str, *, failed: bool) -> Response:
+        if failed and getattr(self, "log", None):
+            self.log.update(browser_failed=True)
+        return Response(message=message, break_loop=False)
 
     async def _prepare_upload(self, runtime, destination, path, paths):
         if not destination:
@@ -451,6 +460,7 @@ class Browser(Tool):
             content="",
             kvps=self.args,
             _tool_name=self.name,
+            browser_failed=False,
         )
 
     _HEADING_ALIASES = {

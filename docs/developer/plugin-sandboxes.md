@@ -103,7 +103,7 @@ embedding model remain included. Office tools and separate Office tabs are absen
 Editor retains the existing Office text/history store and backups without deleting
 the source. User documents, configurations, browser profiles and login state remain.
 
-Desktop embeds the pinned Tuxee runtime directly in the outer image. Its native
+Desktop embeds the latest Tuxee runtime directly in the outer image. Its native
 minimal VNC session and window manager use the existing Desktop panel, with HTTP
 and WebSockets proxied at `/desktop/tuxee/`. The internal listener binds to loopback;
 publish only the usual A0 WebUI port. A0 authentication and same-origin gating run

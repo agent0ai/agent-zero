@@ -30,6 +30,11 @@ class Core:
         return True
     async def echo(self):
         return [self.request_context_id.get(), self.cleaned]
+    async def launch(self, fail):
+        self.start_failure = RuntimeError('no window')
+        if fail:
+            raise self.start_failure
+        return 'batch'
     async def slow(self):
         try:
             await asyncio.sleep(60)
@@ -60,6 +65,11 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         await request('progress', 'progress')
         assert await receive() == {'startup': {'stage': 'browser', 'message': 'Launching Chromium'}}
         assert (await receive())['result'] is True
+        await request('failed', 'launch', fail=True)
+        assert await receive() == {'id': 'failed', 'error': 'no window', 'error_type': 'RuntimeError',
+                                   'startup_failed': 'no window'}
+        await request('batch', 'launch', fail=False)
+        assert await receive() == {'id': 'batch', 'result': 'batch', 'startup_failed': 'no window'}
         await request('slow', 'slow')
         await request('other', 'echo')
         assert await receive() == {'id': 'other', 'result': ['other', False]}
@@ -97,6 +107,54 @@ async def test_setup_failure_cleans_owned_worker_before_retry(monkeypatch, tmp_p
     cleanup.assert_awaited_once()
     assert (tmp_path / 'tmp/browser/sessions/shared').is_dir()
     assert connection.startup_status()['state'] == 'error'
+
+
+@pytest.mark.asyncio
+async def test_failed_launch_raises_one_toast_offering_restart_chromium(monkeypatch):
+    from agent import AgentContext
+    from helpers.notification import NotificationManager
+    notifications = NotificationManager()
+    monkeypatch.setattr(AgentContext, '_notification_manager', notifications)
+    connection = sandbox.BrowserConnection('fixture')
+    cause = 'Chromium started but did not open a window\nChromium reported: <locked> profile'
+
+    async def reply(payload):
+        outcome = {'result': [{'ok': False}]} if payload['method'] == 'multi' else {'error': cause, 'error_type': 'CDPError'}
+        connection.pending[payload['id']].set_result({**outcome, 'startup_failed': cause})
+    monkeypatch.setattr(connection, 'send', reply)
+
+    with pytest.raises(sandbox.BrowserStartupError, match='did not open a window'):
+        await connection.request('open', 'fixture', [], {})
+    assert await connection.request('multi', 'fixture', [], {}) == [{'ok': False}]
+    [toast] = notifications.notifications
+    assert (toast.title, toast.display_time, notifications.updates) == ('Browser could not start', 0, [0])
+    reason, action, reported = toast.message.partition(sandbox.RESTART_ACTION)
+    assert (reason, reported) == ('Chromium started but did not open a window',
+                                  '<div class="toast-action-row">Chromium reported: &lt;locked&gt; profile</div>')
+    assert '.store.restartChromium()' in action and '>Restart Chromium</button>' in action
+
+    toast.read = True
+    with pytest.raises(sandbox.BrowserStartupError):
+        await connection.request('open', 'fixture', [], {})
+    assert not toast.read and notifications.updates == [0, 0]
+
+
+@pytest.mark.asyncio
+async def test_viewer_learns_the_launch_failed_and_can_restart_the_runtime(monkeypatch):
+    from plugins._browser.api import ws_browser
+    handler = object.__new__(ws_browser.WsBrowser)
+
+    async def call(*args, **kwargs):
+        raise sandbox.BrowserStartupError('no window')
+    monkeypatch.setattr(ws_browser, 'get_runtime', AsyncMock(return_value=SimpleNamespace(call=call)))
+    failed = await handler.process('browser_viewer_command', {'context_id': 'fixture', 'command': 'open'}, 'sid')
+    assert failed.as_result(handler_id='fixture', fallback_correlation_id=None)['error'] == {
+        'code': 'BROWSER_STARTUP_FAILED', 'error': 'no window'}
+
+    closed = AsyncMock()
+    monkeypatch.setattr(ws_browser, 'close_all_runtimes', closed)
+    assert await handler.process('browser_restart', {}, 'sid') == {'restarted': True}
+    closed.assert_awaited_once_with()
 
 
 def test_browser_progress_distinguishes_dependency_readiness_from_chromium(monkeypatch):

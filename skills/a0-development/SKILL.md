@@ -1,6 +1,6 @@
 ---
 name: a0-development
-description: "Develop or operate Agent Zero: profiles, projects, chats, tasks, tools, APIs and A0 CLI setup."
+description: "Develop or operate Agent Zero: profiles, projects, chats, tasks, tools, APIs, A0 CLI and ACP."
 version: 1.1.0
 author: Agent Zero Team
 tags: ["development", "framework", "agent-zero", "extending", "tools", "extensions", "skills", "api", "agents", "prompts", "dox"]
@@ -43,6 +43,10 @@ trigger_patterns:
   - "host vs container"
   - "a0-create-agent"
   - "setup-a0-cli"
+  - "agent client protocol"
+  - "acp"
+  - "connect my editor"
+  - "use agent zero in my editor"
 ---
 
 # Agent Zero Development
@@ -71,6 +75,7 @@ Load references with:
 |---|---|
 | Operate Agent Zero for the user: projects, chats, tasks, profiles, skills and settings | `references/operate-agent-zero.md` |
 | Install, connect, or troubleshoot A0 CLI host access | `references/setup-a0-cli.md` |
+| Connect an ACP editor, or find where coding-agent delegation lives | `references/agent-client-protocol.md` |
 | Create an agent profile with a blueprint, prompt overrides, tools, or extensions | `references/a0-create-agent/guide.md` |
 | Runtime split, root layout, discovery order, path and port boundaries | `references/architecture-runtime.md` |
 | DOX edit workflow, when to update docs, file-level DOX checks | `references/dox-workflow.md` |
@@ -96,6 +101,7 @@ Load references with:
 - Plugin management or installation: load `a0-manage-plugin`.
 - Plugin review, debugging or publishing: load `a0-create-plugin` and read its relevant reference.
 - Skill creation or skill format work: load `build-skill`.
+- Delegating a task to Claude Code, Codex, Pi or another coding agent: load `acp-agents`.
 
 ## Closeout
 
