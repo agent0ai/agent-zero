@@ -8,7 +8,7 @@
 
 - `api/session.py` owns ACP session metadata (cwd, mode, history) for editor sessions; the connector owns the ACP wire protocol for that direction.
 - `skills/acp-agents/SKILL.md` owns delegation instructions and account rules; `skills/acp-agents/scripts/acp_agent.py` owns the ACP client, the agent table, permission policy and session continuation.
-- `extensions/python/tool_execute_before/_60_acp_agent_step.py` names delegation steps for the WebUI.
+- `helpers/agent_steps.py` owns how a delegation appears in the chat: the step title and the agent's actions and messages as steps. The `tool_execute_before` and `tool_output_update` extensions only call it; `extensions/webui/` owns the `ACP` and `MSG` step rendering and styles.
 - `default_config.yaml` owns editor-session defaults.
 - `webui/config.html` owns the settings screen.
 
@@ -23,6 +23,8 @@
 - `session=` continues through `session/resume`, then `session/load` with replay suppressed, else a new session. Output ends with `[<title> session <id>, stop reason: <reason>]`.
 - Output is a live transcript so the step shows progress while the agent works: a first `<title> · <cwd>` line before the agent starts, then the agent's messages as they stream and one `· <title>` line per tool call when it completes or fails, using its latest title folded to one line of at most 100 characters. A blank line separates prose from tool lines.
 - A `code_execution_tool` call that includes `acp_agent.py` gets a `title` log value of `<agent title>: <brief>`, parsed from the logged code's first `run(...)` call; unparsable code keeps the default step title.
+- While that call's output arrives, each transcript item after the header becomes one flat process step, logged once and updated while it grows: `acp_action` for a `· <title>` line (title only) and `acp_message` for the agent's prose (full text as content). Parsing stops at the session line, so wrapper output is not logged. The transcript format and this parser change together.
+- Run state lives in the chat context's unsaved `_acp_agent_runs` data, keyed by destination and session. `runtime=output` polls keep following when their output still starts with the header (connected-host polls do; container polls return only new output, so their later steps are not logged). Any other command in that session ends the run.
 - The skill's account rules (no sign-in, credentials, vendor calls or account switching; whole tasks only) bind every delegation.
 
 ## Work Guidance
@@ -33,7 +35,7 @@
 
 ## Verification
 
-- `python -m pytest plugins/_a0_acp/tests -q` covers sessions, legacy migration and `acp_agent.py` against a fake ACP subprocess: transcript, policy, continuation, sign-in, missing agents and step titles.
+- `python -m pytest plugins/_a0_acp/tests -q` covers sessions, legacy migration and `acp_agent.py` against a fake ACP subprocess: transcript, policy, continuation, sign-in, missing agents, step titles and logged steps.
 - Live: an editor `a0 acp` session asking Agent Zero to delegate to `claude` exercises the skill, host code execution and Claude Code end to end.
 
 ## Child DOX Index

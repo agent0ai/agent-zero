@@ -81,9 +81,50 @@ def test_login_shell_path_survives_rc_banners(tmp_path, monkeypatch):
 
 
 def test_delegation_steps_are_titled_after_the_agent_and_its_task():
-    from plugins._a0_acp.extensions.python.tool_execute_before._60_acp_agent_step import delegation_title
+    from plugins._a0_acp.helpers.agent_steps import delegation_title
 
     include = "§§include(/a0/plugins/_a0_acp/skills/acp-agents/scripts/acp_agent.py)\n\n"
     assert delegation_title(include + 'run("claude", """Fix the\n parser.""", cwd="/p")') == "Claude Code: Fix the parser."
     assert delegation_title(include + "with open(f) as w:\n    run('goose', message=brief, command=['goose', 'acp'])") == "goose"
     assert delegation_title(include + "print(1)") == "" == delegation_title(include + "run(")
+
+
+def test_a_running_delegation_logs_its_actions_and_messages_as_steps():
+    from types import SimpleNamespace
+
+    from helpers.log import Log
+    from plugins._a0_acp.helpers import agent_steps
+
+    log = Log()
+    context = SimpleNamespace(data={}, log=log)
+
+    def call(**args):
+        tool = SimpleNamespace(args=args, agent=SimpleNamespace(context=context))
+        tool.log = log.log(type="code_exe", kvps=args)
+        return tool
+
+    def steps():
+        return [(item.type, item.heading, item.content) for item in log.logs if item.type.startswith("acp_")]
+
+    run = call(runtime="python", destination="host", session=4, code='§§include(/a0/x/acp_agent.py)\nrun("codex", "Fix it")')
+    agent_steps.follow(run, "Codex · /stale")
+    assert steps() == []
+
+    agent_steps.begin(run)
+    assert run.log.kvps["title"] == "Codex: Fix it"
+    agent_steps.follow(run, "Codex · /repo\n\nReading the par")
+    agent_steps.follow(run, "Codex · /repo\n\nReading the parser.\n\n· Read parser.py\n· Edit parser.py")
+    assert steps() == [("acp_message", "Reading the parser.", "Reading the parser."), ("acp_action", "Read parser.py", ""), ("acp_action", "Edit parser.py", "")]
+
+    poll = call(runtime="output", destination="host", session=4)
+    agent_steps.begin(poll)
+    done = "Session 4 completed.\n\nCodex · /repo\n\nReading the parser.\n\n· Read parser.py\n· Edit parser.py\n\nDone.\n\n- one\n\n[Codex session s1, stop reason: end_turn]\nVERIFIED"
+    agent_steps.follow(run, done)
+    assert len(steps()) == 3
+    agent_steps.follow(poll, done)
+    assert steps()[3:] == [("acp_message", "Done. - one", "Done.\n\n- one")]
+
+    other = call(runtime="terminal", destination="host", session=4, code="echo 'a · b'")
+    agent_steps.begin(other)
+    agent_steps.follow(other, "a · b\n\n· not an action")
+    assert len(steps()) == 4
