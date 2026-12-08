@@ -10,7 +10,7 @@
 
 - `search.py` owns SearXNG queries, status, process lock and sandbox lifecycle through the shared `helpers.sandbox` API. Its original command delegates to the shared Search Engine CLI.
 - `sandbox/` owns pinned source installation, bootstrap requirements, settings and the guest query script.
-- `hooks.py` owns lazy installation metadata and locked shutdown/removal.
+- `default_config.yaml`, `hooks.py` and `webui/config.html` own global search filters and the outbound proxy URL, and `hooks.py` also owns lazy installation metadata and locked shutdown/removal.
 - `_search_engine` owns the shared CLI, agent-facing discovery and usage.
 
 ## Local Contracts
@@ -21,6 +21,8 @@
 - Installer success atomically publishes its fingerprint only after dependency validation. Failed/killed setup retries; changing installer/requirements/shared constraints invalidates it.
 - Use the sandbox manager for create/start/exec/stop, child lifetime, private service storage and read-only plugin/support mounts; do not share usr. Stop on completion/failure, retain installed files. Existing worker sandboxes migrate their command/mounts under the CLI lock.
 - Queries are nonempty strings up to 8192 characters, passed as argv without shell interpolation. Guest calls WSGI `/search` in-process, without a listener, and returns up to ten title/URL/content results plus unavailable-engine details.
+- The search CLI reads SearXNG settings for SearXNG queries. Validate category, time range and SafeSearch on save and before guest execution. Send only nondefault filters as form parameters so missing settings preserve the guest defaults.
+- Validate the optional HTTP, HTTPS or SOCKS proxy URL on save and before guest execution. Reject embedded credentials. The guest sets `outgoing.proxies` before importing the SearXNG webapp. A blank URL keeps the default direct connection.
 - Stdout contains JSON; first-use/wait notices go to stderr. Disable stops; uninstall removes only this sandbox.
 
 ## Work Guidance

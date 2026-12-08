@@ -16,6 +16,7 @@ class Manager:
         self.events = []
         self.installed = ''
         self.fail_install = False
+        self.search_args = []
 
     def create(self, name, **kwargs):
         assert kwargs['service'] is True and kwargs['share_usr'] is False
@@ -54,13 +55,15 @@ class Manager:
         assert timeout == 60
         assert cli.status(self)['state'] == 'searching'
         self.events.append('search')
-        return SimpleNamespace(exit_code=0, stdout=json.dumps({'query': argv[-1], 'results': []}), stderr='')
+        self.search_args = argv[2:]
+        return SimpleNamespace(exit_code=0, stdout=json.dumps({'query': argv[2], 'results': []}), stderr='')
 
 
 def test_cold_install_and_warm_reuse(tmp_path, capsys):
     manager = Manager(tmp_path)
     assert cli.search('test', manager) == {'query': 'test', 'results': []}
     assert manager.events == ['create', 'install', 'search', 'stop']
+    assert manager.search_args == ['test']
     assert cli.status(manager)['state'] == 'idle'
     assert cli.status(manager)['busy'] is False
     manager.events.clear()
@@ -165,6 +168,24 @@ def test_default_cli_status_never_starts_a_sandbox(monkeypatch, tmp_path, capsys
     assert cli.main(['--status']) == 0
     assert json.loads(capsys.readouterr().out) == {'state': 'idle', 'busy': False}
     assert manager.events == []
+
+
+def test_search_cli_passes_saved_searxng_options_to_guest(monkeypatch, tmp_path, capsys):
+    manager = Manager(tmp_path)
+    options = {
+        'categories': 'news', 'time_range': 'week', 'safesearch': '2',
+        'proxy_url': 'socks5h://proxy.example:1080',
+    }
+    configs = {'_search_engine': {'provider': 'searxng'}, '_searxng': options}
+    monkeypatch.setattr(cli, 'get_manager', lambda: manager)
+    monkeypatch.setattr(web_search.dotenv, 'load_dotenv', lambda: None)
+    monkeypatch.setattr(web_search.plugins, 'get_plugin_config', configs.__getitem__)
+
+    assert web_search.main(['a query']) == 0
+    assert json.loads(capsys.readouterr().out)['query'] == 'a query'
+    query, encoded_options = manager.search_args
+    assert query == 'a query'
+    assert json.loads(encoded_options) == options
 
 
 def test_hooks_are_lazy_and_share_the_cli_lock(monkeypatch, tmp_path):

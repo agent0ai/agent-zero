@@ -140,7 +140,10 @@ def main(argv=None):
                 from plugins._searxng import search as searxng
 
                 manager = searxng.get_manager()
-                result = searxng.status(manager) if args.status else searxng.search(args.query, manager)
+                if args.status:
+                    result = searxng.status(manager)
+                else:
+                    result = searxng.search(args.query, manager, plugins.get_plugin_config('_searxng'))
             elif args.status:
                 get_api_key(provider)
                 result = {'state': 'idle', 'busy': False}

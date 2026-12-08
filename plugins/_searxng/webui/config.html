@@ -1,0 +1,62 @@
+<html>
+<head><title>SearXNG</title></head>
+<body>
+  <div x-data>
+    <label class="field">
+      <span class="field-label">
+        <span class="field-title" id="searxng-category-label">Category</span>
+      </span>
+      <span class="field-control">
+        <select :value="config.categories ?? 'general'" @change="config.categories = $event.target.value"
+                aria-labelledby="searxng-category-label">
+          <option value="general">General</option>
+          <option value="news">News</option>
+          <option value="images">Images</option>
+          <option value="videos">Videos</option>
+        </select>
+      </span>
+    </label>
+    <label class="field">
+      <span class="field-label">
+        <span class="field-title" id="searxng-time-range-label">Time range</span>
+        <span class="field-description" id="searxng-time-range-help">Applies to engines that support filtering by date.</span>
+      </span>
+      <span class="field-control">
+        <select :value="config.time_range ?? ''" @change="config.time_range = $event.target.value"
+                aria-labelledby="searxng-time-range-label" aria-describedby="searxng-time-range-help">
+          <option value="">Any time</option>
+          <option value="day">Past day</option>
+          <option value="week">Past week</option>
+          <option value="month">Past month</option>
+          <option value="year">Past year</option>
+        </select>
+      </span>
+    </label>
+    <label class="field">
+      <span class="field-label">
+        <span class="field-title" id="searxng-safesearch-label">SafeSearch</span>
+        <span class="field-description" id="searxng-safesearch-help">Filters explicit results on engines that support SafeSearch.</span>
+      </span>
+      <span class="field-control">
+        <select :value="config.safesearch ?? '0'" @change="config.safesearch = $event.target.value"
+                aria-labelledby="searxng-safesearch-label" aria-describedby="searxng-safesearch-help">
+          <option value="0">Off</option>
+          <option value="1">Moderate</option>
+          <option value="2">Strict</option>
+        </select>
+      </span>
+    </label>
+    <label class="field">
+      <span class="field-label">
+        <span class="field-title" id="searxng-proxy-label">Outbound proxy</span>
+        <span class="field-description" id="searxng-proxy-help">Route SearXNG searches through an HTTP, HTTPS, or SOCKS proxy reachable from Agent Zero. Leave blank for a direct connection.</span>
+      </span>
+      <span class="field-control">
+        <input type="text" x-model.trim="config.proxy_url" inputmode="url" autocomplete="off" autocapitalize="none"
+               spellcheck="false" maxlength="2048" placeholder="http://proxy.example:3128"
+               aria-labelledby="searxng-proxy-label" aria-describedby="searxng-proxy-help" />
+      </span>
+    </label>
+  </div>
+</body>
+</html>

@@ -8,6 +8,7 @@ import time
 
 from filelock import FileLock, Timeout
 from helpers.sandbox import SandboxError, SandboxMount, get_manager
+from plugins._searxng.hooks import get_search_options
 
 NAME = 'service-searxng'
 PLUGIN = Path(__file__).resolve().parent
@@ -67,9 +68,13 @@ def _execute(manager, argv, timeout):
     return result.stdout
 
 
-def search(query, manager):
+def search(query, manager, settings=None):
     if not isinstance(query, str) or not query.strip() or len(query) > 8192:
         raise ValueError('Search query must contain between 1 and 8192 characters')
+    argv = ['python', '/plugin/sandbox/search.py', query]
+    options = get_search_options(settings or {})
+    if options:
+        argv.append(json.dumps(options))
     with locked(manager) as state:
         _write_status(state, 'starting', NOTICE)
         print(NOTICE, file=sys.stderr, flush=True)
@@ -97,7 +102,7 @@ def search(query, manager):
                     _execute(manager, ['sh', '/plugin/sandbox/setup.sh', fingerprint], 1800)
                 # shortcut: each CLI call imports SearXNG anew; use a persistent worker if query volume warrants it.
                 _write_status(state, 'searching', 'Searching the web')
-                result = json.loads(_execute(manager, ['python', '/plugin/sandbox/search.py', query], 60))
+                result = json.loads(_execute(manager, argv, 60))
                 if not isinstance(result, dict) or not isinstance(result.get('results'), list):
                     raise ValueError('SearXNG returned an invalid search response')
             finally:

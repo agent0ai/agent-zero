@@ -2,6 +2,10 @@
 
 The [Search Engine CLI](../_search_engine/README.md) uses SearXNG by default. With SearXNG selected, `--status` reports progress without waiting or starting a sandbox. Stdout is JSON (up to ten results and unavailable engines); setup/wait notices go to stderr.
 
+Under **Settings → External Services → SearXNG → Config**, choose a category (General, News, Images, Videos), time range, and SafeSearch level. The defaults are General, Any time, and Off. Time range and SafeSearch apply on engines that support those filters. [SearXNG Search API](https://docs.searxng.org/dev/search_api.html)
+
+**Outbound proxy** routes SearXNG search requests through a proxy reachable from Agent Zero, such as `http://proxy.example:3128` or `socks5h://proxy.example:1080`. Enter the server URL without embedded credentials. Leave it blank for a direct connection. Saved changes apply to the next search. [SearXNG outgoing settings](https://docs.searxng.org/admin/settings/settings_outgoing.html)
+
 First use creates `service-searxng` through the shared `helpers.sandbox` Python/CLI API and installs pinned SearXNG into the image's existing Python. No additional interpreter, virtual environment, compiler or outer SearXNG installation is needed. Shared dependency constraints apply. The guest calls Flask's WSGI search endpoint directly, with no HTTP listener or Valkey server.
 
 Concurrent CLI processes share a lock covering creation, installation, query and shutdown. Waiting calls report the current status, then reuse the completed installation. The success fingerprint is written atomically only after installation and `pip check`. Failures or killed callers release the process lock; status detects interrupted work and the next query retries. Disable/uninstall use the same lock. Status does not store queries.

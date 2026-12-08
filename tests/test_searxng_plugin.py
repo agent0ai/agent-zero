@@ -7,6 +7,8 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from pathlib import Path
 
+from plugins._searxng.hooks import save_plugin_config
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,7 +25,9 @@ def guest_handler(monkeypatch):
         def post(self, path, data):
             calls.append((path, data))
             return response
-    monkeypatch.setitem(sys.modules, 'searx', ModuleType('searx'))
+    searx = ModuleType('searx')
+    searx.settings = {'outgoing': {'proxies': None}}
+    monkeypatch.setitem(sys.modules, 'searx', searx)
     monkeypatch.setitem(sys.modules, 'searx.webapp', SimpleNamespace(app=SimpleNamespace(test_client=Client)))
     monkeypatch.setenv('SEARXNG_SETTINGS_PATH', '')
     monkeypatch.setenv('SEARXNG_SECRET', '')
@@ -35,6 +39,57 @@ def test_guest_calls_real_search_endpoint(guest_handler):
     handle, response, calls = guest_handler
     assert handle({'query': 'a query'}) == {'query': 'a query', 'results': [], 'unresponsive_engines': []}
     assert calls == [('/search', {'q': 'a query', 'format': 'json'})]
+    assert sys.modules['searx'].settings['outgoing']['proxies'] is None
+
+
+def test_guest_passes_supported_filters_to_search_endpoint(guest_handler):
+    handle, _, calls = guest_handler
+    filters = {'categories': 'images', 'time_range': 'week', 'safesearch': '2'}
+    handle({'query': 'a query', 'options': {**filters, 'format': 'html', 'engines': 'other'}})
+    assert calls == [('/search', {'q': 'a query', 'format': 'json', **filters})]
+
+
+def test_guest_configures_proxy_before_loading_webapp(guest_handler, monkeypatch):
+    handle, _, calls = guest_handler
+    proxy = 'socks5h://proxy.example:1080'
+    app = sys.modules['searx.webapp'].app
+    webapp = ModuleType('searx.webapp')
+
+    def get_webapp_attribute(name):
+        if name != 'app':
+            raise AttributeError(name)
+        assert sys.modules['searx'].settings['outgoing']['proxies'] == {'all://': [proxy]}
+        return app
+
+    webapp.__getattr__ = get_webapp_attribute
+    monkeypatch.setitem(sys.modules, 'searx.webapp', webapp)
+    handle({'query': 'a query', 'options': {'proxy_url': proxy, 'categories': 'news'}})
+    assert calls == [('/search', {'q': 'a query', 'format': 'json', 'categories': 'news'})]
+
+
+def test_searxng_saves_only_validated_nondefault_filters():
+    assert save_plugin_config({'categories': 'general', 'time_range': '', 'safesearch': '0'}) == {}
+    assert save_plugin_config({'categories': 'news', 'time_range': '', 'safesearch': '1'}) == {
+        'categories': 'news', 'safesearch': '1',
+    }
+    with pytest.raises(ValueError, match='Invalid SearXNG safesearch'):
+        save_plugin_config({'categories': 'news', 'safesearch': '3'})
+
+
+def test_searxng_normalizes_proxy_url_and_saves_blank_as_direct():
+    assert save_plugin_config({'proxy_url': '   '}) == {}
+    assert save_plugin_config({'proxy_url': ' https://[::1]:3128/ '}) == {'proxy_url': 'https://[::1]:3128'}
+
+
+@pytest.mark.parametrize('url', [
+    'proxy.example:3128', 'ftp://proxy.example', 'http://', 'http://proxy.example:65536',
+    'http://proxy.example:3128/path', 'http://proxy.example:3128?query=1',
+    'http://proxy.\nexample:3128', 'http://user:test-token@proxy.example:3128', None,
+])
+def test_searxng_rejects_invalid_proxy_urls_without_echoing_them(url):
+    with pytest.raises(ValueError, match='outbound proxy URL') as exc:
+        save_plugin_config({'proxy_url': url})
+    assert 'test-token' not in str(exc.value)
 
 
 def test_guest_caps_and_projects_search_results(guest_handler):
