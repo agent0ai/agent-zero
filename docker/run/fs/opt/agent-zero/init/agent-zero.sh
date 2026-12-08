@@ -20,8 +20,7 @@ else
     echo "Warning: invalid A0_NOFILE_LIMIT='$requested'; keeping the open file limit." >&2
 fi
 
-cp -rn --no-preserve=ownership,mode /per/* /
-chmod 444 /root/.bashrc /root/.profile
+cp -r --update=none --no-preserve=ownership,mode /per/* /
 mkdir -p /a0/usr/uploads
 marker=/var/lib/apt/a0-initial-update-started
 if [[ ! -e "$marker" ]]; then

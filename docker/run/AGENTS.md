@@ -15,6 +15,7 @@
 - Tuxee's Tini and init hooks own container shutdown. A0 supplies an image-owned hook directory so a reused anonymous `/init` volume cannot mask updated launchers. Agent Zero relaunches through `/exe/run_A0.sh` after a crash or a clean exit, with a one-second delay. Shutdown terminates the active process group and waits without starting another attempt.
 - Tuxee listens on HTTP loopback at `127.0.0.1:17883`. Keep it behind Agent Zero's authenticated Desktop gateway and share the initialized root password through the root-only startup handoff. The Compose example publishes only Agent Zero HTTP.
 - Persist `/a0/usr`. An empty full `/a0` mount fails with migration guidance. A populated development mount remains supported. Source updates survive restarts, while container replacement uses the new image code.
+- Startup copies `fs/per/` files such as `/root/.bashrc` and `/root/.profile` only when missing, so edits in the persisted `/root` survive restarts; deleting one restores the shipped default at the next start.
 - Startup creates uploads before the framework starts, raises the open-file soft limit toward `A0_NOFILE_LIMIT` (default `65535`) within the hard limit, and starts a single background APT index refresh per container.
 - Compose uses default seccomp and no-new-privileges. PRoot needs no added capabilities, mount devices or nested user namespaces.
 - Remote Control, SearXNG and Browser dependencies install in plugin sandboxes on demand. Startup migrations may clean up old services on existing images.
