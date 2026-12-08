@@ -32,7 +32,7 @@
 - `wa_active` persists the selected context. `/new` preserves previous chats, and `/chat` and `/sessions` stay within the originating WhatsApp JID. Existing chats without a selection fall back to recency, never random context-ID order.
 - `/compact` requires confirmation naming the current idle context and reuses the backup-producing compactor. `/copy` sends a temporary transcript document from the bridge media directory and removes it after delivery.
 - Do not leave unmanaged bridge services outside plugin-owned runtime paths.
-- Mount only existing session and media directories read/write into the guest; retain login state on stop, retry and restart. Disabled checks do not provision. The existing enabled job-loop path starts inbound reception; no incoming message is needed to start it. Keep the bridge on loopback with a per-process bearer token; npm and Baileys remain inside the guest.
+- Mount only existing session and media directories read/write into the guest; retain login state on stop, retry and restart. Disabled checks do not provision. The existing enabled job-loop path starts inbound reception; no incoming message is needed to start it. It checks bridge liveness once per iteration in a worker thread, never on the job-loop event loop. Keep the bridge on loopback with a per-process bearer token; npm and Baileys remain inside the guest.
 - Use the shared project/profile scope selector and Advanced accordion. Configuration is the sole plugin UI; keep pairing and connection controls there.
 
 - Create missing bridge directories with service group access and stage private outgoing media as the bridge UID. Existing mounted directories keep host permissions.
