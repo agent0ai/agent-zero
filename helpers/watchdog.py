@@ -5,7 +5,32 @@ import threading
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Callable, Iterable, Literal, cast
+from watchdog.events import (
+    DirCreatedEvent,
+    DirDeletedEvent,
+    DirModifiedEvent,
+    DirMovedEvent,
+    FileClosedEvent,
+    FileCreatedEvent,
+    FileDeletedEvent,
+    FileModifiedEvent,
+    FileMovedEvent,
+)
 from watchdog.observers import Observer as _WatchdogObserver
+
+# Only the mapped event kinds: without a filter inotify also reports every open
+# and read-only close, so each file the server reads costs watcher CPU.
+_EVENT_FILTER = [
+    DirCreatedEvent,
+    DirDeletedEvent,
+    DirModifiedEvent,
+    DirMovedEvent,
+    FileClosedEvent,
+    FileCreatedEvent,
+    FileDeletedEvent,
+    FileModifiedEvent,
+    FileMovedEvent,
+]
 
 
 class _DispatchHandler:
@@ -250,7 +275,12 @@ class _WatchRegistry:
                     if target_roots != scheduled_roots:
                         observer.unschedule_all()
                         for root in target_roots:
-                            observer.schedule(_DispatchHandler(self, root), root, recursive=True)
+                            observer.schedule(
+                                _DispatchHandler(self, root),
+                                root,
+                                recursive=True,
+                                event_filter=_EVENT_FILTER,
+                            )
                         with self._lock:
                             self._scheduled_roots = target_roots
                 with self._lock:

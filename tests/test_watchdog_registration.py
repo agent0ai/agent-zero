@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from helpers.watchdog import _WatchRegistry
+from helpers.watchdog import _EVENT_ALIASES, _WatchRegistry
 
 
 def test_registration_does_not_deadlock_in_flight_dispatch(tmp_path, monkeypatch):
@@ -50,6 +50,26 @@ def test_registration_does_not_deadlock_in_flight_dispatch(tmp_path, monkeypatch
     add('second', second, lambda _: None)
     assert received == [[str(first / 'file'), 'modify']]
     assert registry._scheduled_roots == {str(first), str(second), str(nested)}
+    registry.clear()
+
+
+def test_roots_skip_read_only_inotify_events(tmp_path, monkeypatch):
+    registry = _WatchRegistry()
+    filters = []
+
+    class Observer:
+        def start(self): pass
+        def stop(self): pass
+        def join(self): pass
+        def unschedule_all(self): pass
+        def schedule(self, *args, **kwargs): filters.append(kwargs.get('event_filter'))
+
+    monkeypatch.setattr(registry, '_create_observer', Observer)
+    registry.add('reads', [str(tmp_path)], None, None, 'all', 0, lambda _: None)
+    kinds = {cls.event_type for cls in filters[-1]}
+    # Opens and read-only closes fire for every file the server reads.
+    assert {'opened', 'closed_no_write'}.isdisjoint(kinds)
+    assert {_EVENT_ALIASES[kind] for kind in kinds} == set(_EVENT_ALIASES.values())
     registry.clear()
 
 
