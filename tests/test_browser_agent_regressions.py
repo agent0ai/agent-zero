@@ -2480,12 +2480,13 @@ async def test_requests_queued_behind_a_failed_launch_share_its_error_and_later_
     async def fail_start():
         launches.append(True)
         await asyncio.sleep(0)
-        raise RuntimeError('Chromium started but did not open a window')
+        raise RuntimeError('Chromium started but did not open a window\nChromium reported: Corrupt session')
 
     monkeypatch.setattr(core, '_start', fail_start)
     monkeypatch.setattr(core.interactive_view, 'close', lambda: None)
     results = await asyncio.gather(*(core.ensure_started() for _ in range(3)), return_exceptions=True)
-    assert [str(result) for result in results] == ['Chromium started but did not open a window'] * 3
+    assert [str(result) for result in results] == [
+        'Chromium started but did not open a window\nChromium reported: Corrupt session'] * 3
     assert launches == [True]
     assert stages == [('error', 'Browser startup failed: Chromium started but did not open a window')]
     with pytest.raises(RuntimeError):

@@ -572,7 +572,7 @@ class _BrowserRuntimeCore:
         self._dom_helper_source: str | None = None
         self._content_helper_source: str | None = None
         self._start_lock: asyncio.Lock | None = None
-        self._start_failure: Exception | None = None
+        self.start_failure: Exception | None = None
         self._registry_lock: asyncio.Lock | None = None
         self._closing = False
         self._pending_popups: dict[asyncio.Future[int], CDPPage] = {}
@@ -671,13 +671,13 @@ class _BrowserRuntimeCore:
         if self._start_lock is None:
             self._start_lock = asyncio.Lock()
 
-        known_failure = self._start_failure
+        known_failure = self.start_failure
         async with self._start_lock:
             if self.context and not self.context.closed:
                 return
-            if self._start_failure is not known_failure:
+            if self.start_failure is not known_failure:
                 # The launch this request waited on failed; repeating it would only stack the delay.
-                raise self._start_failure
+                raise self.start_failure
             if self.context:
                 await self._close_chromium()
             try:
@@ -688,8 +688,9 @@ class _BrowserRuntimeCore:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(self.interactive_view.close)
                 if isinstance(exc, Exception):
-                    self._start_failure = exc
-                self.on_startup('error', f'Browser startup failed: {exc}' if str(exc)
+                    self.start_failure = exc
+                # The status names the failure; Chromium's own lines travel with the failed request.
+                self.on_startup('error', f'Browser startup failed: {str(exc).splitlines()[0]}' if str(exc)
                                 else 'Browser startup failed; retry to resume')
                 raise
 

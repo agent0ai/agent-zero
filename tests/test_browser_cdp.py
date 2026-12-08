@@ -238,10 +238,10 @@ signal.pause()
 @pytest.mark.asyncio
 @pytest.mark.parametrize("script, expected", [
     ("echo '[1:1:1208/004640:ERROR:process_singleton_posix.cc:367] The profile appears to be in use' >&2; exit 21",
-     "Chromium exited during startup (exit code 21). Chromium reported: The profile appears to be in use"),
+     "Chromium exited during startup (exit code 21)\nChromium reported: The profile appears to be in use"),
     ("echo '[1:1:1208/004640:FATAL:session.cc:9] Corrupt session' >&2; echo '#0 0x55d5 base::debug' >&2;"
      " echo '[1:1:1208/004640:WARNING:x.cc:1] noise' >&2; exec sleep 30",
-     "Chromium started but did not open a window. Chromium reported: Corrupt session"),
+     "Chromium started but did not open a window\nChromium reported: Corrupt session"),
 ])
 async def test_failed_launch_names_its_shape_and_chromiums_own_error(monkeypatch, tmp_path, capfd, script, expected):
     monkeypatch.setattr(cdp, "_SHUTDOWN_GRACE_SECONDS", .1)

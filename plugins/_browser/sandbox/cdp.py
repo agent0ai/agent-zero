@@ -111,7 +111,7 @@ class CDPContext:
             else:
                 reason = f"Chromium startup failed: {exc}"
             if context.errors:
-                reason += ". Chromium reported: " + " | ".join(context.errors)
+                reason += "\nChromium reported: " + " | ".join(context.errors)
             raise CDPError(reason) from exc
         except BaseException:
             await context.close()

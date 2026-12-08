@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import contextlib
+import html
 import json
 import mimetypes
 from pathlib import Path
@@ -32,6 +33,31 @@ STARTUP_STEPS = {
     'browser': 5,
     'tabs': 6, 'ready': 6,
 }
+RESTART_ACTION = (
+    '<div class="toast-action-row"><button type="button" class="button confirm" '
+    '@click.stop="$store.notificationStore.dismissToast(toast.toastId); '
+    "(await import('/plugins/_browser/webui/browser-store.js')).store.restartChromium()\">"
+    'Restart Chromium</button></div>')
+
+
+class BrowserStartupError(RuntimeError):
+    """Chromium could not be launched for this request."""
+
+
+def report_startup_failure(failure):
+    from agent import AgentContext
+    from helpers.notification import NotificationPriority, NotificationType
+    notifications = AgentContext.get_notification_manager()
+    reason, _, reported = failure.partition('\n')
+    # A toast scrolls past a fixed height, so the action sits above Chromium's own lines.
+    message = (html.escape(reason) + RESTART_ACTION
+               + f'<div class="toast-action-row">{html.escape(reported)}</div>' * bool(reported))
+    shown = next((item for item in notifications.notifications if item.id == 'browser-startup-failed'), None)
+    # Requests sharing one failed launch, and retries while the toast is still up, keep that toast.
+    if shown and not shown.read and shown.message == message:
+        return
+    notifications.add_notification(NotificationType.ERROR, NotificationPriority.HIGH, message,
+        title='Browser could not start', display_time=0, group='browser-startup-failed', id='browser-startup-failed')
 
 
 def upload_request(path='', paths=None):
@@ -212,6 +238,10 @@ class BrowserConnection:
                 if isinstance(stopped, asyncio.TimeoutError):
                     raise TimeoutError(f'Browser {method} did not finish within 180 seconds and was cancelled') from None
                 raise
+            if failure := response.get('startup_failed'):
+                report_startup_failure(failure)
+                if 'error' in response:
+                    raise BrowserStartupError(response['error'])
             if 'error' in response:
                 errors = {'TimeoutError': TimeoutError, 'ValueError': ValueError, 'KeyError': KeyError,
                           'RepairableException': RepairableException}

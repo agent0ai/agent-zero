@@ -52,16 +52,11 @@ function makeViewerToken() {
 
 function firstOk(response) {
   const result = response?.results?.find((item) => item?.ok);
-  if (result) {
-    const data = result.data || {};
-    if (data.browser_error) {
-      throw new Error(data.browser_error.error || data.browser_error.code || "Browser request failed");
-    }
-    return data;
+  const error = result ? result.data?.browser_error : response?.results?.find((item) => !item?.ok)?.error;
+  if (error) {
+    throw Object.assign(new Error(error.error || error.code || "Browser request failed"), { code: error.code });
   }
-  const error = response?.results?.find((item) => !item?.ok)?.error;
-  if (error) throw new Error(error.error || error.code || "Browser request failed");
-  return {};
+  return result?.data || {};
 }
 
 function normalizeBool(value, fallback = true) {
@@ -354,7 +349,7 @@ const model = {
           } catch (retryError) {
             if (contextSequence !== this._contextSequence) return;
             if (!retryError.browserOutcomeUnknown) {
-              this.error = retryError.message;
+              this.showError(retryError);
               return;
             }
           }
@@ -509,7 +504,7 @@ const model = {
       if (this.isCurrentSurfaceOpen(surfaceSequence)) {
         this.switchingBrowserId = null;
         this._surfaceSwitching = false;
-        this.error = error instanceof Error ? error.message : String(error);
+        this.showError(error);
       }
     } finally {
       if (this.isCurrentSurfaceOpen(surfaceSequence)) {
@@ -609,7 +604,33 @@ const model = {
       await pluginSettingsStore.openConfig("_browser", this.settingsProjectName);
       await this.refreshAfterSettingsClose();
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      this.showError(error);
+    }
+  },
+
+  showError(error) {
+    // The server reports a failed launch as a toast that offers Restart Chromium.
+    if (error?.code === "BROWSER_STARTUP_FAILED") return;
+    this.error = error instanceof Error ? error.message : String(error);
+  },
+
+  async restartChromium() {
+    this.error = "";
+    this.loading = true;
+    try {
+      firstOk(await websocket.request("browser_restart", {}, { timeoutMs: BROWSER_SUBSCRIBE_TIMEOUT_MS }));
+      if (this.isVisibleBrowserSurface()) {
+        await this.refreshAfterSettingsClose();
+      } else {
+        await openLatestSurface("browser", {});
+        await this._openPromise;
+      }
+      // Chromium comes back with its restored session; a profile without one gets a first tab.
+      if (this.connected && !this.activeBrowserId) await this.command("open");
+    } catch (error) {
+      this.showError(error);
+    } finally {
+      this.loading = false;
     }
   },
 
@@ -769,7 +790,7 @@ const model = {
       if (this.isCurrentSurfaceOpen(surfaceSequence)) {
         this.switchingBrowserId = null;
         this._surfaceSwitching = false;
-        this.error = error instanceof Error ? error.message : String(error);
+        this.showError(error);
       }
     } finally {
       if (this.isCurrentSurfaceOpen(surfaceSequence)) {
@@ -1635,7 +1656,7 @@ const model = {
             { displayTime: 8, group: "browser-tab-limit", frontendOnly: true },
           );
         } else {
-          this.error = error instanceof Error ? error.message : String(error);
+          this.showError(error);
         }
       }
     } finally {
@@ -1712,7 +1733,7 @@ const model = {
         ) {
           this.switchingBrowserId = null;
         }
-        this.error = error instanceof Error ? error.message : String(error);
+        this.showError(error);
       }
     }
   },
@@ -2699,7 +2720,7 @@ const model = {
       this.clearPendingAnnotations();
       this.toggleAnnotationMode(false);
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      this.showError(error);
     }
   },
 
@@ -2728,7 +2749,7 @@ const model = {
       });
       whisperStore.updateMicrophoneButtonUI();
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      this.showError(error);
     }
   },
 
@@ -2860,7 +2881,7 @@ const model = {
 	          this.applySnapshot(data.snapshot);
 	        }
 	      } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.showError(error);
       }
       return;
     }
@@ -2885,7 +2906,7 @@ const model = {
     try {
       await websocket.emit("browser_viewer_input", payload);
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      this.showError(error);
     }
   },
 
@@ -2923,7 +2944,7 @@ const model = {
       });
       return true;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      this.showError(error);
       return false;
     }
   },

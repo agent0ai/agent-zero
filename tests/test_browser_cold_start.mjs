@@ -112,6 +112,36 @@ test('server-confirmed failures expose retry only after startup finishes', async
   assert.equal(opens,1);
 });
 
+test('a failed launch is left to the Restart Chromium toast', async () => {
+  const {model}=setup(async event=>event==='browser_startup_status' ? ok({startup:idle})
+    : ok({browser_error:{code:'BROWSER_STARTUP_FAILED',error:'Chromium started but did not open a window'}}));
+  await model.command('open');
+  assert.equal(model.error,'');
+  assert.equal(model.isBusy(),false);assert.equal(model.activeBrowserId,null);
+});
+
+for (const [restored, expected] of [
+  [visible, ['browser_restart','browser_viewer_subscribe']],
+  [empty, ['browser_restart','browser_viewer_subscribe','browser_viewer_command','browser_viewer_subscribe']],
+]) {
+  test(`Restart Chromium ${restored === visible ? 'reattaches to the restored session' : 'opens a first tab when no session is restored'}`, async () => {
+    const events=[];let listing=restored;
+    const {model}=setup(async event=>{
+      if(event==='browser_startup_status')return ok({startup:ready});
+      events.push(event);
+      if(event==='browser_restart')return ok({restarted:true});
+      if(event==='browser_viewer_command')listing=visible;
+      return ok(listing);
+    });
+    Object.assign(model,{isVisibleBrowserSurface:()=>true,refreshStatus:async()=>{},refreshExtensionsList:async()=>{},
+      ensureContextId:async()=>'fixture'});
+    model.applyBrowserListing(visible.browsers,'fixture');model.setActiveBrowserId(1,'fixture');
+    await model.restartChromium();
+    assert.deepEqual(events,expected);
+    assert.equal(model.activeBrowserId,1);assert.equal(model.error,'');assert.equal(model.isBusy(),false);
+  });
+}
+
 test('opening a Browser window at the tab limit shows a warning toast and clears the footer', async () => {
   const {model, toasts} = setup(async (event, data) => {
     if (event === 'browser_startup_status') return ok({startup:ready});
