@@ -205,14 +205,19 @@ def test_host_execution_output_reaches_the_step_log(monkeypatch):
     async def resolve(agent, requested):
         return ExecutionDestination("host", "host", "Connected host", "")
 
+    live = []
+
     class FakeHostExecution:
-        def __init__(self, agent, args, *, allow_running=False):
-            pass
+        def __init__(self, agent, args, *, allow_running=False, on_output=None):
+            self.on_output = on_output
 
         async def execute(self):
+            self.on_output("collecting")
+            live.append((tool.log.content, tool.log.heading))
             return SimpleNamespace(message="4 tests passed", break_loop=False)
 
     tool = object.__new__(CodeExecution)
+    tool.name = "code_execution_tool"
     tool.agent = SimpleNamespace(handle_intervention=lambda: asyncio.sleep(0))
     tool.args = {"runtime": "python", "code": "print(1)", "destination": "host"}
     tool.allow_running = False
@@ -224,4 +229,5 @@ def test_host_execution_output_reaches_the_step_log(monkeypatch):
 
     asyncio.run(tool._execute(None))
 
+    assert live == [("collecting", "icon://terminal collecting")]
     assert tool.log.content == "4 tests passed"

@@ -38,10 +38,11 @@ _TIMEOUT_KEYS = (
 class HostExecution:
     """Send shell-backed frontend execution operations to the connected CLI machine."""
 
-    def __init__(self, agent, args, *, allow_running=False):
+    def __init__(self, agent, args, *, allow_running=False, on_output=None):
         self.agent = agent
         self.args = args
         self._allow_running = allow_running
+        self._on_output = on_output  # receives the output so far while the host still runs
 
     @staticmethod
     def _runtime_requires_write_access(runtime: str) -> bool:
@@ -156,6 +157,9 @@ class HostExecution:
             if reason is not None:
                 payload["reason"] = str(reason)
 
+        if self._on_output:
+            payload["stream"] = True
+
         exec_config = build_exec_config(agent=self.agent)
         if timeouts := self._timeout_group_for_runtime(runtime, exec_config):
             payload["timeouts"] = timeouts
@@ -169,6 +173,7 @@ class HostExecution:
             future=future,
             loop=loop,
             context_id=context_id,
+            on_output=self._on_output,
         )
 
         try:

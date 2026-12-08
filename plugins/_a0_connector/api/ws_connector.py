@@ -42,6 +42,7 @@ from plugins._a0_connector.helpers.ws_runtime import (
     resolve_pending_gateway_control,
     resolve_pending_browser_op,
     resolve_pending_computer_use_op,
+    notify_pending_exec_output,
     resolve_pending_exec_op,
     resolve_pending_file_op,
     store_remote_tree_snapshot,
@@ -270,6 +271,12 @@ class WsConnector(WsHandler):
 
         if event == "connector_exec_op_result":
             return self._handle_exec_op_result(data, sid)
+
+        if event == "connector_exec_op_output":
+            notify_pending_exec_output(
+                str(data.get("op_id", "")), sid=sid, output=str(data.get("output") or "")
+            )
+            return None
 
         if event == "connector_computer_use_op_result":
             return self._handle_computer_use_op_result(data, sid)
