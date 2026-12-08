@@ -14,7 +14,7 @@
 
 ## Local Contracts
 
-- `helpers/host_computer_use.py` logs the dedicated `computer_use_remote` type with an `icon://desktop_windows` action headline. The WebUI extensions own the lilac `DSK` badge and process-step registration.
+- `helpers/host_computer_use.py` logs the dedicated `computer_use_remote` type with an `icon://desktop_windows` action headline. The card shows one line per outcome without the capture notes, session features or window entries, plus the arguments and a screenshot thumbnail; View details keeps the full result. The WebUI extensions own the lilac `DSK` badge and process-step registration.
 - The shared editor logs host edits as `type="text_editor"` so the WebUI routes its messages through the `_text_editor` plugin's `get_message_handler` JS extension; keep remote edits visually consistent with local edits.
 - Remote text editing reuses the shipped `_text_editor` patch and log helpers. Disabling local editor discovery does not remove these Python modules; removing the bundled dependency is unsupported.
 - Preserve session-auth and `auth.handlers` activation assumptions.

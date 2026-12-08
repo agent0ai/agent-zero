@@ -251,7 +251,8 @@ class ComputerUseRemote(Tool):
         ).print(f"{agent_name}: Response from tool '{self.name}'")
         PrintStyle(font_color="#85C1E9").print(text)
         if getattr(self, "log", None) is not None:
-            self.log.update(content=text)
+            image = next((part["image_url"]["url"] for part in raw_content if part.get("type") == "image_url"), "")
+            self.log.update(content=text, **({"screenshot": f"img://{image}"} if image.startswith("/") else {}))
         self._prune_prior_capture_history()
 
     async def _dispatch_payload(self, *, sid: str, payload: dict[str, Any]) -> dict[str, Any]:

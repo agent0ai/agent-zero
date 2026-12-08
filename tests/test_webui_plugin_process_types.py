@@ -24,7 +24,8 @@ def page():
     <script>globalThis.runtimeInfo = {webuiExtensions: {js: {
       get_process_step_types: [
         '/plugins/_text_editor/extensions/webui/get_process_step_types/text-editor-types.js',
-        '/plugins/_code_execution/extensions/webui/get_process_step_types/code-exe-types.js'
+        '/plugins/_code_execution/extensions/webui/get_process_step_types/code-exe-types.js',
+        '/plugins/_a0_connector/extensions/webui/get_process_step_types/computer-use-types.js'
       ],
       get_tool_message_handler: [
         '/plugins/_sandboxing/extensions/webui/get_tool_message_handler/sandbox-handler.js',
@@ -32,7 +33,8 @@ def page():
       ],
       get_message_handler: [
         '/plugins/_text_editor/extensions/webui/get_message_handler/_10_text_editor_handler.js',
-        '/plugins/_code_execution/extensions/webui/get_message_handler/code-exe-handler.js'
+        '/plugins/_code_execution/extensions/webui/get_message_handler/code-exe-handler.js',
+        '/plugins/_a0_connector/extensions/webui/get_message_handler/computer-use-handler.js'
       ]
     }, html: {}}};</script>
     </head><body><div id="chat-history"></div></body></html>"""
@@ -158,6 +160,39 @@ def test_browser_cards_hide_arguments_and_results_but_keep_details(page):
         detailStore.showStepDetail = show;
         canvasStore.openModalSurface = open;
       }
+    }""")
+
+
+def test_computer_use_cards_show_one_line_and_a_screenshot(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const note = ' Inspect the attached screenshot before the next action; do not claim or proceed from assumed state.';
+      const shot = 'img:///a0/usr/chats/c/screenshots/computer-use/s.png';
+      const session = 'Computer-use session started: session_id=f6f8 size=1920x1080, backend=wayland/linux, contract=v1, features=portal-remote-desktop, a0-tag. Load skill `host-computer-use-linux` before using Linux AT-SPI structural actions.';
+      const cases = [
+        ['capture', {}, `${session}\nCurrent screen attached: Computer-use capture id=17ea 1920x1080, coordinates=normalized_global_screen [0,1].${note}`, 'Session started, 1920x1080, wayland/linux', shot],
+        ['capture', {}, `Current screen attached: Computer-use capture id=17ea 1920x1080.${note}`, '', shot],
+        ['click', {x: 0.5, y: 0.5}, `Clicked left button 1 time(s). Latest screen attached: Computer-use capture id=2.${note}`, 'Clicked left button 1 time(s).', shot],
+        ['list_windows', {}, "Computer-use native window list: 2 window(s). Prefer get_window_state.\n- window_id=1 app='a'\n- window_id=2 app='b'", '2 windows', ''],
+        ['status', {}, 'COMPUTER_USE_SESSION_REQUIRED: ' + 'x'.repeat(300), 'COMPUTER_USE_SESSION_REQUIRED: ' + 'x'.repeat(129) + '…', ''],
+      ];
+      const logs = cases.map(([action, args, content, _, screenshot], no) => row(no, 'computer_use_remote', {
+        heading: `icon://desktop_windows Computer use: ${action}`, content,
+        kvps: {action, session_id: 'f6f8', ...args, ...(screenshot && {screenshot})},
+      }));
+      await msgs.setMessages(logs);
+      const steps = historyEl.querySelectorAll('.process-step.DSK');
+      check(steps.length === cases.length, 'computer use handler did not render every row');
+      cases.forEach(([action, args, _, expected, screenshot], index) => {
+        const step = steps[index];
+        const fields = [...step.querySelectorAll('.kvps-key')].map(field => field.textContent);
+        const wanted = ['Action', ...Object.keys(args).map(key => key.toUpperCase() === key ? key : key[0].toUpperCase() + key.slice(1)), ...(screenshot ? ['Screenshot'] : [])];
+        check(fields.join(',') === wanted.join(','), `Fields for ${action}: ${fields}`);
+        check(!!step.querySelector('img.kvps-img') === !!screenshot, `Screenshot for ${action}`);
+        const shown = step.querySelector('.process-step-detail-content')?.textContent || '';
+        check(shown === expected, `Card text for ${action}: ${shown}`);
+      });
     }""")
 
 

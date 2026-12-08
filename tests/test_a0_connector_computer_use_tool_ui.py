@@ -51,3 +51,26 @@ def test_parallel_worker_uses_the_calling_chat_for_session_and_screenshots(monke
     assert routed == ["chat-1"]
     data.clear()
     assert tool._chat_id() == "worker-1"
+
+
+def test_capture_step_records_its_screenshot_for_the_card(monkeypatch):
+    import asyncio
+    from helpers.tool import Response
+
+    updates, history = [], []
+    tool = _make({"action": "capture"})
+    tool.log = SimpleNamespace(id="log-1", update=lambda **kwargs: updates.append(kwargs))
+    tool.agent.agent_name = "A0"
+    tool.agent.hist_add_tool_result = lambda *args, **kwargs: history.append(args)
+    tool.agent.hist_add_message = lambda *args, **kwargs: history.append(args)
+    monkeypatch.setattr(tool, "_prune_prior_capture_history", lambda: None)
+    image = "/a0/usr/chats/chat-1/screenshots/computer-use/shot.png"
+    response = Response(
+        message="Current screen attached: capture.",
+        break_loop=False,
+        additional={"raw_content": [{"type": "text", "text": "x"}, {"type": "image_url", "image_url": {"url": image}}]},
+    )
+
+    asyncio.run(tool.after_execution(response))
+
+    assert updates == [{"content": "Current screen attached: capture.", "screenshot": f"img://{image}"}]
