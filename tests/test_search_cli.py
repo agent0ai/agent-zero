@@ -183,9 +183,9 @@ def test_hooks_are_lazy_and_share_the_cli_lock(monkeypatch, tmp_path):
 
 @pytest.fixture
 def select_hosted(monkeypatch):
-    def select(provider):
+    def select(provider, **options):
         monkeypatch.setattr(web_search.dotenv, 'load_dotenv', lambda: None)
-        monkeypatch.setattr(web_search.plugins, 'get_plugin_config', lambda _: {'provider': provider})
+        monkeypatch.setattr(web_search.plugins, 'get_plugin_config', lambda _: {'provider': provider, **options})
         monkeypatch.setattr(cli, 'get_manager', lambda: pytest.fail('hosted search started SearXNG'))
         for name in (search_hooks.KEY_NAMES[provider], f'API_KEY_{provider.upper()}', f'{provider.upper()}_API_KEY'):
             monkeypatch.delenv(name, raising=False)
@@ -237,6 +237,60 @@ def test_hosted_cli_request_and_legacy_result_shape(
         assert web_search.main(['--status']) == 0
         assert json.loads(capsys.readouterr().out) == {'state': 'idle', 'busy': False}
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('mode', ['web', 'people'])
+def test_perplexity_cli_sends_selected_search_mode(mode, select_hosted, monkeypatch, capsys):
+    select_hosted('perplexity', perplexity_search_mode=mode)
+    monkeypatch.setenv('PERPLEXITY_SEARCH_API_KEY', 'search-key')
+
+    def reply(url, *, json, **kwargs):
+        assert url == 'https://api.perplexity.ai/search'
+        assert json == {'query': 'example', 'search_type': mode, 'max_results': 10}
+        return httpx.Response(200, json={'results': []})
+
+    monkeypatch.setattr(web_search.httpx, 'post', reply)
+    assert web_search.main(['example']) == 0
+    assert json.loads(capsys.readouterr().out)['results'] == []
+
+
+@pytest.mark.parametrize('mode', ['news', 'images', 'videos'])
+def test_brave_cli_uses_dedicated_search_endpoint(mode, select_hosted, monkeypatch, capsys):
+    select_hosted('brave', brave_search_mode=mode)
+    monkeypatch.setenv('BRAVE_SEARCH_API_KEY', 'search-key')
+
+    def reply(url, *, params, **kwargs):
+        assert url == f'https://api.search.brave.com/res/v1/{mode}/search'
+        assert params == {'q': 'example', 'count': 10}
+        return httpx.Response(200, json={'results': [{'title': 'Example', 'url': 'https://example.com'}]})
+
+    monkeypatch.setattr(web_search.httpx, 'get', reply)
+    assert web_search.main(['example']) == 0
+    assert json.loads(capsys.readouterr().out)['results'] == [
+        {'title': 'Example', 'url': 'https://example.com', 'content': ''},
+    ]
+
+
+@pytest.mark.parametrize('mode,expected', [
+    ('summary', ['Summary', 'Summary', 'Snippet']),
+    ('content', ['x' * 1200, 'Summary', 'Snippet']),
+])
+def test_deepseek_cli_selects_bounded_result_text(mode, expected, select_hosted, monkeypatch, capsys):
+    select_hosted('deepseek', deepseek_result_text=mode)
+    monkeypatch.setenv('DEEPSEEK_SEARCH_API_KEY', 'search-key')
+
+    def reply(url, *, json, **kwargs):
+        options = {'need_content': True} if mode == 'content' else {}
+        assert json == {'query': 'example', 'count': 10, **options}
+        return httpx.Response(200, json={'results': [
+            {'url': 'https://example.com/1', 'content': 'x' * 1500, 'summary': 'Summary', 'snippet': 'Snippet'},
+            {'url': 'https://example.com/2', 'content': '', 'summary': 'Summary', 'snippet': 'Snippet'},
+            {'url': 'https://example.com/3', 'content': None, 'summary': ' ', 'snippet': 'Snippet'},
+        ]})
+
+    monkeypatch.setattr(web_search.httpx, 'post', reply)
+    assert web_search.main(['example']) == 0
+    assert [item['content'] for item in json.loads(capsys.readouterr().out)['results']] == expected
 
 
 @pytest.mark.parametrize(
@@ -307,3 +361,16 @@ def test_save_search_settings_keeps_keys_out_of_plugin_config(monkeypatch):
     with pytest.raises(ValueError, match='Unsupported'):
         search_hooks.save_plugin_config({'provider': 'unknown', 'brave_api_key': 'new-key'})
     assert writes == [('BRAVE_SEARCH_API_KEY', 'brave-key'), ('DEEPSEEK_SEARCH_API_KEY', 'deepseek-key')]
+
+
+def test_save_search_settings_preserves_all_provider_options_and_rejects_invalid_values(monkeypatch):
+    monkeypatch.setattr(search_hooks.dotenv, 'save_dotenv_value', lambda *args: pytest.fail('unexpected key write'))
+    settings = {
+        'provider': 'perplexity',
+        'perplexity_search_mode': 'people',
+        'brave_search_mode': 'videos',
+        'deepseek_result_text': 'summary',
+    }
+    assert search_hooks.save_plugin_config(settings) == settings
+    with pytest.raises(ValueError, match='Unsupported option for Brave Search'):
+        search_hooks.save_plugin_config({**settings, 'brave_search_mode': '../web', 'brave_api_key': 'new-key'})

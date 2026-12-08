@@ -1,1 +1,4 @@
 provider: searxng
+brave_search_mode: web
+perplexity_search_mode: fast
+deepseek_result_text: snippet

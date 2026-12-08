@@ -7,6 +7,11 @@ KEY_NAMES = {
     'perplexity': 'PERPLEXITY_SEARCH_API_KEY',
     'deepseek': 'DEEPSEEK_SEARCH_API_KEY',
 }
+SEARCH_OPTIONS = {
+    'brave': ('brave_search_mode', ('web', 'news', 'images', 'videos')),
+    'perplexity': ('perplexity_search_mode', ('fast', 'web', 'people')),
+    'deepseek': ('deepseek_result_text', ('snippet', 'summary', 'content')),
+}
 API_KEY_PATTERN = re.compile(r'[A-Za-z0-9._~+/=-]+')
 
 
@@ -21,8 +26,20 @@ def get_provider(config):
     return provider
 
 
+def get_search_option(provider, config):
+    field, choices = SEARCH_OPTIONS[provider]
+    value = config.get(field, choices[0])
+    if value not in choices:
+        raise ValueError(f'Unsupported option for {provider_label(provider)}.')
+    return value
+
+
 def save_plugin_config(settings):
-    provider = get_provider(settings)
+    config = {'provider': get_provider(settings)}
+    for name, (field, _) in SEARCH_OPTIONS.items():
+        if field in settings:
+            config[field] = get_search_option(name, settings)
+
     keys = {}
     for name, env_name in KEY_NAMES.items():
         value = settings.get(f'{name}_api_key', '')
@@ -35,4 +52,4 @@ def save_plugin_config(settings):
             keys[env_name] = value
     for env_name, value in keys.items():
         dotenv.save_dotenv_value(env_name, value)
-    return {'provider': provider}
+    return config

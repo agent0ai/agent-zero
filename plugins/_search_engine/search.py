@@ -10,7 +10,13 @@ from filelock import Timeout
 
 from helpers import dotenv, plugins
 from helpers.sandbox import SandboxError
-from plugins._search_engine.hooks import API_KEY_PATTERN, KEY_NAMES, get_provider, provider_label
+from plugins._search_engine.hooks import (
+    API_KEY_PATTERN,
+    KEY_NAMES,
+    get_provider,
+    get_search_option,
+    provider_label,
+)
 
 MAX_RESULTS = 10
 MAX_SNIPPET_LENGTH = 1200
@@ -27,13 +33,19 @@ def get_api_key(provider):
     raise ValueError(f'Add a {provider_label(provider)} API key in Search Engine settings.')
 
 
-def search_hosted(provider, query, key):
+def search_hosted(provider, query, key, config=None):
     label = provider_label(provider)
+    option = get_search_option(provider, config or {})
+    text_fields = ('snippet',)
     try:
         if provider == 'brave':
+            text_fields = ('description',)
+            params = {'q': query, 'count': MAX_RESULTS}
+            if option == 'web':
+                params['text_decorations'] = 'false'
             response = httpx.get(
-                'https://api.search.brave.com/res/v1/web/search',
-                params={'q': query, 'count': MAX_RESULTS, 'text_decorations': 'false'},
+                f'https://api.search.brave.com/res/v1/{option}/search',
+                params=params,
                 headers={'X-Subscription-Token': key},
                 timeout=TIMEOUT,
             )
@@ -43,9 +55,14 @@ def search_hosted(provider, query, key):
                     raise ValueError('DeepSeek Search queries must be at most 128 characters.')
                 endpoint = 'https://api.deepseek.com/v1/tools/search'
                 options = {'count': MAX_RESULTS}
+                if option == 'content':
+                    options['need_content'] = True
+                    text_fields = ('content', 'summary', 'snippet')
+                elif option == 'summary':
+                    text_fields = ('summary', 'snippet')
             else:
                 endpoint = 'https://api.perplexity.ai/search'
-                options = {'search_type': 'fast', 'max_results': MAX_RESULTS}
+                options = {'search_type': option, 'max_results': MAX_RESULTS}
             response = httpx.post(
                 endpoint,
                 json={'query': query, **options},
@@ -73,16 +90,14 @@ def search_hosted(provider, query, key):
         raise ValueError(invalid_response) from None
     if not isinstance(payload, dict):
         raise ValueError(invalid_response)
-    if provider == 'brave':
+    if provider == 'brave' and option == 'web':
         web = payload.get('web')
         # Brave omits the web section when the search yields no web results.
         if 'web' not in payload and payload.get('type') == 'search':
             web = {'results': []}
         items = web.get('results') if isinstance(web, dict) else None
-        snippet_field = 'description'
     else:
         items = payload.get('results')
-        snippet_field = 'snippet'
     if not isinstance(items, list):
         raise ValueError(invalid_response)
 
@@ -93,11 +108,17 @@ def search_hosted(provider, query, key):
         url = item.get('url')
         if not isinstance(url, str) or not url.lower().startswith(('http://', 'https://')):
             continue
-        title, snippet = item.get('title'), item.get(snippet_field)
+        title = item.get('title')
+        for field in text_fields:
+            snippet = item.get(field)
+            if isinstance(snippet, str) and snippet.strip():
+                break
+        else:
+            snippet = ''
         results.append({
             'title': title if isinstance(title, str) else '',
             'url': url,
-            'content': snippet[:MAX_SNIPPET_LENGTH] if isinstance(snippet, str) else '',
+            'content': snippet[:MAX_SNIPPET_LENGTH],
         })
     return {'query': query, 'results': results, 'unresponsive_engines': []}
 
@@ -113,7 +134,8 @@ def main(argv=None):
     try:
         with redirect_stdout(sys.stderr):
             dotenv.load_dotenv()
-            provider = get_provider(plugins.get_plugin_config('_search_engine') or {})
+            config = plugins.get_plugin_config('_search_engine') or {}
+            provider = get_provider(config)
             if provider == 'searxng':
                 from plugins._searxng import search as searxng
 
@@ -125,7 +147,7 @@ def main(argv=None):
             else:
                 if not args.query.strip() or len(args.query) > 8192:
                     raise ValueError('Search query must contain between 1 and 8192 characters')
-                result = search_hosted(provider, args.query, get_api_key(provider))
+                result = search_hosted(provider, args.query, get_api_key(provider), config)
     except (SandboxError, OSError, ValueError, Timeout) as exc:
         print(json.dumps({'error': str(exc)}), flush=True)
         return 1
