@@ -414,8 +414,8 @@ def _get_projects_list(parent_dir):
         return []
     for name in names:
         try:
-            abs_path = os.path.join(parent_dir, name)
-            if os.path.isdir(abs_path):
+            header = os.path.join(parent_dir, name, PROJECT_META_DIR, PROJECT_HEADER_FILE)
+            if os.path.isfile(header):
                 project_data = load_basic_project_data(name)
                 projects.append(
                     {

@@ -718,3 +718,19 @@ def test_agents_md_protocol_excludes_project_root_and_keeps_subdir(
     assert "framework doc" in protocol
     assert "api doc" in protocol
     assert "project root doc" not in protocol
+
+
+def test_projects_list_skips_plain_folders_and_reports_broken_headers(monkeypatch, tmp_path):
+    _prepare_project_tree(monkeypatch, tmp_path)
+    root = tmp_path / "usr" / "projects"
+    (root / "real" / ".a0proj").mkdir(parents=True)
+    (root / "real" / ".a0proj" / "project.json").write_text('{"title": "Real"}', encoding="utf-8")
+    (root / "broken" / ".a0proj").mkdir(parents=True)
+    (root / "broken" / ".a0proj" / "project.json").write_text("[]", encoding="utf-8")
+    (root / "clone" / ".git").mkdir(parents=True)
+    (root / "partial" / ".a0proj" / "knowledge").mkdir(parents=True)
+    errors = []
+    monkeypatch.setattr(projects.PrintStyle, "error", lambda *args, **kwargs: errors.append(args))
+
+    assert [(p["name"], p["title"]) for p in projects.get_active_projects_list()] == [("real", "Real")]
+    assert len(errors) == 1 and "broken" in errors[0][0]
