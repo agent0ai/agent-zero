@@ -6,6 +6,8 @@ import json
 import io
 import os
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -695,8 +697,8 @@ def test_exec_uses_exact_argv_and_touches_last_use(
     monkeypatch.setattr(manager, "_runtime_state", lambda *args: ({"status": "running"}, None))
     captured: dict[str, object] = {}
 
-    def fake_run(argv, *, timeout, operation):
-        captured.update(argv=argv, timeout=timeout, operation=operation)
+    def fake_run(argv, *, timeout, operation, stdin):
+        captured.update(argv=argv, timeout=timeout, operation=operation, stdin=stdin)
         return 37, "out", "err", False
 
     monkeypatch.setattr(manager, "_run_captured", fake_run)
@@ -705,8 +707,22 @@ def test_exec_uses_exact_argv_and_touches_last_use(
     assert result.stdout == "out"
     assert captured['argv'][-4:] == ['--', 'sh', '-c', 'exit 37']
     assert '--cwd' in captured['argv']
+    assert captured['stdin'] is None
     updated = json.loads((manager.config.instances_dir / "alpha" / "metadata.json").read_text())
     assert updated["last_used_at"] >= metadata["last_used_at"]
+
+
+def test_exec_passes_private_stdin_without_changing_argv(manager, monkeypatch):
+    _metadata(manager, 'alpha')
+    monkeypatch.setattr(manager, '_runtime_state', lambda *args: ({'status': 'running'}, None))
+    monkeypatch.setattr(manager, '_process_command', lambda name, metadata, args, cwd: args)
+    argv = [sys.executable, '-c', 'import sys; print(len(sys.stdin.buffer.read()))']
+    with tempfile.TemporaryFile() as stdin:
+        stdin.write(b'synthetic input')
+        stdin.seek(0)
+        result = manager.exec('alpha', argv, stdin=stdin, timeout=5)
+    assert result.argv == tuple(argv)
+    assert (result.exit_code, result.stdout, result.stderr) == (0, '15\n', '')
 
 
 def test_interactive_command_requests_controlling_terminal(

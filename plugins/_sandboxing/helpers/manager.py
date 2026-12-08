@@ -20,7 +20,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 
 from helpers.sandbox_types import SandboxError, SandboxMount
 from plugins._sandboxing.helpers.images import (
@@ -434,6 +434,7 @@ class SandboxManager:
         *,
         cwd: str = "/workspace",
         timeout: float | None = None,
+        stdin: BinaryIO | None = None,
     ) -> ExecResult:
         name = validate_name(name)
         args = tuple(str(item) for item in argv)
@@ -448,6 +449,7 @@ class SandboxManager:
                 command,
                 timeout=self.config.exec_timeout if timeout is None else timeout,
                 operation=f"execute in sandbox {name!r}",
+                stdin=stdin,
             )
             self._touch_locked(name, metadata)
             return ExecResult(
@@ -1192,13 +1194,14 @@ class SandboxManager:
         *,
         timeout: float,
         operation: str,
+        stdin: BinaryIO | None = None,
     ) -> tuple[int, str, str, bool]:
         if timeout <= 0:
             raise SandboxError("execution timeout must be positive")
         try:
             process = subprocess.Popen(
                 list(argv),
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL if stdin is None else stdin,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 shell=False,

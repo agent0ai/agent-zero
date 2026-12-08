@@ -57,6 +57,25 @@
                aria-labelledby="searxng-proxy-label" aria-describedby="searxng-proxy-help" />
       </span>
     </label>
+    <label class="field" x-show="config.proxy_url?.trim()">
+      <span class="field-label">
+        <span class="field-title" id="searxng-proxy-username-label">Proxy username</span>
+        <span class="field-description" id="searxng-proxy-username-help">Optional. Use this field if the proxy requires authentication.</span>
+      </span>
+      <span class="field-control">
+        <input type="text" x-model="config.proxy_username" autocomplete="off" autocapitalize="none" spellcheck="false"
+               maxlength="1024" aria-labelledby="searxng-proxy-username-label" aria-describedby="searxng-proxy-username-help" />
+      </span>
+    </label>
+    <label class="field" x-show="config.proxy_url?.trim()">
+      <span class="field-label">
+        <span class="field-title" id="searxng-proxy-password-label">Proxy password</span>
+      </span>
+      <span class="field-control">
+        <input type="password" x-model="config.proxy_password" autocomplete="new-password" maxlength="4096"
+               aria-labelledby="searxng-proxy-password-label" />
+      </span>
+    </label>
   </div>
 </body>
 </html>

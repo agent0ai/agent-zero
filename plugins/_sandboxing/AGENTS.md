@@ -24,6 +24,7 @@
 - Agent file transfers run the bounded standard Python file helper inside the selected guest. Exclude plugin service sandboxes and preserve guest mount permissions. Custom images need `python3` for this feature.
 
 - Invoke PRoot via the stdlib process supervisor with argument arrays and shell=False. Guest shell text is never evaluated by the host.
+- Trusted callers of the Python manager can supply an open binary file as `exec` standard input. It stays outside argv and execution metadata. The caller owns the file and capture and timeout limits still apply.
 - Never use a Docker socket, nested daemon, SSH server, KVM, or an unvalidated sandbox path.
 - Pull images through `skopeo` and unpack them through `umoci` with argument arrays, bounded output, timeouts, and no shell. Use `umoci raw unpack` and `raw runtime-config --rootfs` on the same verified layout. Guests consume the filesystem and OCI environment. Registry credentials may only be referenced through a configured auth file.
 - Local `docker save` archives enter the same cache through `helpers.sandbox import-image`; inspect and unpack a private archive copy, preserve validation/size limits, and never access a Docker socket. A cache-only reference must be reimported if evicted.

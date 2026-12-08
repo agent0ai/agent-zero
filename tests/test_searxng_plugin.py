@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import json
 import runpy
 import sys
 from types import ModuleType, SimpleNamespace
@@ -67,6 +69,24 @@ def test_guest_configures_proxy_before_loading_webapp(guest_handler, monkeypatch
     assert calls == [('/search', {'q': 'a query', 'format': 'json', 'categories': 'news'})]
 
 
+def test_guest_reads_proxy_auth_from_stdin_and_scopes_it_to_the_saved_proxy(guest_handler, monkeypatch):
+    _, _, calls = guest_handler
+    proxy = 'socks5h://proxy.example:1080'
+    proxy_auth = ('proxy-user', 'pass@word')
+    network = ModuleType('searx.network')
+    network.client = SimpleNamespace(_proxy_kwargs=lambda proxies, _: {'proxy': proxies['all://']} if proxies else {})
+    monkeypatch.setitem(sys.modules, 'searx.network', network)
+    monkeypatch.setattr(sys, 'argv', ['search.py', 'a query', json.dumps({'proxy_url': proxy}), '--proxy-auth-stdin'])
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps(proxy_auth)))
+    runpy.run_path(str(PROJECT_ROOT / 'plugins/_searxng/sandbox/search.py'), run_name='__main__')
+
+    assert network.client._proxy_kwargs({'all://': proxy}, True) == {'proxy': proxy, 'proxy_auth': proxy_auth}
+    other_proxy = 'http://other.example:3128'
+    assert network.client._proxy_kwargs({'all://': other_proxy}, True) == {'proxy': other_proxy}
+    assert network.client._proxy_kwargs({}, True) == {}
+    assert calls == [('/search', {'q': 'a query', 'format': 'json'})]
+
+
 def test_searxng_saves_only_validated_nondefault_filters():
     assert save_plugin_config({'categories': 'general', 'time_range': '', 'safesearch': '0'}) == {}
     assert save_plugin_config({'categories': 'news', 'time_range': '', 'safesearch': '1'}) == {
@@ -79,6 +99,16 @@ def test_searxng_saves_only_validated_nondefault_filters():
 def test_searxng_normalizes_proxy_url_and_saves_blank_as_direct():
     assert save_plugin_config({'proxy_url': '   '}) == {}
     assert save_plugin_config({'proxy_url': ' https://[::1]:3128/ '}) == {'proxy_url': 'https://[::1]:3128'}
+
+
+def test_searxng_saves_proxy_auth_separately_and_clears_it_with_the_url():
+    config = {'proxy_url': 'http://proxy.example:3128', 'proxy_username': 'proxy-user', 'proxy_password': 'pass@word'}
+    assert save_plugin_config(config) == config
+    assert save_plugin_config({**config, 'proxy_url': ''}) == {}
+    with pytest.raises(ValueError, match='proxy username'):
+        save_plugin_config({**config, 'proxy_username': ''})
+    with pytest.raises(ValueError, match='username only'):
+        save_plugin_config({**config, 'proxy_url': 'socks4://proxy.example:1080'})
 
 
 @pytest.mark.parametrize('url', [

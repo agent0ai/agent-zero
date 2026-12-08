@@ -16,7 +16,9 @@ class Manager:
         self.events = []
         self.installed = ''
         self.fail_install = False
+        self.fail_search = False
         self.search_args = []
+        self.search_proxy_auth = None
 
     def create(self, name, **kwargs):
         assert kwargs['service'] is True and kwargs['share_usr'] is False
@@ -42,8 +44,9 @@ class Manager:
     def read_file(self, name, path):
         return self.installed
 
-    def exec(self, name, argv, timeout):
+    def exec(self, name, argv, timeout, *, stdin=None):
         if argv[0] == 'sh':
+            assert stdin is None
             assert timeout == 1800
             assert cli.status(self)['state'] == 'installing'
             assert cli.status(self)['busy'] is True
@@ -56,6 +59,9 @@ class Manager:
         assert cli.status(self)['state'] == 'searching'
         self.events.append('search')
         self.search_args = argv[2:]
+        self.search_proxy_auth = json.load(stdin) if stdin is not None else None
+        if self.fail_search:
+            return SimpleNamespace(exit_code=1, stdout='', stderr=json.dumps(self.search_proxy_auth))
         return SimpleNamespace(exit_code=0, stdout=json.dumps({'query': argv[2], 'results': []}), stderr='')
 
 
@@ -186,6 +192,32 @@ def test_search_cli_passes_saved_searxng_options_to_guest(monkeypatch, tmp_path,
     query, encoded_options = manager.search_args
     assert query == 'a query'
     assert json.loads(encoded_options) == options
+    assert manager.search_proxy_auth is None
+
+
+def test_search_cli_keeps_searxng_auth_out_of_argv_and_errors(monkeypatch, tmp_path, capsys):
+    manager = Manager(tmp_path)
+    settings = {'proxy_url': 'https://proxy.example:3128', 'proxy_username': 'proxy-account', 'proxy_password': 'tést-pass:@'}
+    configs = {'_search_engine': {'provider': 'searxng'}, '_searxng': settings}
+    monkeypatch.setattr(cli, 'get_manager', lambda: manager)
+    monkeypatch.setattr(web_search.dotenv, 'load_dotenv', lambda: None)
+    monkeypatch.setattr(web_search.plugins, 'get_plugin_config', configs.__getitem__)
+
+    manager.fail_search = True
+    assert web_search.main(['a query']) == 1
+    output = capsys.readouterr()
+    assert json.loads(output.out)['error'] == 'SearXNG proxy search failed. Check the proxy connection and credentials.'
+    assert manager.search_args == ['a query', json.dumps({'proxy_url': settings['proxy_url']}), '--proxy-auth-stdin']
+    assert manager.search_proxy_auth == [settings['proxy_username'], settings['proxy_password']]
+    assert 'proxy-account' not in output.out + output.err
+    assert 'pass:@' not in output.out + output.err
+    assert manager.events[-1] == 'stop'
+
+    settings['proxy_url'] = ''
+    manager.fail_search = False
+    assert web_search.main(['a query']) == 0
+    assert manager.search_args == ['a query']
+    assert manager.search_proxy_auth is None
 
 
 def test_hooks_are_lazy_and_share_the_cli_lock(monkeypatch, tmp_path):
