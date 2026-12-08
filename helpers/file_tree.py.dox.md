@@ -36,6 +36,7 @@
 
 ## Runtime Contracts
 
+- When only one file exceeds its per-directory limit, show its name in the space a summary would occupy. Folders always use a count, since a listed folder would also expand its contents past the limit.
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem reads, subprocess/runtime control, WebSocket state.

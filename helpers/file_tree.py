@@ -621,7 +621,8 @@ def _apply_sorting_and_limits(
             limit = None
         if not group:
             return
-        if limit is None:
+        # A listed folder would expand its contents past the limit; a file is one line.
+        if limit is None or (noun == "file" and len(group) == limit + 1):
             combined.extend(group)
             return
 
