@@ -115,6 +115,18 @@ def test_batch_worker_stops_after_success(worker):
     assert stopped == [service.name]
 
 
+def test_worker_polls_quickly_before_settling_at_the_long_interval(worker, monkeypatch):
+    service, manager, exchange, _ = worker
+    sleeps = []
+    monkeypatch.setattr(worker_module.time, 'sleep', sleeps.append)
+    def read(*args, **kwargs):
+        request = json.loads((exchange / 'request.json').read_text())
+        return json.dumps({'id': request['id'], 'result': 'done'} if len(sleeps) == 8 else {})
+    manager.read_file = read
+    assert service.call({}) == 'done'
+    assert sleeps[0] < .005 and sleeps == sorted(sleeps) and sleeps[-1] == .05
+
+
 def test_worker_call_resolves_the_manager_once(tmp_path, monkeypatch):
     instances = tmp_path / 'instances'
     (instances / 'service-test').mkdir(parents=True)

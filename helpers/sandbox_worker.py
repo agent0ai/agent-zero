@@ -189,6 +189,8 @@ class SandboxWorker:
                 self._write_request(directory, {'id': request_id, 'payload': payload})
                 deadline = time.monotonic() + timeout
                 state_check = time.monotonic() + 1
+                # Prompt guests answer within milliseconds; long requests settle at 50 ms.
+                delay = .002
                 while time.monotonic() < deadline:
                     if cancel and cancel.is_set():
                         raise SandboxError('Sandbox request cancelled')
@@ -204,7 +206,8 @@ class SandboxWorker:
                         if not manager.is_running(self.name):
                             raise SandboxError(f'{self.plugin} worker exited during the request')
                         state_check = time.monotonic() + 1
-                    time.sleep(.05)
+                    time.sleep(delay)
+                    delay = min(delay * 2, .05)
                 raise SandboxError(f'{self.plugin} request timed out after {timeout:g}s')
             except BaseException:
                 failed = True
@@ -216,13 +219,15 @@ class SandboxWorker:
                 if self.ready and request_id:
                     # Let the guest discard speech/document results before stopping.
                     deadline = time.monotonic() + 1
+                    delay = .002
                     while time.monotonic() < deadline:
                         try:
                             if json.loads(manager.read_file(self.name, 'var/lib/a0-worker/ack.json')).get('id') == request_id:
                                 break
                         except (OSError, ValueError, SandboxError):
                             pass
-                        time.sleep(.05)
+                        time.sleep(delay)
+                        delay = min(delay * 2, .05)
                 if failed:
                     self.stop()
                 elif self.ready and self.idle_seconds is not None:
