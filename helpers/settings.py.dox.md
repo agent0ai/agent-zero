@@ -80,7 +80,8 @@
   per-agent normalization, credential reads, and initialization hooks. Nested scopes
   restore their parent even on failure. Each scope clears its cache on exit so
   inherited task contexts cannot retain or repopulate an expired version; reads
-  outside an active scope resolve the version afresh.
+  outside an active scope use `git.get_version()`, which recomputes only when
+  the repository's HEAD, branch ref or tags change.
 - Applying settings starts a deferred `MCPConfig.update(...)` with the current `mcp_servers` string when global MCP server settings change.
 - `get_settings()` retains normalize-on-read behavior. Prompt-building callers
   explicitly use `get_settings_for_prompt()` to reuse one task-local snapshot

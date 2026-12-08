@@ -413,12 +413,45 @@ def get_git_info():
         "version": state.release.version if state.release else "",
     }
 
+_version_cache: tuple[object, str] = (None, "")
+
+
+def _mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _version_state(repo_path: str) -> object:
+    """HEAD plus the refs a commit, checkout, pull or tag change rewrites."""
+    try:
+        git_dir = Path(repo_path, ".git")
+        if git_dir.is_file():  # worktree or submodule: "gitdir: <path>"
+            git_dir = Path(repo_path, git_dir.read_text().partition(":")[2].strip())
+        common = git_dir / "commondir"
+        common_dir = git_dir / common.read_text().strip() if common.is_file() else git_dir
+        head = (git_dir / "HEAD").read_text().strip()
+    except OSError:
+        return None
+    refs = [common_dir / "packed-refs", common_dir / "refs" / "tags"]
+    if head.startswith("ref: "):
+        refs.append(common_dir / head[5:])
+    return head, tuple(_mtime_ns(ref) for ref in refs)
+
+
 def get_version():
+    global _version_cache
+    state = _version_state(files.get_base_dir())
+    if state is not None and _version_cache[0] == state:
+        return _version_cache[1]
     try:
         git_info = get_git_info()
-        return str(git_info.get("short_tag", "")).strip() or "unknown"
+        version = str(git_info.get("short_tag", "")).strip() or "unknown"
     except Exception:
-        return "unknown"
+        version = "unknown"
+    _version_cache = (state, version)
+    return version
 
 
 def is_official_agent_zero_repo() -> bool:

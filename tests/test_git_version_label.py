@@ -103,3 +103,22 @@ def test_repo_readers_leave_no_git_helpers_running(tmp_path):
         assert cat_file_helpers() == []
     finally:
         gc.enable()
+
+
+def test_version_is_cached_until_head_or_tags_change(tmp_path, monkeypatch):
+    init_repo_with_tag(tmp_path, "main")
+    monkeypatch.setattr(git.files, "get_base_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(git, "_version_cache", (None, ""))
+    reads = []
+    read_info = git.get_git_info
+    monkeypatch.setattr(git, "get_git_info", lambda: reads.append(1) or read_info())
+
+    assert git.get_version() == git.get_version() == "v1.9"
+    assert len(reads) == 1
+
+    add_commit(tmp_path, "two\n")
+    run_git(tmp_path, "tag", "v2.0")
+    assert git.get_version() == "v2.0"
+    run_git(tmp_path, "tag", "-d", "v2.0")
+    assert git.get_version() == "v1.9"
+    assert len(reads) == 3
