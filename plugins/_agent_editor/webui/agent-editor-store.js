@@ -221,16 +221,19 @@ const model = {
       this.projectName = "";
       this.intent = { ...this.intent, projectName: "" };
     }
-    await this.loadProfiles();
     if (this.view === "manage") {
+      await this.loadProfiles();
       this.loading = false;
       this.setModalTitle("Manage agents");
       return;
     }
-    await this.loadEditor(
-      this.intent.view === "create" ? "new-agent" : this.intent.profileId,
-      this.intent.view === "create",
-    );
+    await Promise.all([
+      this.loadProfiles(),
+      this.loadEditor(
+        this.intent.view === "create" ? "new-agent" : this.intent.profileId,
+        this.intent.view === "create",
+      ),
+    ]);
   },
 
   async loadProfiles() {

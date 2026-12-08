@@ -21,6 +21,8 @@
 - Plugin profile metadata layers merge bundled roots before user roots using
   stable root-priority sorting, matching runtime profile loading and catalogs.
 - The editor performs zero model calls.
+- Opening Create or Edit validates the project scope first, then fetches the
+  profile list and editor state in parallel.
 - Editor loads request `mode: easy` for only the main instruction prompt;
   omitted API modes retain the full catalog. The first Advanced entry loads
   the remaining prompts through the same scoped, authenticated handler and
