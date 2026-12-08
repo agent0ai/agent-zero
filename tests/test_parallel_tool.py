@@ -1151,6 +1151,37 @@ async def test_parallel_collect_promotes_history_after_wrapper_result() -> None:
     assert job.id not in agent.context.get_data(parallel_tools.PARALLEL_JOBS_KEY)
 
 
+def test_parallel_worker_queues_result_images_for_the_parent(monkeypatch) -> None:
+    job = parallel_tools.ParallelJob(
+        id="image-1",
+        parent_context_id="ctx",
+        index=0,
+        tool_name="images.make",
+        tool_args={},
+        kind="tool",
+        state="success",
+        result="Saved image",
+    )
+    monkeypatch.setattr(parallel_tools, "get_parallel_worker_job", lambda _agent: job)
+    image = [{"type": "image_url", "image_url": {"url": "/tmp/a.png"}}]
+    response = Response(
+        message="Saved image",
+        break_loop=False,
+        additional={
+            "raw_content": image,
+            "preview": "<image>",
+            "_tokens": 1500,
+            "media_paths": ["/tmp/a.png"],
+        },
+    )
+
+    parallel_tools._queue_result_media(object(), response)  # type: ignore[arg-type]
+    parallel_tools._queue_result_media(object(), Response(message="text only", break_loop=False))  # type: ignore[arg-type]
+
+    assert job.parent_history == [({"raw_content": image, "preview": "<image>"}, 1500)]
+    assert "raw_content" not in parallel_tools._job_snapshot(job, include_result=True)
+
+
 @pytest.mark.asyncio
 async def test_parallel_child_contexts_are_chats_not_tasks(monkeypatch) -> None:
     from agent import AgentContext

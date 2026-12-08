@@ -591,12 +591,27 @@ async def execute_tool_call(
             tool_name=tool_name,
         )
         await tool.after_execution(response)
+        _queue_result_media(agent, response)
         await agent.handle_intervention()
         return response.message
     finally:
         if original_get_log_object is not None:
             tool.get_log_object = original_get_log_object
         agent.loop_data.current_tool = None
+
+
+def _queue_result_media(agent: "Agent", response: Any) -> None:
+    """Hand the parent the images a sequential result adds to history after its text."""
+    extras = getattr(response, "additional", None) or {}
+    if extras.get("raw_content"):
+        queue_parallel_parent_history(
+            agent,
+            content={
+                "raw_content": extras["raw_content"],
+                "preview": extras.get("preview") or response.message,
+            },
+            tokens=extras.get("_tokens") or 0,
+        )
 
 
 def _resolve_parallel_tool(
