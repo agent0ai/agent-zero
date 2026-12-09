@@ -2,8 +2,10 @@ from dataclasses import dataclass, field
 from contextlib import asynccontextmanager
 from datetime import timedelta
 import asyncio
+import functools
 import gzip
 import importlib
+import inspect
 import json
 import logging
 import os
@@ -74,35 +76,16 @@ def configure_process_environment() -> None:
     Localization.get().apply_process_timezone()
 
 
-
-
-def _ensure_async_bridge(func):
-    """Run async Flask handlers on one persistent bridge loop.
-
-    Flask's default ``ensure_sync`` (asgiref ``AsyncToSync``) creates a new
-    event loop per request when invoked from a worker thread while the main
-    loop is running. Because ``nest_asyncio`` is applied process-wide, those
-    loops are never closed, leaking each loop's default-executor threads and
-    their native stacks per request. Routing every async handler through a
-    single persistent ``EventLoopThread`` bridge removes per-request loop
-    creation entirely.
-    """
-    import asyncio
-    import functools
-
-    from helpers.defer import EventLoopThread
-
-    if not asyncio.iscoroutinefunction(func):
+def _run_async_view(func):
+    """Run async views on the worker thread's loop instead of a new thread and loop per request."""
+    if not inspect.iscoroutinefunction(func):
         return func
 
-    bridge = EventLoopThread("AsyncBridge")
-
     @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        future = asyncio.run_coroutine_threadsafe(func(*args, **kwargs), bridge.loop)
-        return future.result()
+    def run(*args, **kwargs):
+        return asyncio.run(func(*args, **kwargs))
 
-    return wrapper
+    return run
 
 
 @dataclass
@@ -120,8 +103,7 @@ class UiServerRuntime:
     def create(cls) -> "UiServerRuntime":
         webapp = Flask("app", static_folder=get_abs_path("./webui"), static_url_path="/")
         webapp.secret_key = os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32)
-        # persistent bridge for async handlers (thread/loop leak fix)
-        webapp.ensure_sync = _ensure_async_bridge
+        webapp.ensure_sync = _run_async_view
 
         WerkzeugRequest.max_form_memory_size = UPLOAD_LIMIT_BYTES
         webapp.config.update(
