@@ -1,10 +1,10 @@
 import secrets
+from flask import jsonify
 from helpers.api import (
     ApiHandler,
     Input,
     Output,
     Request,
-    Response,
     session,
 )
 from helpers import runtime, dotenv, login
@@ -38,12 +38,14 @@ class GetCsrfToken(ApiHandler):
         if "csrf_token" not in session:
             session["csrf_token"] = secrets.token_urlsafe(32)
 
-        # return the csrf token and runtime id
-        return {
-            "ok": True,
-            "token": session["csrf_token"],
-            "runtime_id": runtime.get_runtime_id(),
-        }
+        runtime_id = runtime.get_runtime_id()
+        token = session["csrf_token"]
+        response = jsonify(ok=True, token=token, runtime_id=runtime_id)
+        response.cache_control.no_store = True
+        # The embedded Web UI needs a server-set cookie for its socket handshake.
+        response.set_cookie(f"csrf_token_{runtime_id}", token, httponly=True,
+                            secure=request.is_secure, samesite="Lax")
+        return response
 
     async def check_allowed_origin(self, request: Request):
         # if login is required, this check is unnecessary

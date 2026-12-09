@@ -65,6 +65,19 @@ GTK settings.
 The bundled noVNC sources and licenses are in `webui/vendor/novnc/`; they match
 Tuxee's noVNC 1.6.0 with its resize validation and H.264 probe cleanup fixes.
 
+## Using the Chrome side panel
+
+Select **Chrome side panel** as the runtime in **Browser settings**. On the
+page you want Agent Zero to use, click the Agent Zero toolbar icon, sign in
+to your instance, and select **Share this tab**. Use the same Browser tool
+and tool permissions from a chat in the side panel.
+
+The tool uses one shared Chrome tab. It can read page content, focus or
+reload the tab, navigate within the site, and operate visible page controls.
+Choose **Stop sharing** to end access. Closing the side panel or going to
+a different site also ends access. To switch sites, use Chrome to open the
+new page and share that tab.
+
 ## Updating the internal browser
 
 Normal starts reuse the guest executable offline. Browser security updates are an

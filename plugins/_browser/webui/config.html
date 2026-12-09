@@ -18,7 +18,7 @@
         <div class="browser-config-card">
           <div class="section-title">Browser Runtime</div>
           <div class="section-description">
-            Choose the internal Docker browser or a host browser connected through Launcher or A0 CLI.
+            Choose where the Browser tool runs.
           </div>
 
           <label class="browser-config-field">
@@ -26,10 +26,11 @@
             <select x-model="$store.browserConfig.config.runtime_backend">
               <option value="container">Internal Docker browser</option>
               <option value="host_required">Host browser on connected computer</option>
+              <option value="chrome_extension">Chrome side panel</option>
             </select>
             <span
               class="browser-config-field-help"
-              x-show="$store.browserConfig.config.runtime_backend !== 'host_required'"
+              x-show="$store.browserConfig.config.runtime_backend === 'container'"
             >
               Runs inside Agent Zero's Docker environment. No host connection or browser setup is needed.
             </span>
@@ -39,11 +40,14 @@
             >
               Uses Safari, Chrome, Edge, Brave, Opera, Vivaldi, or Chromium on a computer connected through Launcher or A0 CLI. The browser opens when the agent first needs it.
             </span>
+            <span class="browser-config-field-help" x-show="$store.browserConfig.config.runtime_backend === 'chrome_extension'">
+              Open Agent Zero from the tab you want to use, then choose Share this tab in the Chrome sidebar.
+            </span>
           </label>
 
           <div
             class="browser-config-note browser-config-success"
-            x-show="$store.browserConfig.config.runtime_backend !== 'host_required'"
+            x-show="$store.browserConfig.config.runtime_backend === 'container'"
           >
             <x-icon name="deployed_code"></x-icon>
             <span>Internal Docker browser selected. Host-browser connection settings are ignored for Browser tool runs.</span>

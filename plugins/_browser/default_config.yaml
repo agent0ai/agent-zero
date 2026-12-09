@@ -21,6 +21,7 @@ evaluate_timeout_seconds: 30
 # Runtime used by the agent-facing browser tool:
 # - container: use Agent Zero's Docker/server Chromium browser.
 # - host_required: use a host browser through Launcher or A0 CLI and prepare it on first use when possible.
+# - chrome_extension: use the tab shared from the Agent Zero Chrome side panel.
 runtime_backend: "container"
 
 # Optional proxy used only by the internal Docker browser.

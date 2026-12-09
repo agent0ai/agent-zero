@@ -10,7 +10,7 @@ export default async function syncBrowserResultsIntoOpenCanvas(context) {
 
   for (const { args } of context.results) {
     const payload = getToolResultPayload(args);
-    if (getToolName(payload) !== "browser") continue;
+    if (getToolName(payload) !== "browser" || payload.browser_runtime === "chrome_extension") continue;
 
     const result = parseMaybeJson(payload.tool_result) || {};
     if (!shouldSyncOpenBrowserCanvas(args, payload, result)) continue;
@@ -51,6 +51,7 @@ function pickPayloadFields(args = {}) {
     "_tool_name",
     "tool_name",
     "tool_result",
+    "browser_runtime",
     "action",
     "browser_id",
     "browserId",

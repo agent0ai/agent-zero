@@ -50,6 +50,7 @@
 - Route JSON and fetch calls through `api.js` unless a caller has a specific nonstandard transport contract.
 - `callJsonApi()` is for JSON request/response flows and must preserve CSRF/auth behavior.
 - `fetchApi()` must continue adding CSRF headers, retrying 403 CSRF refresh paths, and redirecting to `/login` when required.
+- In a frame of a Chrome extension page, Socket.IO clients use long-polling only. Chrome sends the session and CSRF cookies with HTTP requests there but leaves them off a WebSocket handshake, and authenticated handlers require them.
 - `createStore(name, model)` must continue working before and after Alpine boots by proxying to the raw model first and Alpine store later.
 - `saveState()` and `loadState()` must not persist functions and should support include/exclude filtering for transient fields.
 - `openModal(path)` returns a promise that resolves when that modal DOM node is removed; invalid paths show an in-modal error instead of rejecting.

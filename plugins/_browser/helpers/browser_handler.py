@@ -15,6 +15,7 @@ from helpers import destination_files, files
 from helpers.print_style import PrintStyle
 from helpers.strings import truncate_text
 from helpers.tool import Response, Tool
+from plugins._browser.helpers.chrome_runtime import ChromeExtensionBrowserRuntime
 from plugins._browser.helpers.config import activate_browser_model
 from plugins._browser.helpers.runtime import BrowserRuntimeSession, browser_startup_status
 from plugins._browser.helpers.selector import get_tool_runtime
@@ -111,6 +112,9 @@ class Browser(Tool):
             modifiers = None
         keys = self._normalize_keys(keys)
 
+        shared_chrome = isinstance(runtime, ChromeExtensionBrowserRuntime)
+        if shared_chrome and getattr(self, "log", None):
+            self.log.update(browser_runtime="chrome_extension")
         startup_hint = asyncio.create_task(self._show_startup_hint()) if (
             isinstance(runtime, BrowserRuntimeSession) and getattr(self, "log", None)
         ) else None
@@ -373,7 +377,8 @@ class Browser(Tool):
                 result = await runtime.call("close_all_browsers")
             else:
                 return self._respond(f"Unknown browser action: {action}", failed=True)
-            await self._record_history_screenshot(runtime, action, result, browser_id, calls=calls)
+            if not shared_chrome:
+                await self._record_history_screenshot(runtime, action, result, browser_id, calls=calls)
         except Exception as exc:
             return self._respond(f"Browser {action} failed: {exc}", failed=True)
         finally:

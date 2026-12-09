@@ -79,6 +79,8 @@ For plain text research, prefer the `web-search` skill. Close only tabs you crea
 {"tool_name":"browser","tool_args":{"action":"open","url":"https://example.com"}}
 ```
 
+In **Chrome side panel** mode, work only on the tab the user explicitly shared. Use `list`, `state`, `content`, `detail`, `scroll`, `click`, `type`, `navigate`, `reload`, or `set_active`. Read content for current element references. Click supports visible controls and same-origin links. Type supports empty non-sensitive text controls. For another site, ask the user to open and share its tab.
+
 ## Read and interact
 
 1. Use `content` for readable text and element refs, optionally narrowed by `selector`. Use `click` or `type` with a fresh `ref` or `selector`. Refresh content after a document change.

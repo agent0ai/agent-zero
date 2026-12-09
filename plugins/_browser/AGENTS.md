@@ -16,6 +16,7 @@
 
 ## Local Contracts
 
+- Chrome side panel binds an explicit tab share to its authenticated socket and chat. Check saved Browser access on attachment and the loaded Browser skill policy on dispatch and result. Keep Chrome tab IDs and temporary host grants in the extension. Bind batched actions to the original share. Shared tabs return page data and have no Core canvas, file artifacts or history screenshot.
 - Both canvas registration hooks share the implementation in `right_canvas_register_surfaces/`.
 - With the Tuxee base, mount only the upstream display binaries and private audio runtime read-only. Trixie guests use these with their own Debian runtime packages and XKB data. Bookworm guests use the portable build fallback and keep their pinned image and profile.
 - Route plain web research to the `web-search` skill or the `search_engine` tool.

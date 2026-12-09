@@ -475,13 +475,15 @@ function drawBrowserTool(args) {
   const { id, heading, content } = args;
   const { browser_failed: loggedFailure, ...kvps } = args.kvps ?? {};
   const title = cleanStepTitle(heading);
+  const sharedChromeTab = kvps.browser_runtime === "chrome_extension";
   const headerLabels = [
+    sharedChromeTab && { label: "Chrome tab", class: "tool-name-badge" },
     kvps._tool_name && { label: kvps._tool_name, class: "tool-name-badge" },
   ].filter(Boolean);
   const contentText = String(content ?? "");
   const browserResult = parseBrowserResult(contentText);
   const action = normalizeBrowserAction(kvps);
-  const closed = NO_SCREENSHOT_ACTIONS.has(action);
+  const closed = sharedChromeTab || NO_SCREENSHOT_ACTIONS.has(action);
   const url = kvps.url || ((action === "open" || action === "screenshot") && browserResult.state?.currentUrl);
   const displayKvps = {
     ...(kvps.browser_startup_hint && !contentText && {
@@ -551,6 +553,6 @@ function drawBrowserTool(args) {
     browserPreviewLabel,
     screenshotUri,
   );
-  syncOpenBrowserCanvas(args, browserResult);
+  if (!sharedChromeTab) syncOpenBrowserCanvas(args, browserResult);
   return result;
 }

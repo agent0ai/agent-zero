@@ -4,7 +4,7 @@ from typing import Any
 
 from helpers.errors import RepairableException
 from plugins._a0_connector.helpers.ws_runtime import host_browser_metadata_for_context, select_host_browser_candidate_sid
-from plugins._browser.helpers.config import RUNTIME_BACKEND_KEY, get_browser_config
+from plugins._browser.helpers.config import CHROME_EXTENSION_BACKEND, RUNTIME_BACKEND_KEY, get_browser_config
 from plugins._browser.helpers.runtime import get_runtime as get_container_runtime
 
 
@@ -22,6 +22,11 @@ async def get_tool_runtime(agent: Any):
 
     if backend == "container":
         return await get_container_runtime(context_id)
+
+    if backend == CHROME_EXTENSION_BACKEND:
+        from plugins._browser.helpers.chrome_runtime import ChromeExtensionBrowserRuntime
+
+        return ChromeExtensionBrowserRuntime(context_id, agent)
 
     sid = select_host_browser_candidate_sid(context_id)
     if sid:

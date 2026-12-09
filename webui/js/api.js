@@ -211,20 +211,6 @@ export async function getCsrfToken() {
       if (runtimeId) {
         runtimeIdCache = runtimeId;
       }
-      const injectedRuntimeId =
-        globalThis.runtimeInfo &&
-        typeof globalThis.runtimeInfo.id === "string" &&
-        globalThis.runtimeInfo.id.length > 0
-          ? globalThis.runtimeInfo.id
-          : null;
-      const cookieRuntimeId = runtimeId || injectedRuntimeId;
-      if (cookieRuntimeId) {
-        const _secureFlag =
-          window.location.protocol === "https:" ? "; Secure" : "";
-        document.cookie = `csrf_token_${cookieRuntimeId}=${csrfToken}; SameSite=Lax; Path=/${_secureFlag}`;
-      } else {
-        console.warn("CSRF runtime id missing; skipping cookie name binding.");
-      }
       const elapsedMs = Date.now() - startedAt;
       if (
         elapsedMs > CSRF_SLOW_WARN_MS &&

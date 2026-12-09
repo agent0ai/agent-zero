@@ -1,4 +1,5 @@
 import { store as browserStore } from "/plugins/_browser/webui/browser-store.js";
+import { initializeChromeSidebar } from "/plugins/_browser/webui/chrome-sidebar.js";
 
 function waitForElement(selector, timeoutMs = 3000) {
   const found = document.querySelector(selector);
@@ -70,6 +71,7 @@ async function waitForVisibleCanvasPanel(selector, timeoutMs = 3000) {
 }
 
 export default async function registerBrowserSurface(canvas) {
+  initializeChromeSidebar();
   canvas.registerSurface({
     id: "browser",
     title: "Browser",

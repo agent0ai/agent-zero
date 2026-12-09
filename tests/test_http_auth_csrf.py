@@ -35,6 +35,26 @@ def _set_csrf_cookie(client, token: str) -> None:
     client.set_cookie(cookie_name, token)
 
 
+def test_csrf_endpoint_sets_the_websocket_cookie(monkeypatch) -> None:
+    from flask import request
+    from api.csrf_token import GetCsrfToken
+
+    monkeypatch.setattr("helpers.login.is_login_required", lambda: True)
+    app = _make_app()
+    handler = GetCsrfToken(app, None)
+
+    @app.get("/csrf")
+    async def csrf():
+        return await handler.handle_request(request)
+
+    response = app.test_client().get("/csrf", base_url="https://a0.example")
+    payload = response.json
+    cookie = response.headers.get("Set-Cookie", "")
+    assert f"csrf_token_{payload['runtime_id']}={payload['token']}" in cookie
+    assert all(attribute in cookie for attribute in ("Secure", "HttpOnly", "SameSite=Lax"))
+    assert response.cache_control.no_store
+
+
 def test_http_auth_enforced_when_configured(monkeypatch) -> None:
     from helpers.api import csrf_protect, requires_auth
 

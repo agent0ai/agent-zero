@@ -7,7 +7,7 @@ const EXTENSIONS_ROOT = "/a0/usr/_browser/extensions";
 const BROWSER_EXTENSIONS_API = "/plugins/_browser/extensions";
 const BROWSER_SETUP_API = "/plugins/_browser/host_browser_setup";
 const BROWSER_STATUS_API = "/plugins/_browser/status";
-const RUNTIME_BACKENDS = new Set(["container", "host_required"]);
+const RUNTIME_BACKENDS = new Set(["container", "host_required", "chrome_extension"]);
 const HOST_PROFILE_MODES = new Set(["existing", "agent"]);
 const DEFAULT_MAX_OPEN_TABS = 32;
 const MIN_MAX_OPEN_TABS = 1;
@@ -236,6 +236,7 @@ export const store = createStore("browserConfig", {
   runtimeBackendLabel() {
     const value = this.config?.runtime_backend || "container";
     if (value === "host_required") return "Bring Your Own Browser";
+    if (value === "chrome_extension") return "Chrome side panel";
     return "Docker Browser";
   },
 

@@ -33,6 +33,8 @@
 - Observed side-effect areas: filesystem writes, network calls, secret handling, tunnel state.
 - Imported dependency areas include: `fnmatch`, `helpers`, `helpers.api`, `secrets`, `urllib.parse`.
 
+Successful responses set the runtime-scoped WebSocket CSRF cookie (HttpOnly, SameSite=Lax, Secure on HTTPS) and disable caching. The JSON token remains available to authenticated Web UI requests. Origin rejection does not mint a cookie.
+
 ## Key Concepts
 
 - Important called helpers/classes observed in the source: `login.is_login_required`, `self.initialize_allowed_origins`, `self.get_origin_from_request`, `urlparse`, `dotenv.get_dotenv_value`, `self.get_default_allowed_origins`, `dotenv.save_dotenv_value`, `self.check_allowed_origin`, `secrets.token_urlsafe`, `runtime.get_runtime_id`, `self.is_allowed_origin`, `self.get_allowed_origins`, `origin.strip`, `join`, `fnmatch.fnmatch`, `split`, `tunnel_api_process`.
