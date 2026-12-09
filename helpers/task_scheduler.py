@@ -728,14 +728,7 @@ class SchedulerTaskList(BaseModel):
 
 
 def _set_context_task(context: AgentContext, deferred_task: DeferredTask) -> None:
-    """Use a scheduler run as its chat's context.task until the run ends.
-
-    Running state, Stop, nudges, message interventions and the
-    message_loop_end/monologue_end hooks all key off context.task. A chat that
-    is already running keeps its own task. When the run ends, the previous task
-    is restored so later chat turns do not run on the scheduler's event loop,
-    and the WebUI state is marked dirty so the next push shows the run ended.
-    """
+    """Use a scheduler run as its chat's context.task until the run ends."""
     previous = context.task
     # is_alive() is also false until the starting thread has stored the run's
     # future, and add_done_callback() would raise before that.
