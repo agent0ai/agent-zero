@@ -1,6 +1,6 @@
 from helpers.api import ApiHandler, Input, Output, Request
 from helpers.task_scheduler import (
-    TaskScheduler, ScheduledTask, AdHocTask, PlannedTask, TaskSchedule,
+    TaskScheduler, ScheduledTask, AdHocTask, PlannedTask, TaskSchedule, InvalidCronSchedule,
     serialize_task, parse_task_schedule, parse_task_plan, TaskType, TaskState
 )
 from helpers.projects import load_basic_project_data
@@ -75,7 +75,9 @@ class SchedulerTaskCreate(ApiHandler):
             # Handle different schedule formats (string or object)
             if isinstance(schedule, str):
                 # Parse the string schedule
-                parts = schedule.split(' ')
+                parts = schedule.split()
+                if not 1 <= len(parts) <= 5:
+                    return {"error": "Enter up to five cron fields. Use * for any value."}
                 task_schedule = TaskSchedule(
                     minute=parts[0] if len(parts) > 0 else "*",
                     hour=parts[1] if len(parts) > 1 else "*",
@@ -140,7 +142,10 @@ class SchedulerTaskCreate(ApiHandler):
 
         # Add the task to the scheduler
         task.state = state
-        await scheduler.add_task(task)
+        try:
+            await scheduler.add_task(task)
+        except InvalidCronSchedule as exc:
+            return {"error": str(exc)}
 
         # Verify the task was added correctly - retrieve by UUID to check persistence
         saved_task = scheduler.get_task_by_uuid(task.uuid)

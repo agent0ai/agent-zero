@@ -9,7 +9,7 @@
     <template x-if="$store.editor">
       <div class="editor-panel surface-workspace" x-create="$store.editor.onMount($el, xAttrs($el) || {})" x-destroy="$store.editor.cleanup($el)">
         <div class="editor-shell" x-effect="$store.editor.fileTree.follow($store.editor.fileTreeDirectory(), $store.editor.session?.path || ''); $store.editor.fileTree.shown; $store.editor.refreshSourceEditorLayout()" @keydown.capture="$store.editor.handleEditorKeydown($event)">
-          <div class="editor-tab-bar surface-tab-bar">
+          <div class="editor-tab-bar surface-tab-bar" x-show="$store.editor.visibleTabs().length">
           <div class="editor-tabs" role="tablist" aria-label="Open text files">
             <template x-for="tab in $store.editor.visibleTabs()" :key="tab.tab_id">
               <div
@@ -42,16 +42,6 @@
             <button
               type="button"
               class="editor-new-tab surface-control"
-              title="Open file"
-              aria-label="Open file"
-              :disabled="$store.editor.loading || $store.editor.saving"
-              @click="$store.editor.runNewMenuAction('open')"
-            >
-              <x-icon aria-hidden="true" name="folder_open"></x-icon>
-            </button>
-            <button
-              type="button"
-              class="editor-new-tab surface-control"
               title="New Markdown"
               aria-label="New Markdown"
               :disabled="$store.editor.loading || $store.editor.saving"
@@ -60,10 +50,9 @@
               <x-icon aria-hidden="true" name="add"></x-icon>
             </button>
           </div>
-
-            <span class="surface-toolbar-separator" aria-hidden="true"></span>
-            <button type="button" class="editor-icon-button surface-control editor-tree-toggle" title="Toggle file tree" aria-label="Toggle file tree" :aria-pressed="String($store.editor.fileTree.shown)" @click="$store.editor.toggleFileTree()"><x-icon name="account_tree"></x-icon></button>
           </div>
+
+          <x-component path="modals/file-browser/file-commandbar.html" data-commandbar-owner="editor" style="display: contents"></x-component>
 
           <div class="editor-close-confirm" x-show="$store.editor.hasPendingClose()" style="display: none;" role="status">
             <x-icon class="editor-close-confirm-icon" aria-hidden="true" name="warning"></x-icon>
@@ -176,8 +165,8 @@
                 <button
                   type="button"
                   class="editor-icon-button surface-control editor-file-menu-button"
-                  title="File actions"
-                  aria-label="File actions"
+                  title="More file actions"
+                  aria-label="More file actions"
                   aria-haspopup="menu"
                   :aria-expanded="open.toString()"
                   :disabled="$store.editor.saving"
@@ -186,10 +175,6 @@
                   <x-icon name="more_vert"></x-icon>
                 </button>
                 <div class="editor-new-menu editor-file-menu" role="menu" x-show="open" @click.stop>
-                  <button type="button" class="editor-new-menu-item" role="menuitem" :disabled="$store.editor.saving" @click="open = false; $store.editor.downloadActiveFile()">
-                    <x-icon aria-hidden="true" name="download"></x-icon>
-                    <span>Download</span>
-                  </button>
                   <button type="button" class="editor-new-menu-item" role="menuitem" :disabled="$store.editor.saving" @click="open = false; $store.editor.renameActiveFile()">
                     <x-icon aria-hidden="true" name="edit"></x-icon>
                     <span>Rename</span>
@@ -284,10 +269,6 @@
 
             <div class="editor-empty" x-show="!$store.editor.session && !$store.editor.loading" style="display: none;">
               <div class="editor-empty-actions">
-                <button type="button" class="editor-icon-button surface-control surface-control-label editor-command-button" @click="$store.editor.runNewMenuAction('open')">
-                  <x-icon aria-hidden="true" name="folder_open"></x-icon>
-                  <span class="editor-button-label">Open</span>
-                </button>
                 <button type="button" class="editor-icon-button surface-control surface-control-label editor-command-button" @click="$store.editor.runNewMenuAction('markdown')">
                   <x-icon aria-hidden="true" name="article"></x-icon>
                   <span class="editor-button-label">Markdown</span>
@@ -796,9 +777,6 @@
     .editor-document { flex-direction: column; overflow: hidden; }
     .editor-tab-bar { display: flex; align-items: center; min-width: 0; background: var(--editor-chrome-surface); border-bottom: 1px solid var(--editor-chrome-border); }
     .editor-tab-bar .editor-tabs { flex: 1; border-bottom: 0; }
-    .editor-tree-toggle { flex-shrink: 0; margin: 0; }
-    .editor-tree-toggle x-icon { font-size: 20px; }
-    .editor-tree-toggle[aria-pressed="true"] { background: color-mix(in srgb, var(--color-text) 8%, var(--color-panel)); }
 
     .editor-wrap,
     .editor-scroll {

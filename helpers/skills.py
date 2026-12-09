@@ -243,7 +243,7 @@ def parse_frontmatter(frontmatter_text: str) -> Tuple[Dict[str, Any], List[str]]
 
     if yaml is not None:
         try:
-            parsed = yaml.safe_load(frontmatter_text)  # type: ignore[attr-defined]
+            parsed = yaml.load(frontmatter_text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))  # type: ignore[attr-defined]
         except Exception as exc:
             errors.append(f"Invalid YAML frontmatter: {exc}")
             return {}, errors
@@ -716,6 +716,7 @@ def normalize_visibility_policy(raw: Any) -> dict[str, Any]:
     return policy
 
 
+@extensible
 def get_visibility_policy(agent: Agent | None) -> dict[str, Any]:
     if not agent:
         return normalize_visibility_policy(None)

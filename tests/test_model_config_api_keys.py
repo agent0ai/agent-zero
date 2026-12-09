@@ -41,7 +41,8 @@ class _DummyObserver:
 
 watchdog = types.ModuleType("watchdog")
 watchdog.observers = types.SimpleNamespace(Observer=_DummyObserver)
-watchdog.events = types.SimpleNamespace(FileSystemEventHandler=object)
+watchdog.events = types.ModuleType("watchdog.events")
+watchdog.events.__getattr__ = lambda name: object
 sys.modules["watchdog"] = watchdog
 sys.modules["watchdog.observers"] = watchdog.observers
 sys.modules["watchdog.events"] = watchdog.events

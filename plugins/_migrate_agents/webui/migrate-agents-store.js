@@ -1,4 +1,4 @@
-import { createStore } from "/js/AlpineStore.js";
+import { createStore, getStore } from "/js/AlpineStore.js";
 import { fetchApi } from "/js/api.js";
 import { closeModal } from "/js/modals.js";
 import { setContext } from "/index.js";
@@ -6,7 +6,7 @@ import {
   toastFrontendError,
   toastFrontendInfo,
   toastFrontendSuccess,
-  toastFrontendWarning,
+  toastFrontendNotice,
 } from "/components/notifications/notification-store.js";
 
 const PREVIEW_API = "/api/plugins/_migrate_agents/migration_preview";
@@ -44,7 +44,7 @@ export const sources = [
     guideTitle: "Export your Hermes sessions",
     guideLabel: "Run in a terminal",
     command: "hermes sessions export backup.jsonl --redact",
-    guideNote: "To include memory and skills, also select the relevant files or folders from your Hermes data directory.",
+    guideNote: "Add any memory and skills you want to bring over. If you use Hermes Kanban, you can also add a board archive from hermes kanban boards export <board>.",
   },
   {
     id: "opencode",
@@ -131,6 +131,12 @@ export const store = createStore("migrationParty", {
     );
   },
 
+  get showImportReview() {
+    if (!this.preview?.kanban) return true;
+    const { chats, projects, knowledge, skills } = this.preview.summary;
+    return chats + projects + knowledge + skills > 0;
+  },
+
   get primaryDisabled() {
     return this.busy || (this.preview ? !this.canImport : !this.files.length);
   },
@@ -165,7 +171,7 @@ export const store = createStore("migrationParty", {
   },
 
   chooseSource(source) {
-    if (source === this.source) return;
+    if (this.busy || source === this.source) return;
     this.source = source;
     this.files = [];
     this.preview = null;
@@ -174,6 +180,7 @@ export const store = createStore("migrationParty", {
   },
 
   acceptFiles(fileList) {
+    if (this.busy) return;
     const incoming = Array.from(fileList || []);
     if (!incoming.length) return;
     const byKey = new Map(this.files.map((file) => [`${file.webkitRelativePath || file.name}:${file.size}`, file]));
@@ -194,12 +201,14 @@ export const store = createStore("migrationParty", {
   },
 
   removeFile(index) {
+    if (this.busy) return;
     this.files = this.files.filter((_, position) => position !== index);
     this.preview = null;
     this.reviewed = false;
   },
 
   clearFiles() {
+    if (this.busy) return;
     this.files = [];
     this.preview = null;
     this.reviewed = false;
@@ -220,7 +229,7 @@ export const store = createStore("migrationParty", {
       this.copyTimer = setTimeout(() => { this.copied = false; }, 1600);
       void toastFrontendInfo("Copied to the clipboard.", "Migrate Agents");
     } catch {
-      void toastFrontendError("Could not copy. Select the text and copy it manually.", "Migrate Agents");
+      void toastFrontendNotice("error", "Could not copy. Select the text and copy it manually.", "Migrate Agents");
     }
   },
 
@@ -242,7 +251,7 @@ export const store = createStore("migrationParty", {
 
   async inspect() {
     if (!this.files.length) {
-      void toastFrontendWarning("Choose an export file, archive, or folder first.", "Migrate Agents");
+      void toastFrontendNotice("warning", "Choose an export file, archive, or folder first.", "Migrate Agents");
       return;
     }
     this.busy = true;
@@ -261,12 +270,14 @@ export const store = createStore("migrationParty", {
       this.includeMemories = Boolean(found.memories);
       this.includeInstructions = Boolean(found.instructions);
       this.includeSkills = Boolean(found.skills);
+      const kanban = this.preview.kanban;
       void toastFrontendInfo(
-        `Found ${found.chats || 0} chats, ${found.projects || 0} projects, ${found.memories || 0} memories, ${found.instructions || 0} instructions, and ${found.skills || 0} skills.`,
+        `Found ${found.chats || 0} chats, ${found.projects || 0} projects, ${found.memories || 0} memories, ${found.instructions || 0} instructions, and ${found.skills || 0} skills.`
+          + (kanban ? ` Kanban cards found: ${kanban.cards}.` : ""),
         "Migrate Agents",
       );
       if (this.preview?.warnings?.length) {
-        void toastFrontendWarning(`${this.preview.warnings.length} item(s) need review.`, "Migrate Agents");
+        void toastFrontendNotice("warning", `${this.preview.warnings.length} item(s) need review.`, "Migrate Agents");
       }
     } catch (error) {
       void toastFrontendError(error instanceof Error ? error.message : String(error), "Migrate Agents");
@@ -291,7 +302,7 @@ export const store = createStore("migrationParty", {
         "Migrate Agents",
       );
       if (result.warnings?.length) {
-        void toastFrontendWarning(`${result.warnings.length} item(s) were skipped with warnings.`, "Migrate Agents");
+        void toastFrontendNotice("warning", `${result.warnings.length} item(s) were skipped with warnings.`, "Migrate Agents");
       }
       if (result.ctxids?.[0]) setContext(result.ctxids[0]);
       closeModal("/plugins/_migrate_agents/webui/main.html");
@@ -304,6 +315,40 @@ export const store = createStore("migrationParty", {
 
   primaryAction() {
     return this.preview ? this.migrate() : this.inspect();
+  },
+
+  async importKanban() {
+    const kanban = this.preview?.kanban;
+    if (!kanban?.token || this.busy) return;
+    this.busy = true;
+    try {
+      const response = await fetchApi(IMPORT_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kanban_preview: kanban.token }),
+      });
+      const { boards, warnings } = await responseJson(response);
+      kanban.imported = boards;
+      kanban.warnings = warnings;
+      if (!warnings.length) kanban.token = null;
+      if (boards.length) {
+        void getStore("projects")?.loadProjectsList();
+        void getStore("welcomeKanban")?.load(true);
+      }
+    } catch (error) {
+      void toastFrontendError(error instanceof Error ? error.message : String(error), "Migrate Agents");
+    } finally {
+      this.busy = false;
+    }
+  },
+
+  async openWelcomeKanban() {
+    try {
+      const { store: installer } = await import("/plugins/_plugin_installer/webui/pluginInstallStore.js");
+      await installer.openPluginHubDetailByKey("welcome_kanban");
+    } catch (error) {
+      void toastFrontendError(error instanceof Error ? error.message : String(error), "Migrate Agents");
+    }
   },
 
   close() {
