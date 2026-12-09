@@ -1,5 +1,6 @@
 import { createStore, getStore } from "/js/AlpineStore.js";
 import * as shortcuts from "/js/shortcuts.js";
+import { isMobileUserAgent } from "/js/surface-keyboard.js";
 import { store as fileBrowserStore } from "/components/modals/file-browser/file-browser-store.js";
 import { openLatest as openLatestSurface } from "/js/surfaces.js";
 import { store as messageQueueStore } from "/components/chat/message-queue/message-queue-store.js";
@@ -253,11 +254,15 @@ const model = {
     if ($event.isComposing || $event.keyCode === 229) return;
 
     if ($event.key === "Enter") {
-      if (!$event.shiftKey) {
-        $event.preventDefault();
-        this.sendMessage();
-      }
-      return;
+      if ($event.shiftKey)
+        return;  // Shift+Enter always inserts a newline
+
+      if (isMobileUserAgent() && !(!this.message.trim() && messageQueueStore?.hasQueue))
+        return;  // On mobile, unless input empty and messages queued, Enter inserts a newline
+
+      $event.preventDefault();
+      this.sendMessage();
+      return;    // Otherwise, Enter sends the message (or queued messages)
     }
 
     if ($event.key === "ArrowUp") this.historyPrev($event);
