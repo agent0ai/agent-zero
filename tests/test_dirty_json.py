@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -231,3 +232,36 @@ def test_numbers_still_parse_as_numbers() -> None:
     parsed = DirtyJson.parse_string('{"i": -12, "f": 1.5e3, "p": +7}')
 
     assert parsed == {"i": -12, "f": 1500.0, "p": 7}
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            '{"thoughts":"First thought.","Second thought."]',
+            {"thoughts": "First thought.", "Second thought.": ""},
+        ),
+        (
+            '{"thoughts":"one","two"],"tool_name":"response","tool_args":{"text":"hi"}}',
+            {
+                "thoughts": "one",
+                "two": "",
+                "tool_name": "response",
+                "tool_args": {"text": "hi"},
+            },
+        ),
+        ('{"a": [1, 2]]}', {"a": [1, 2]}),
+        ('{"a": 1 ] ], "b": 2}', {"a": 1, "b": 2}),
+        ("{]", {"": ""}),
+    ],
+)
+def test_stray_closing_bracket_in_object_is_skipped(payload, expected) -> None:
+    parsed = []
+    worker = threading.Thread(
+        target=lambda: parsed.append(DirtyJson.parse_string(payload)), daemon=True
+    )
+    worker.start()
+    worker.join(timeout=2)
+
+    assert not worker.is_alive(), "DirtyJson stopped advancing"
+    assert parsed == [expected]

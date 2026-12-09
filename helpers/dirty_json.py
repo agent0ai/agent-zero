@@ -207,6 +207,11 @@ class DirtyJson:
             self.stack[-1][key] = value
 
             self._skip_whitespace()
+            while self.current_char == "]":
+                # A stray closing bracket is neither a key nor a value; no parser
+                # consumes it, so skip it here or this loop never advances.
+                self._advance()
+                self._skip_whitespace()
             if self.current_char == ",":
                 self._advance()
                 continue
