@@ -61,8 +61,7 @@ def create_selected_zip(paths: list[str], current_path: str = "", max_bytes=None
 
     remaining = [max_bytes, max_entries]
     try:
-        with zipfile.ZipFile(zip_file_path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True,
-                             strict_timestamps=False) as zipped:
+        with zipfile.ZipFile(zip_file_path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zipped:
             for source_path in selected_paths:
                 arc_root = unique_archive_name(archive_root_name(source_path, current_dir, base_dir), used_names)
                 write_zip_entry(zipped, source_path, arc_root, remaining)
