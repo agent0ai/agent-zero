@@ -2,8 +2,10 @@ from dataclasses import dataclass, field
 from contextlib import asynccontextmanager
 from datetime import timedelta
 import asyncio
+import functools
 import gzip
 import importlib
+import inspect
 import json
 import logging
 import os
@@ -74,6 +76,18 @@ def configure_process_environment() -> None:
     Localization.get().apply_process_timezone()
 
 
+def _run_async_view(func):
+    """Run async views on the worker thread's loop instead of a new thread and loop per request."""
+    if not inspect.iscoroutinefunction(func):
+        return func
+
+    @functools.wraps(func)
+    def run(*args, **kwargs):
+        return asyncio.run(func(*args, **kwargs))
+
+    return run
+
+
 @dataclass
 class UiServerRuntime:
     webapp: Flask
@@ -89,6 +103,7 @@ class UiServerRuntime:
     def create(cls) -> "UiServerRuntime":
         webapp = Flask("app", static_folder=get_abs_path("./webui"), static_url_path="/")
         webapp.secret_key = os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32)
+        webapp.ensure_sync = _run_async_view
 
         WerkzeugRequest.max_form_memory_size = UPLOAD_LIMIT_BYTES
         webapp.config.update(
