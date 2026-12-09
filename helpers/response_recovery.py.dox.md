@@ -2,7 +2,7 @@
 
 ## Purpose and Ownership
 
-- Own the shared consecutive unusable-response budget used by warning and repairable-exception hooks.
+- Own the shared consecutive unusable-response budget used by the empty-response, warning and repairable-exception hooks.
 - `record_unusable_response(agent, limit)` returns a `HandledException` when the configured limit is reached; callers propagate it through their existing extension payload.
 
 ## Runtime Contracts
