@@ -18,10 +18,12 @@
 - Custom configuration stores independent `default` and `mcp_default`
   fallbacks; explicit canonical IDs remain shared in `allowed` and `blocked`.
 - Required final-response capability is never disabled.
+- Enforce policy using the actual skill binding or source path recorded by the loader, including after import fallback.
+- Forward the complete execution arguments to shared policy resolution so action defaults, aliases, reset flags, and parallel operations cannot bypass permissions. Unified memory retains the permissions of its former individual tools.
 
 ## Verification
 
-- Run `tests/test_tool_policy.py`.
+- Run `tests/test_tool_policy.py` and `tests/test_tool_action_policy.py`.
 
 ## Child DOX Index
 

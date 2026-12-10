@@ -131,7 +131,25 @@
         .mode-copy { display: grid; gap: 1px; min-width: 0; }
         .mode-title { font-weight: 900; line-height: 1.15; }
         .mode-sub { font-size: 0.78rem; line-height: 1.3; color: var(--onboard-muted); }
-        .pane-note { margin-top: 14px; }
+        .onboarding-provider-plugins {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 14px;
+            padding: 4px 0;
+            border: 0;
+            background: transparent;
+            color: var(--onboard-muted);
+            font: inherit;
+            line-height: 1.4;
+            text-align: left;
+            cursor: pointer;
+        }
+        .onboarding-provider-plugins:focus-visible {
+            outline: 2px solid currentColor;
+            outline-offset: 4px;
+        }
+        .onboarding-provider-plugins x-icon { font-size: 20px; }
         @container (max-width: 700px) {
             .mode-switch { flex-direction: column; }
             .mode-option { justify-content: flex-start; }
@@ -659,7 +677,6 @@
                                             </button>
                                         </template>
                                     </div>
-                                    <div class="soft-note pane-note">Pick the app you use to run models on this machine. No API key needed — Agent Zero connects to it directly.</div>
                                 </div>
 
                                 <div x-show="$store.onboarding.providerMode === 'account'" x-transition.opacity>
@@ -677,7 +694,6 @@
                                             </button>
                                         </template>
                                     </div>
-                                    <div class="soft-note pane-note">Sign in with a subscription you already have — no API key needed.</div>
                                 </div>
 
                                 <div x-show="$store.onboarding.providerMode === 'cloud'" x-transition.opacity>
@@ -692,6 +708,10 @@
                                         </template>
                                     </div>
                                 </div>
+                                <button type="button" class="onboarding-provider-plugins" @click="$store.onboarding.openProviderPlugins()">
+                                    <x-icon aria-hidden="true" name="extension"></x-icon>
+                                    <span>Didn't find your provider? Click to look in the Plugin Hub</span>
+                                </button>
                             </section>
 
                             <section x-show="$store.onboarding.isStep('setup')" x-transition.opacity>
@@ -773,7 +793,7 @@
                                                     </label>
                                                     <label class="field">
                                                         <span>OAuth client secret</span>
-                                                        <input type="password" autocomplete="off" x-model="$store.onboarding.oauthProviderUiFor($store.onboarding.selectedProviderId).client_secret" placeholder="Google Cloud OAuth client secret">
+                                                        <input type="text" class="masked-text-input" autocomplete="off" x-model="$store.onboarding.oauthProviderUiFor($store.onboarding.selectedProviderId).client_secret" placeholder="Google Cloud OAuth client secret">
                                                     </label>
                                                     <label class="field" x-show="$store.onboarding.oauthProviderStatus($store.onboarding.selectedProviderId)?.supports_quota_project">
                                                         <span>Quota project</span>
@@ -800,7 +820,8 @@
                                                         API key <span x-show="$store.onboarding.providerKeyOptional($store.onboarding.selectedProviderId)">(optional)</span>
                                                     </label>
                                                     <input id="onboarding-api-key"
-                                                           type="password"
+                                                           type="text"
+                                                           class="masked-text-input"
                                                            autocomplete="off"
                                                            x-model="$store.modelConfig.apiKeyValues[$store.onboarding.selectedProviderId]"
                                                            :placeholder="$store.modelConfig.apiKeyStatus[$store.onboarding.selectedProviderId] ? 'Key already saved' : 'Paste your API key'"

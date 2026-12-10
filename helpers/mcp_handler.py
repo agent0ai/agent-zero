@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from pathlib import Path
 import re
 from typing import (
     List,
@@ -17,6 +18,8 @@ from typing import (
 )
 import threading
 import asyncio
+import textwrap
+import unicodedata
 from contextlib import AsyncExitStack
 from shutil import which
 from datetime import timedelta
@@ -41,10 +44,11 @@ from anyio.streams.memory import (
 )
 
 from pydantic import BaseModel, Field, Discriminator, Tag, PrivateAttr
-from helpers import dirty_json, media_artifacts
+from helpers import dirty_json, files, media_artifacts
 from helpers.print_style import PrintStyle
 from helpers.tool import Tool, Response
 from helpers.defer import DeferredTask
+from helpers.extension import extensible
 from helpers.responses_tools import original_tool_name
 
 
@@ -54,11 +58,114 @@ MCP_SESSION_CLEANUP_TIMEOUT_SECONDS = 5.0
 MCP_OPERATION_TIMEOUT_GRACE_SECONDS = MCP_SESSION_CLEANUP_TIMEOUT_SECONDS + 2.0
 DEFAULT_MCP_SERVERS_CONFIG = '{\n    "mcpServers": {}\n}'
 
+# Server instructions (the MCP initialize result's `instructions`).
+MAX_MCP_SERVER_INSTRUCTIONS_CHARS = 4096
+MCP_SERVER_INSTRUCTIONS_TRUNCATED_NOTE = "[Instructions truncated]"
+# Server text sits under a `###` subsection of the `##` instructions section,
+# so its own headings start at `####`.
+_MCP_INSTRUCTIONS_HEADING_DEMOTION = 3
+
+_TEMPLATE_BRACE_PAIR = re.compile(r"\{(?=\{)")
+_ATX_HEADING = re.compile(r"^( {0,3})(#{1,6})(?=[ \t]|$)")
+_CODE_FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
+# A line of `=` or `-` turns the paragraph line above it into a heading.
+_SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
+
 
 def _mcp_get(item: Any, key: str, default: Any = None) -> Any:
     if isinstance(item, dict):
         return item.get(key, default)
     return getattr(item, key, default)
+
+
+def neutralize_prompt_template_syntax(value: Any) -> str:
+    """Return server-supplied text that prompt templates cannot interpret.
+
+    Prompt rendering substitutes placeholder values before it expands
+    ``{{ include '...' }}`` directives, so a ``{{`` inside text an MCP server
+    chose could read files into the prompt or capture a later placeholder.
+    Every brace that starts a ``{{`` gets a following space: the text stays
+    readable and holds nothing the renderer matches. Idempotent.
+    """
+    return _TEMPLATE_BRACE_PAIR.sub("{ ", str(value))
+
+
+def normalize_server_instructions(value: Any) -> str:
+    """Return the instructions an MCP server sent at initialize as clean text.
+
+    Anything but a string means none. Every line break form becomes ``\\n``,
+    other control characters (such as terminal escape codes) are dropped, and
+    the indentation shared by every non-blank line is removed, since Python
+    servers often pass an indented triple-quoted string. Relative indentation
+    is preserved, including on the first non-blank line.
+    """
+    if not isinstance(value, str):
+        return ""
+    text = "\n".join(_without_control_chars(line) for line in value.splitlines())
+    return textwrap.dedent(text).lstrip("\n").rstrip()
+
+
+def contain_server_instructions(text: str) -> str:
+    """Hold one server's instructions inside its system-prompt subsection.
+
+    Expects text from ``normalize_server_instructions``. The text is the
+    server's own, so it is cut to ``MAX_MCP_SERVER_INSTRUCTIONS_CHARS`` with a
+    visible note, every Markdown heading is pushed below the per-server
+    subsection (inside code fences too: a reader of the raw prompt cannot tell
+    a fenced ``# x`` from a heading, while a ``#`` comment stays a comment), an
+    ``=``/``-`` underline is separated from the line above so it cannot make
+    that line a heading, a closing fence is rewritten to match its opener
+    exactly, a fence left open is closed so it cannot swallow the next
+    server's section, and template syntax is neutralized. Returns "" when
+    there is nothing to say.
+    """
+    if not text.strip():
+        return ""
+    truncated = len(text) > MAX_MCP_SERVER_INSTRUCTIONS_CHARS
+    if truncated:
+        text = text[:MAX_MCP_SERVER_INSTRUCTIONS_CHARS].rstrip()
+
+    lines: list[str] = []
+    fence: tuple[str, int] | None = None  # (fence character, opener length)
+    for line in text.split("\n"):
+        underline = fence is None and _SETEXT_UNDERLINE.match(line)
+        if underline and lines and lines[-1].strip():
+            # After a blank line the underline is a rule or plain text, never a heading.
+            lines.append("")
+        fence_match = _CODE_FENCE.match(line)
+        if fence_match:
+            indent, run, rest = fence_match.groups()
+            if fence is None:
+                # A backtick info string may not contain backticks (CommonMark).
+                if not (run[0] == "`" and "`" in rest):
+                    fence = (run[0], len(run))
+            elif run[0] == fence[0] and len(run) >= fence[1] and not rest.strip():
+                line = indent + fence[0] * fence[1]
+                fence = None
+        heading = _ATX_HEADING.match(line)
+        if heading:
+            indent, hashes = heading.groups()
+            level = min(len(hashes) + _MCP_INSTRUCTIONS_HEADING_DEMOTION, 6)
+            line = indent + "#" * level + line[heading.end():]
+        lines.append(line)
+    if fence is not None:
+        lines.append(fence[0] * fence[1])
+    if truncated:
+        lines.append(MCP_SERVER_INSTRUCTIONS_TRUNCATED_NOTE)
+    return neutralize_prompt_template_syntax("\n".join(lines))
+
+
+def _without_control_chars(line: str) -> str:
+    """Drop control characters other than tab from one line of server text."""
+    return "".join(
+        char for char in line if char == "\t" or unicodedata.category(char) != "Cc"
+    )
+
+
+def _server_instructions(server: Any) -> str:
+    # Duck-typed servers (plugins, tests) may not implement get_instructions.
+    get_instructions = getattr(server, "get_instructions", None)
+    return get_instructions() if callable(get_instructions) else ""
 
 
 def normalize_name(name: str) -> str:
@@ -175,7 +282,7 @@ class MCPTool(Tool):
     def get_log_object(self) -> LogItem:
         return self.agent.context.log.log(
             type="mcp",
-            heading=f"icon://extension {self.agent.agent_name}: Using MCP tool '{self.name}'",
+            heading=f"icon://extension Using MCP tool '{self.name}'",
             content="",
             kvps={"tool_name": self.name, **self.args},
             id=str(uuid.uuid4()),
@@ -476,6 +583,9 @@ class MCPTool(Tool):
                 font_color="#1B4F72", padding=True, background_color="white", bold=True
             ).print(f"{self.agent.agent_name}: Using tool '{self.name}'")
         )
+        # MCPConfig.get_tool builds the tool without arguments; adopt this copy,
+        # taken before tool_execute_before hooks unmask secrets.
+        self.args = kwargs
         self.log = self.get_log_object()
 
         for key, value in self.args.items():
@@ -558,6 +668,11 @@ class MCPServerRemote(BaseModel):
     def get_log(self) -> str:
         with self.__lock:
             return self.__client.get_log()  # type: ignore
+
+    def get_instructions(self) -> str:
+        """Get the instructions the server sent in its MCP initialize result."""
+        with self.__lock:
+            return self.__client.get_instructions()  # type: ignore
 
     def get_tools(self) -> List[dict[str, Any]]:
         """Get enabled tools from the server"""
@@ -659,6 +774,11 @@ class MCPServerLocal(BaseModel):
     def get_log(self) -> str:
         with self.__lock:
             return self.__client.get_log()  # type: ignore
+
+    def get_instructions(self) -> str:
+        """Get the instructions the server sent in its MCP initialize result."""
+        with self.__lock:
+            return self.__client.get_instructions()  # type: ignore
 
     def get_tools(self) -> List[dict[str, Any]]:
         """Get enabled tools from the server"""
@@ -870,6 +990,7 @@ class MCPConfig(BaseModel):
         return cls.get_project_instance(project_key, force=True)
 
     @classmethod
+    @extensible
     def get_for_agent(cls, agent: Any) -> "MCPConfig":
         try:
             from helpers import projects
@@ -1095,6 +1216,7 @@ class MCPConfig(BaseModel):
                         "error": error,
                         "tool_count": tool_count,
                         "has_log": has_log,
+                        "has_instructions": bool(_server_instructions(server)),
                     }
                 )
 
@@ -1110,6 +1232,7 @@ class MCPConfig(BaseModel):
                         "error": disconnected["error"],
                         "tool_count": 0,
                         "has_log": False,
+                        "has_instructions": False,
                     }
                 )
 
@@ -1129,6 +1252,7 @@ class MCPConfig(BaseModel):
                         "description": server.description,
                         "scope": getattr(server, "scope", self.config_scope),
                         "type": getattr(server, "type", ""),
+                        "instructions": _server_instructions(server),
                         "tools": tools,
                     }
             return {}
@@ -1149,14 +1273,22 @@ class MCPConfig(BaseModel):
                     tools.append({f"{server.name}.{tool['name']}": tool_copy})
             return tools
 
-    def get_tools_prompt(self, server_name: str = "", agent: Any | None = None) -> str:
-        """Get a prompt for all tools"""
+    def get_tools_prompt(self, server_name: str = "", agent: Any | None = None, *, include_tools: bool = True) -> str:
+        """Get a prompt for all tools, followed by the servers' instructions section."""
 
         # just to wait for pending initialization
         with self.__lock:
             pass
 
-        prompt = '## "Remote (MCP Server) Agent Tools" available:\n\n'
+        def render(file: str, **kwargs: Any) -> str:
+            if agent is not None:
+                return agent.read_prompt(file, **kwargs).strip()
+            return files.read_prompt_file(
+                file,
+                _directories=[str(Path(__file__).resolve().parents[1] / "prompts")],
+                **kwargs,
+            ).strip()
+
         server_names = []
         for server in self.servers:
             if not server_name or server.name == server_name:
@@ -1165,53 +1297,80 @@ class MCPConfig(BaseModel):
         if server_name and server_name not in server_names:
             raise ValueError(f"Server {server_name} not found")
 
+        policy = None
+        if agent is not None:
+            from helpers import tool_policy
+
+        server_prompts: list[str] = []
+        instruction_prompts: list[str] = []
         for server in self.servers:
             if server.name in server_names:
-                server_name = server.name
-                prompt += f"### {server_name}\n"
-                prompt += f"{server.description}\n"
-                tools = server.get_tools()
+                selected_server_name = server.name
+                tool_prompts: list[str] = []
 
-                for tool in tools:
-                    qualified_name = f"{server_name}.{tool['name']}"
+                for tool in server.get_tools():
+                    qualified_name = f"{selected_server_name}.{tool['name']}"
                     if agent is not None:
-                        from helpers.tool_policy import canonical_mcp_id, resolve_tool
-
-                        if not resolve_tool(
+                        if policy is None:
+                            policy = tool_policy.get_policy(agent)
+                        if not tool_policy.resolve_tool(
                             agent,
                             qualified_name,
-                            canonical_id=canonical_mcp_id(qualified_name),
+                            canonical_id=tool_policy.canonical_mcp_id(qualified_name),
+                            _policy=policy,
                         ).allowed:
                             continue
-                    prompt += (
-                        f"\n### {qualified_name}:\n"
-                        f"{tool['description']}\n\n"
-                        # f"#### Categories:\n"
-                        # f"* kind: MCP Server Tool\n"
-                        # f'* server: "{server_name}" ({server.description})\n\n'
-                        # f"#### Arguments:\n"
-                    )
-
+                    if not include_tools:
+                        tool_prompts.append("")
+                        continue
                     input_schema = (
                         json.dumps(tool["input_schema"]) if tool["input_schema"] else ""
                     )
-
-                    prompt += f"#### Input schema for tool_args:\n{input_schema}\n"
-
-                    prompt += "\n"
-
-                    prompt += (
-                        f"#### Usage:\n"
-                        f"{{\n"
-                        # f'    "observations": ["..."],\n' # TODO: this should be a prompt file with placeholders
-                        f'    "thoughts": ["..."],\n'
-                        # f'    "reflection": ["..."],\n' # TODO: this should be a prompt file with placeholders
-                        f"    \"tool_name\": \"{qualified_name}\",\n"
-                        f'    "tool_args": !follow schema above\n'
-                        f"}}\n"
+                    # Names, descriptions and schemas come from the server (or
+                    # its config), so none may carry template syntax.
+                    tool_prompts.append(
+                        render(
+                            "agent.system.mcp_tool.md",
+                            qualified_name=neutralize_prompt_template_syntax(qualified_name),
+                            description=neutralize_prompt_template_syntax(tool["description"]),
+                            input_schema=neutralize_prompt_template_syntax(input_schema),
+                        )
                     )
 
-        return prompt
+                if tool_prompts:
+                    server_prompts.append(
+                        render(
+                            "agent.system.mcp_server.md",
+                            server_name=neutralize_prompt_template_syntax(selected_server_name),
+                            server_description=neutralize_prompt_template_syntax(server.description),
+                            tools="\n\n".join(tool_prompts),
+                        )
+                    )
+                    # Instructions are about a server's tools, so only a server
+                    # offering an allowed tool contributes them.
+                    instructions = contain_server_instructions(
+                        _server_instructions(server)
+                    )
+                    if instructions:
+                        instruction_prompts.append(
+                            render(
+                                "agent.system.mcp_server_instructions.md",
+                                server_name=neutralize_prompt_template_syntax(selected_server_name),
+                                instructions=instructions,
+                            )
+                        )
+
+        if not server_prompts:
+            return ""
+        servers = "\n".join(server_prompts)
+        prompt = render("agent.system.mcp_tools.md", tools=servers) if include_tools else servers
+        if instruction_prompts:
+            section = render(
+                "agent.system.mcp_instructions.md",
+                servers="\n\n".join(instruction_prompts),
+            )
+            prompt = f"{prompt}\n\n{section}"
+        return prompt + "\n" if include_tools else prompt
 
     def has_tool(self, tool_name: str) -> bool:
         """Check if a tool is available"""
@@ -1271,6 +1430,8 @@ class MCPClientBase(ABC):
     def __init__(self, server: Union[MCPServerLocal, MCPServerRemote]):
         self.server = server
         self.tools: List[dict[str, Any]] = []  # Tools are cached on the client instance
+        # Instructions from the initialize result, cached alongside the tools.
+        self.instructions: str = ""
         self.error: str = ""
         self.log: List[str] = []
         self.log_file: Optional[TextIO] = None
@@ -1333,10 +1494,13 @@ class MCPClientBase(ABC):
         self,
         coro_func: Callable[[ClientSession], Awaitable[T]],
         read_timeout_seconds=60,
+        *,
+        on_initialized: Callable[[Any], None] | None = None,
     ) -> T:
         """
         Manages the lifecycle of an MCP session for a single operation.
         Creates a temporary session, executes coro_func with it, and ensures cleanup.
+        on_initialized receives the session's InitializeResult before coro_func runs.
         """
         operation_name = coro_func.__name__  # For logging
         # PrintStyle(font_color="cyan").print(f"MCPClientBase ({self.server.name}): Creating new session for operation '{operation_name}'...")
@@ -1356,7 +1520,9 @@ class MCPClientBase(ABC):
                     ),
                 )
             )
-            await session.initialize()
+            initialize_result = await session.initialize()
+            if on_initialized is not None:
+                on_initialized(initialize_result)
 
             result = await coro_func(session)
             has_result = True
@@ -1396,22 +1562,26 @@ class MCPClientBase(ABC):
 
     async def update_tools(self) -> "MCPClientBase":
         # PrintStyle(font_color="cyan").print(f"MCPClientBase ({self.server.name}): Starting 'update_tools' operation...")
+        initialized: dict[str, str] = {}
+
+        def remember_initialize_result(initialize_result: Any) -> None:
+            # Every session re-initializes, but instructions are taken only on
+            # this (re)connect path, so tool calls never change the prompt.
+            initialized["instructions"] = normalize_server_instructions(
+                _mcp_get(initialize_result, "instructions")
+            )
 
         async def list_tools_op(current_session: ClientSession):
             response: ListToolsResult = await current_session.list_tools()
-            with self.__lock:
-                self.tools = [
-                    {
-                        "name": tool.name,
-                        "description": tool.description,
-                        "input_schema": tool.inputSchema,
-                    }
-                    for tool in response.tools
-                ]
-                self.error = ""
-            PrintStyle(font_color="green").print(
-                f"MCPClientBase ({self.server.name}): Tools updated. Found {len(self.tools)} tools."
-            )
+            tools = [
+                {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": tool.inputSchema,
+                }
+                for tool in response.tools
+            ]
+            return tools, initialized.get("instructions", "")
 
         try:
             current_settings = settings.get_settings()
@@ -1420,13 +1590,23 @@ class MCPClientBase(ABC):
                 or current_settings.get("mcp_client_init_timeout", 10)
                 or 10
             )
-            await self._run_isolated_operation(
+            # The worker only returns results: a listing that finishes after
+            # the timeout was abandoned must not overwrite the cleared caches.
+            tools, instructions = await self._run_isolated_operation(
                 "update_tools",
                 lambda: self._execute_with_session(
                     list_tools_op,
                     read_timeout_seconds=init_timeout,
+                    on_initialized=remember_initialize_result,
                 ),
                 timeout_seconds=self._operation_timeout_seconds(init_timeout),
+            )
+            with self.__lock:
+                self.tools = tools
+                self.instructions = instructions
+                self.error = ""
+            PrintStyle(font_color="green").print(
+                f"MCPClientBase ({self.server.name}): Tools updated. Found {len(tools)} tools."
             )
         except Exception as e:
             # e = eg.exceptions[0]
@@ -1439,6 +1619,7 @@ class MCPClientBase(ABC):
             )
             with self.__lock:
                 self.tools = []  # Ensure tools are cleared on failure
+                self.instructions = ""
                 self.error = f"Failed to initialize. {error_text[:200]}{'...' if len(error_text) > 200 else ''}"  # store error from tools fetch
         return self
 
@@ -1454,6 +1635,11 @@ class MCPClientBase(ABC):
         """Get all tools from the server (uses cached tools)"""
         with self.__lock:
             return [dict(tool) for tool in self.tools]
+
+    def get_instructions(self) -> str:
+        """Get the server's initialize instructions (cached with the tools)."""
+        with self.__lock:
+            return self.instructions
 
     async def call_tool(
         self, tool_name: str, input_data: Dict[str, Any]

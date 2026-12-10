@@ -1,7 +1,11 @@
 from dataclasses import dataclass, field
+from contextlib import asynccontextmanager
 from datetime import timedelta
 import asyncio
+import functools
 import gzip
+import importlib
+import inspect
 import json
 import logging
 import os
@@ -28,16 +32,18 @@ from uvicorn.middleware.wsgi import WSGIMiddleware
 from werkzeug.wrappers.request import Request as WerkzeugRequest
 import socketio  # type: ignore[import-untyped]
 
-from helpers import dotenv, fasta2a_server, files, git, login, mcp_server, runtime
+from helpers import dotenv, files, git, login, runtime
 from helpers.api import get_safe_next_url, register_api_route, requires_auth
 from helpers.extension import extensible, get_webui_extension_manifest
 from helpers.files import get_abs_path
 from helpers.print_style import PrintStyle
 from helpers.server_startup import StartupMonitor
+from helpers.socket_api import socket_lifespan
 from helpers.ui_bundler import (
     get_ui_asset_bundle,
     serialize_ui_asset_bundle,
 )
+from helpers.ws_limits import A0_WS_MAX_PAYLOAD_BYTES
 from helpers import settings as settings_helper
 from helpers.ws import register_ws_namespace, validate_ws_origin
 from helpers.ws_manager import WsManager, set_shared_ws_manager
@@ -70,6 +76,18 @@ def configure_process_environment() -> None:
     Localization.get().apply_process_timezone()
 
 
+def _run_async_view(func):
+    """Run async views on the worker thread's loop instead of a new thread and loop per request."""
+    if not inspect.iscoroutinefunction(func):
+        return func
+
+    @functools.wraps(func)
+    def run(*args, **kwargs):
+        return asyncio.run(func(*args, **kwargs))
+
+    return run
+
+
 @dataclass
 class UiServerRuntime:
     webapp: Flask
@@ -85,6 +103,7 @@ class UiServerRuntime:
     def create(cls) -> "UiServerRuntime":
         webapp = Flask("app", static_folder=get_abs_path("./webui"), static_url_path="/")
         webapp.secret_key = os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32)
+        webapp.ensure_sync = _run_async_view
 
         WerkzeugRequest.max_form_memory_size = UPLOAD_LIMIT_BYTES
         webapp.config.update(
@@ -116,7 +135,7 @@ class UiServerRuntime:
                 "A0_SOCKETIO_PING_TIMEOUT_SECONDS",
                 SOCKETIO_PING_TIMEOUT_SECONDS,
             ),
-            max_http_buffer_size=50 * 1024 * 1024,
+            max_http_buffer_size=A0_WS_MAX_PAYLOAD_BYTES,
         )
 
         ws_manager = WsManager(socketio_server, lock)
@@ -205,6 +224,12 @@ class UiServerRuntime:
             handlers.serve_extension_asset,
             methods=["GET"],
         )
+        self.webapp.add_url_rule(
+            "/usr/extensions/webui/<path:asset_path>",
+            "serve_user_extension_asset",
+            handlers.serve_user_extension_asset,
+            methods=["GET"],
+        )
         self._routes_registered = True
 
     def register_transport_handlers(self) -> None:
@@ -219,24 +244,33 @@ class UiServerRuntime:
         )
         self._transport_registered = True
 
-    def build_asgi_app(self, startup_monitor: StartupMonitor):
+    def build_asgi_app(self, startup_monitor: StartupMonitor, extra_routes=()):
+        @asynccontextmanager
+        async def lifespan(app):
+            async with startup_monitor.lifespan()(app):
+                async with socket_lifespan(self.webapp, self.lock):
+                    yield
+
         with startup_monitor.stage("wsgi.middleware.create"):
             wsgi_app = WSGIMiddleware(self.webapp)
 
-        with startup_monitor.stage("mcp.proxy.init"):
-            mcp_app = mcp_server.DynamicMcpProxy.get_instance()
+        async def mcp_app(scope, receive, send):
+            module = await asyncio.to_thread(importlib.import_module, "helpers.mcp_server")
+            await module.DynamicMcpProxy.get_instance()(scope, receive, send)
 
-        with startup_monitor.stage("a2a.proxy.init"):
-            a2a_app = fasta2a_server.DynamicA2AProxy.get_instance()
+        async def a2a_app(scope, receive, send):
+            module = await asyncio.to_thread(importlib.import_module, "helpers.fasta2a_server")
+            await module.DynamicA2AProxy.get_instance()(scope, receive, send)
 
         with startup_monitor.stage("starlette.app.create"):
             starlette_app = Starlette(
                 routes=[
+                    *extra_routes,
                     Mount("/mcp", app=mcp_app),
                     Mount("/a2a", app=a2a_app),
                     Mount("/", app=wsgi_app),
                 ],
-                lifespan=startup_monitor.lifespan(),
+                lifespan=lifespan,
             )
             compressed_http_app = GZipMiddleware(
                 starlette_app,
@@ -403,9 +437,19 @@ class UiRouteHandlers:
 
     @requires_auth
     async def serve_extension_asset(self, asset_path):
-        exts = files.get_abs_path("extensions/webui")
-        path = files.get_abs_path(exts, asset_path)
-        if not files.is_in_dir(path, exts):
+        return self._serve_extension_asset(
+            files.get_abs_path("extensions/webui"), asset_path
+        )
+
+    @requires_auth
+    async def serve_user_extension_asset(self, asset_path):
+        return self._serve_extension_asset(
+            files.get_abs_path(files.USER_DIR, "extensions/webui"), asset_path
+        )
+
+    def _serve_extension_asset(self, extension_dir, asset_path):
+        path = files.get_abs_path(extension_dir, asset_path)
+        if not files.is_in_dir(path, extension_dir):
             return Response("Access denied", 403)
         return send_file(path)
 

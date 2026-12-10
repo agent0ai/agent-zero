@@ -19,16 +19,18 @@
 
 ## Runtime Contracts
 
+- Invoke the existing file helpers locally in both development and production; await their async entry points. Path validation, response shapes and mutation hooks remain unchanged.
+
 - HTTP handlers must derive from `helpers.api.ApiHandler`; WebSocket handlers must derive from `helpers.ws.WsHandler`.
 - Update this file whenever request payloads, authentication or CSRF requirements, response shapes, route side effects, or WebSocket event contracts change.
 - `DeleteWorkDirFiles` is an `ApiHandler`.
 - `DeleteWorkDirFiles` defines `process(...)`.
 - Observed side-effect areas: filesystem deletion.
-- Imported dependency areas include: `api`, `api.download_work_dir_files`, `helpers`, `helpers.api`, `helpers.file_browser`.
+- Imported dependency areas include: `api`, `helpers.file_archives`, `helpers`, `helpers.api`, `helpers.file_browser`.
 
 ## Key Concepts
 
-- Important called helpers/classes observed in the source: `FileBrowser`, `collapse_nested_paths`, `browser.delete_file`, `normalize_paths`, `runtime.call_development_function`, `path.strip`, `extension.call_extensions_async`, `item.count`, `clean_path.startswith`, `parent.rstrip`.
+- Important called helpers/classes observed in the source: `FileBrowser`, `collapse_nested_paths`, `browser.delete_file`, `normalize_paths`, `path.strip`, `extension.call_extensions_async`, `item.count`, `clean_path.startswith`, `parent.rstrip`.
 - Keep request/response, tool, or helper semantics documented here at the same time as source changes.
 
 ## Work Guidance
@@ -45,3 +47,5 @@
 ## Child DOX Index
 
 No child DOX files.
+
+Shared FileBrowser deletion rejects filesystem roots and deletes a selected symlink itself without following its target.

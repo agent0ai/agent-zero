@@ -19,6 +19,8 @@ from typing import Any, Iterable
 MAX_FILES = 5_000
 MAX_FILE_BYTES = 100 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
+MAX_PI_BRANCHES = 100
+MAX_PI_EXPANDED_ENTRIES = 100_000
 TEXT_SUFFIXES = {
     ".css",
     ".html",
@@ -51,6 +53,8 @@ SENSITIVE_NAMES = {
     ".env",
     "auth.json",
     "credentials.json",
+    "models.json",
+    "models-store.json",
     "openclaw.json",
     "settings.json",
 }
@@ -68,6 +72,7 @@ DATA_URL_RE = re.compile(r"data:[^;,\s]+;base64,[A-Za-z0-9+/=_-]+")
 class Upload:
     name: str
     data: bytes
+    archive_index: int | None = None
 
 
 @dataclass(slots=True)
@@ -104,6 +109,13 @@ class Project:
 
 
 @dataclass(slots=True)
+class KanbanBoard:
+    title: str
+    cards: int
+    snapshot: bytes
+
+
+@dataclass(slots=True)
 class Bundle:
     source: str
     conversations: list[Conversation] = field(default_factory=list)
@@ -114,6 +126,7 @@ class Bundle:
     excluded: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     redactions: int = 0
+    kanban_boards: list[KanbanBoard] = field(default_factory=list)
 
     @property
     def knowledge(self) -> list[Asset]:
@@ -145,7 +158,7 @@ def expand_uploads(uploads: Iterable[Upload]) -> list[Upload]:
     result: list[Upload] = []
     total = 0
 
-    def add(name: str, data: bytes) -> None:
+    def add(name: str, data: bytes, archive_index: int | None = None) -> None:
         nonlocal total
         clean = _safe_name(name)
         if not clean or clean.endswith("/"):
@@ -155,11 +168,11 @@ def expand_uploads(uploads: Iterable[Upload]) -> list[Upload]:
         total += len(data)
         if total > MAX_TOTAL_BYTES:
             raise ValueError("Expanded upload exceeds the 256 MiB limit")
-        result.append(Upload(clean, data))
+        result.append(Upload(clean, data, archive_index))
         if len(result) > MAX_FILES:
             raise ValueError(f"Upload contains more than {MAX_FILES} files")
 
-    for upload in uploads:
+    for index, upload in enumerate(uploads):
         lower = upload.name.lower()
         if lower.endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(upload.data)) as archive:
@@ -169,7 +182,7 @@ def expand_uploads(uploads: Iterable[Upload]) -> list[Upload]:
                         raise ValueError(f"Archive symlinks are not accepted: {member.filename}")
                     if member.is_dir():
                         continue
-                    add(member.filename, archive.read(member))
+                    add(member.filename, archive.read(member), index)
         elif lower.endswith((".tar", ".tar.gz", ".tgz")):
             with tarfile.open(fileobj=io.BytesIO(upload.data), mode="r:*") as archive:
                 for member in archive.getmembers():
@@ -179,7 +192,7 @@ def expand_uploads(uploads: Iterable[Upload]) -> list[Upload]:
                         continue
                     source = archive.extractfile(member)
                     if source is not None:
-                        add(member.name, source.read(MAX_FILE_BYTES + 1))
+                        add(member.name, source.read(MAX_FILE_BYTES + 1), index)
         else:
             add(upload.name, upload.data)
     return result
@@ -262,17 +275,25 @@ def _events_from_messages(messages: Iterable[dict[str, Any]]) -> list[Event]:
         content = message.get("content")
         when = _timestamp(message.get("timestamp") or message.get("created_at"), index + 1)
         if role in {"user", "human"}:
-            text = _content_text(content)
-            if text:
-                events.append(Event("user", text=text, timestamp=when))
+            visible = (
+                [block for block in content if not isinstance(block, dict) or block.get("type") != "tool_result"]
+                if isinstance(content, list) else content
+            )
+            text = _content_text(visible)
             if isinstance(content, list):
                 for block in content:
                     if not isinstance(block, dict) or block.get("type") != "tool_result":
                         continue
                     tool_id = str(block.get("tool_use_id") or "")
                     result = _content_text(block.get("content"))
+                    if block.get("is_error") is True:
+                        result = f"[Tool error]\n{result}"
                     if tool_id in pending_tools:
                         pending_tools[tool_id].tool_result = result
+                    else:
+                        events.append(Event("tool", timestamp=when, tool_name="unmatched tool result", tool_result=result))
+            if text:
+                events.append(Event("user", text=text, timestamp=when))
             continue
         if role in {"assistant", "agent", "ai"}:
             text = _content_text(content)
@@ -343,7 +364,7 @@ def _conversation(source_id: str, title: str, events: list[Event], **metadata: A
 
 def _json_lines(text: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for line_no, line in enumerate(text.splitlines(), 1):
+    for line_no, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:
@@ -422,8 +443,15 @@ def _parse_claude(asset: Upload) -> list[Conversation]:
     messages: list[dict[str, Any]] = []
     session_id = Path(asset.name).stem
     cwd = ""
+    titles: dict[str, str] = {}
     for row in rows:
-        if row.get("isSidechain") is True or row.get("type") not in {"user", "assistant"}:
+        if row.get("isSidechain") is True:
+            continue
+        if row.get("type") == "custom-title" and isinstance(row.get("customTitle"), str):
+            if row["customTitle"].strip():
+                titles[str(row.get("sessionId") or "")] = row["customTitle"].strip()
+            continue
+        if row.get("type") not in {"user", "assistant"}:
             continue
         message = row.get("message")
         if not isinstance(message, dict):
@@ -431,7 +459,7 @@ def _parse_claude(asset: Upload) -> list[Conversation]:
         messages.append({**message, "timestamp": row.get("timestamp")})
         session_id = str(row.get("sessionId") or session_id)
         cwd = str(row.get("cwd") or cwd)
-    item = _conversation(session_id, "", _events_from_messages(messages), cwd=cwd)
+    item = _conversation(session_id, titles.get(session_id, titles.get("", "")), _events_from_messages(messages), cwd=cwd)
     return [item] if item else []
 
 
@@ -522,6 +550,142 @@ def _parse_openclaw_jsonl(asset: Upload) -> list[Conversation]:
     return [item] if item else []
 
 
+def _pi_messages(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    message = entry.get("message")
+    if entry.get("type") != "message" or not isinstance(message, dict):
+        return []
+    role = message.get("role")
+    when = entry.get("timestamp") or message.get("timestamp")
+    if role == "bashExecution" and not message.get("excludeFromContext"):
+        call_id = f"pi-shell-{entry['id']}"
+        status = "cancelled" if message.get("cancelled") else f"exit code {message.get('exitCode', 'unknown')}"
+        return [
+            {"role": "assistant", "timestamp": when, "content": [{"type": "tool_use", "id": call_id, "name": "bash", "input": {"command": message.get("command", "")}}]},
+            {"role": "tool", "timestamp": when, "tool_call_id": call_id, "tool_name": "bash", "content": f"[Pi user shell command; {status}]\n{message.get('output', '')}"},
+        ]
+    if role not in {"user", "assistant", "toolResult"}:
+        return []
+    content = message.get("content")
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    clean: list[dict[str, Any]] = []
+    for block in blocks if isinstance(blocks, list) else []:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            clean.append({"type": "text", "text": block["text"]})
+        elif block.get("type") == "image":
+            clean.append({"type": "text", "text": "[Image attachment omitted; original image bytes were not imported.]"})
+        elif role == "assistant" and block.get("type") == "toolCall":
+            args = block.get("arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except (json.JSONDecodeError, RecursionError):
+                    args = {"raw_arguments": args}
+            clean.append({"type": "tool_use", "id": str(block.get("id") or ""), "name": str(block.get("name") or "tool"), "input": args if isinstance(args, dict) else {"value": args}})
+    if role == "toolResult":
+        text = _content_text(clean)
+        if message.get("isError"):
+            text = f"[Pi tool error]\n{text}"
+        return [{"role": "tool", "timestamp": when, "tool_call_id": str(message.get("toolCallId") or ""), "tool_name": str(message.get("toolName") or "tool"), "content": text}]
+    return [{"role": role, "timestamp": when, "content": clean}] if clean else []
+
+
+def _parse_pi(asset: Upload, byte_budget: int) -> tuple[list[Conversation], int]:
+    text = _text(asset)
+    rows = _json_lines(text)
+    if not rows or rows[0].get("type") != "session":
+        return [], 0
+    header = rows[0]
+    version = header.get("version", 1)
+    if type(version) is not int or version not in {1, 2, 3}:
+        raise ValueError("Unsupported Pi session version; expected 1, 2, or 3")
+    if len(rows) != sum(bool(line.strip()) for line in text.split("\n")):
+        raise ValueError("Pi session entries must be JSON objects")
+    if any(header.get(key) is not None and not isinstance(header[key], str) for key in ("id", "cwd", "parentSession")):
+        raise ValueError("Pi session identity and workspace fields must be strings")
+    session_id = str(header.get("id") or Path(asset.name).stem)
+    title = ""
+    entries: dict[str, dict[str, Any]] = {}
+    depths: dict[str, int] = {}
+    path_bytes: dict[str, int] = {}
+    parents: set[str] = set()
+    previous = None
+    omitted: dict[str, int] = {}
+    for index, raw in enumerate(rows[1:]):
+        entry = dict(raw)
+        if not isinstance(entry.get("type"), str):
+            raise ValueError("Pi entries must have a string type")
+        if entry["type"] == "message" and (not isinstance(entry.get("message"), dict) or not isinstance(entry["message"].get("role"), str)):
+            raise ValueError("Pi messages must have a string role")
+        if version == 1:
+            entry.update(id=f"legacy-{index}", parentId=previous)
+        entry_id, parent = entry.get("id"), entry.get("parentId")
+        if not isinstance(entry_id, str) or not entry_id or entry_id in entries:
+            raise ValueError("Pi session has missing or duplicate entry IDs")
+        if "parentId" not in entry or (parent is not None and (not isinstance(parent, str) or parent not in entries)):
+            raise ValueError("Pi session has a missing, cyclic, or out-of-order parent")
+        if entry.get("type") == "session":
+            raise ValueError("Choose separate Pi session files instead of concatenating them")
+        entries[entry_id] = entry
+        depths[entry_id] = depths[parent] + 1 if parent is not None else 1
+        path_bytes[entry_id] = len(json.dumps(entry, ensure_ascii=False).encode()) + (path_bytes[parent] if parent is not None else 0)
+        if parent is not None:
+            parents.add(parent)
+        previous = entry_id
+        if entry.get("type") == "session_info" and isinstance(entry.get("name"), str) and entry["name"].strip():
+            title = entry["name"].strip()
+        message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+        if entry.get("type") in {"compaction", "branch_summary", "context_edit", "custom", "custom_message"}:
+            kind = str(entry["type"])
+            omitted[kind] = omitted.get(kind, 0) + 1
+        elif entry.get("type") == "message" and (message.get("role") not in {"user", "assistant", "toolResult", "system", "bashExecution"} or message.get("excludeFromContext")):
+            omitted["excluded_messages"] = omitted.get("excluded_messages", 0) + 1
+
+    leaves = [key for key in entries if key not in parents]
+    expanded_bytes = sum(path_bytes[key] for key in leaves)
+    if len(leaves) > MAX_PI_BRANCHES or sum(depths[key] for key in leaves) > MAX_PI_EXPANDED_ENTRIES or expanded_bytes > MAX_TOTAL_BYTES:
+        raise ValueError("Pi session exceeds 100 branches, 100,000 expanded entries, or 256 MiB of branch data; fork smaller sessions in Pi first")
+    if expanded_bytes > byte_budget:
+        raise ValueError("Pi branches across this upload exceed 256 MiB; import fewer sessions at a time")
+    paths: list[tuple[str, tuple[str, ...], list[dict[str, Any]]]] = []
+    for leaf in leaves:
+        branch = []
+        cursor = leaf
+        while cursor is not None:
+            branch.append(entries[cursor])
+            cursor = entries[cursor]["parentId"]
+        ids: list[str] = []
+        messages: list[dict[str, Any]] = []
+        for entry in reversed(branch):
+            normalized = _pi_messages(entry)
+            if normalized:
+                ids.append(entry["id"])
+                messages.extend(normalized)
+        if ids:
+            paths.append((leaf, tuple(ids), messages))
+    # Metadata-only forks must not create duplicate or prefix-only chats.
+    retained: list[tuple[str, tuple[str, ...], list[dict[str, Any]]]] = []
+    for path in sorted(paths, key=lambda item: len(item[1]), reverse=True):
+        if not any(existing[1][:len(path[1])] == path[1] for existing in retained):
+            retained.append(path)
+    retained.sort(key=lambda item: leaves.index(item[0]))
+    result = []
+    for index, (leaf, _, messages) in enumerate(retained, 1):
+        events = _events_from_messages(messages)
+        base_title = title or next((event.text for event in events if event.kind == "user"), session_id)
+        branch_title = f"{_one_line(base_title, 64)} — branch {index}/{len(retained)}" if len(retained) > 1 else base_title
+        item = _conversation(
+            f"{session_id}:{leaf}", branch_title, events,
+            cwd=header.get("cwd"), session_id=session_id, session_version=version,
+            parent_session=header.get("parentSession"), leaf_entry_id=leaf,
+            branch_index=index, branch_count=len(retained), omitted_entries=omitted,
+        )
+        if item:
+            result.append(item)
+    return result, expanded_bytes
+
+
 def _sqlite(asset: Upload) -> tuple[sqlite3.Connection, str]:
     handle = tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False)
     try:
@@ -570,6 +734,33 @@ def _parse_hermes_db(asset: Upload) -> list[Conversation]:
         _close_sqlite(connection, path)
 
 
+def _count_hermes_kanban_cards(asset: Upload) -> int:
+    connection, path = _sqlite(asset)
+    try:
+        connection.execute("PRAGMA trusted_schema = OFF")
+        table = connection.execute("PRAGMA main.table_list('tasks')").fetchone()
+        if not table or table["type"] != "table":
+            return 0
+        columns = {row["name"] for row in connection.execute("PRAGMA main.table_xinfo('tasks')") if not row["hidden"]}
+        if not {"id", "title", "status", "created_at"} <= columns:
+            return 0
+        return connection.execute("SELECT COUNT(*) FROM main.tasks").fetchone()[0]
+    finally:
+        _close_sqlite(connection, path)
+
+
+def _hermes_board_title(directory: PurePosixPath, board: Upload | None) -> str:
+    title = directory.name if directory.name not in {"", "hermes", ".hermes"} else "Hermes Kanban"
+    if board and len(board.data) <= 65536:
+        try:
+            header = json.loads(_text(board))
+        except (ValueError, RecursionError):
+            header = None
+        if isinstance(header, dict) and isinstance(header.get("name"), str) and header["name"].strip():
+            title = header["name"]
+    return _one_line(_redact(title)[0], 96)
+
+
 def _parse_openclaw_db(asset: Upload) -> list[Conversation]:
     connection, path = _sqlite(asset)
     try:
@@ -608,6 +799,22 @@ def _parse_openclaw_db(asset: Upload) -> list[Conversation]:
 
 def _is_sqlite(asset: Upload) -> bool:
     return asset.data.startswith(b"SQLite format 3\x00")
+
+
+def _exclude_hermes_kanban_artifacts(files: list[Upload]) -> list[Upload]:
+    paths = {PurePosixPath(asset.name) for asset in files}
+    board_dirs = {
+        PurePosixPath(asset.name).parent for asset in files
+        if _is_sqlite(asset) and PurePosixPath(asset.name).name.lower() == "kanban.db"
+    }
+    # The default board keeps artifacts in kanban/. Named boards and exports keep them next to the DB.
+    roots = {directory / "kanban" for directory in board_dirs}
+    roots.update(
+        directory for directory in board_dirs
+        if directory / "board.json" in paths or directory.parent.parts[-2:] == ("kanban", "boards")
+    )
+    sidecar_dirs = {root / name for root in roots for name in ("attachments", "logs", "workspaces")}
+    return [asset for asset in files if sidecar_dirs.isdisjoint(PurePosixPath(asset.name).parents)]
 
 
 def _discover_assets(files: list[Upload], bundle: Bundle) -> None:
@@ -666,18 +873,36 @@ def _discover_projects(bundle: Bundle) -> None:
 
 
 def parse_bundle(source: str, uploads: Iterable[Upload]) -> Bundle:
-    if source not in {"openclaw", "hermes", "opencode", "claude", "codex"}:
-        raise ValueError("Choose one of the five supported source harnesses")
+    if source not in {"openclaw", "hermes", "opencode", "claude", "codex", "pi"}:
+        raise ValueError("Choose a supported source harness")
     files = expand_uploads(uploads)
     bundle = Bundle(source)
+    board_metadata = {}
+    if source == "hermes":
+        files = _exclude_hermes_kanban_artifacts(files)
+        board_metadata = {(asset.archive_index, PurePosixPath(asset.name).parent): asset for asset in files
+                          if PurePosixPath(asset.name).name == "board.json"}
     _discover_assets(files, bundle)
     seen: set[str] = set()
+    pi_expanded_bytes = 0
     for asset in files:
         lower = asset.name.lower()
         conversations: list[Conversation] = []
         try:
             if _is_sqlite(asset):
-                conversations = _parse_hermes_db(asset) if source == "hermes" else _parse_openclaw_db(asset) if source == "openclaw" else []
+                if source == "hermes":
+                    if PurePosixPath(lower).name == "kanban.db":
+                        cards = _count_hermes_kanban_cards(asset)
+                        if cards:
+                            directory = PurePosixPath(asset.name).parent
+                            metadata = board_metadata.get((asset.archive_index, directory))
+                            bundle.kanban_boards.append(KanbanBoard(
+                                _hermes_board_title(directory, metadata), cards, asset.data,
+                            ))
+                    else:
+                        conversations = _parse_hermes_db(asset)
+                elif source == "openclaw":
+                    conversations = _parse_openclaw_db(asset)
             elif source == "codex" and lower.endswith(".jsonl"):
                 conversations = _parse_codex(asset)
             elif source == "claude" and lower.endswith(".jsonl") and "/history.jsonl" not in f"/{lower}":
@@ -688,7 +913,14 @@ def parse_bundle(source: str, uploads: Iterable[Upload]) -> Bundle:
                 conversations = _parse_hermes_jsonl(asset)
             elif source == "openclaw" and lower.endswith(".jsonl"):
                 conversations = _parse_openclaw_jsonl(asset)
-        except (ValueError, sqlite3.DatabaseError) as exc:
+            elif source == "pi" and lower.endswith(".jsonl"):
+                conversations, expanded_bytes = _parse_pi(asset, MAX_TOTAL_BYTES - pi_expanded_bytes)
+                pi_expanded_bytes += expanded_bytes
+                if not conversations:
+                    bundle.warnings.append(f"{asset.name}: No supported Pi session messages were found")
+                if any(item.metadata.get("omitted_entries") for item in conversations):
+                    bundle.warnings.append(f"{asset.name}: Pi summaries, context edits, extension records, or context-excluded messages were omitted. Chats contain retained original public messages, not Pi's compacted or edited model context.")
+        except (ValueError, RecursionError, sqlite3.DatabaseError) as exc:
             bundle.warnings.append(f"{asset.name}: {exc}")
             continue
         for conversation in conversations:
@@ -700,6 +932,8 @@ def parse_bundle(source: str, uploads: Iterable[Upload]) -> Bundle:
     _discover_projects(bundle)
 
     for conversation in bundle.conversations:
+        conversation.title, count = _redact(conversation.title)
+        bundle.redactions += count
         for event in conversation.events:
             event.text, count = _redact(event.text)
             bundle.redactions += count
@@ -721,7 +955,7 @@ def parse_bundle(source: str, uploads: Iterable[Upload]) -> Bundle:
                 text, count = _redact(_text(asset))
                 bundle.redactions += count
                 asset.data = text.encode()
-    if not bundle.conversations and not bundle.knowledge and not bundle.skills:
+    if not bundle.conversations and not bundle.knowledge and not bundle.skills and not bundle.kanban_boards:
         bundle.warnings.append("No supported chats, memories, instructions, or skills were found in this upload")
     return bundle
 
@@ -842,7 +1076,7 @@ def build_a0_chat(conversation: Conversation, source: str) -> dict[str, Any]:
         "agent_profile": "default",
         "log": {"guid": str(uuid.uuid4()), "logs": logs, "progress": "", "progress_no": 0},
         "data": {
-            "_migrate_agents": {
+            "migrate_agents": {
                 "format_version": 1,
                 "source": source,
                 "source_id": conversation.source_id,
@@ -860,6 +1094,11 @@ def preview(bundle: Bundle) -> dict[str, Any]:
         "ok": True,
         "source": bundle.source,
         "summary": bundle.summary(),
+        "kanban": {
+            "boards": len(bundle.kanban_boards),
+            "cards": sum(board.cards for board in bundle.kanban_boards),
+            "titles": [board.title for board in bundle.kanban_boards],
+        } if bundle.kanban_boards else None,
         "chats": [
             {
                 "id": item.source_id,

@@ -41,8 +41,13 @@
 - `WsHandler` defines `process(...)`.
 - `WsHandler` defines `requires_auth(...)`.
 - `WsHandler` defines `requires_csrf(...)`.
-- `WsHandler` defines `requires_api_key(...)`.
+- `WsHandler` defines `requires_api_key(...)`; only a string key is compared with the MCP token, in constant time.
 - `WsHandler` defines `requires_loopback(...)`.
+- `WsHandler.emit_to(..., max_payload_bytes=...)` delegates optional serialized-size enforcement to `WsManager` so protocol handlers can apply negotiated peer ceilings without duplicating envelope logic.
+- The namespace wildcard dispatcher sends manager-produced handler responses
+  through `WsManager.constrain_ack_response(...)` after security results are
+  merged, so acknowledgements obey the same negotiated per-peer ceiling as
+  ordinary emitted events.
 - Observed side-effect areas: filesystem reads, filesystem deletion, network calls, WebSocket state, plugin state, settings/state persistence, secret handling.
 - Imported dependency areas include: `abc`, `dataclasses`, `flask`, `helpers`, `helpers.errors`, `helpers.network`, `helpers.print_style`, `os`, `pathlib`, `socketio`, `threading`, `typing`, `urllib.parse`, `uuid`.
 

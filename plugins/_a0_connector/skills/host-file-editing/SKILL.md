@@ -1,13 +1,13 @@
 ---
 name: host-file-editing
-description: Guide safe use of text_editor_remote for reading, writing, and patching files on the connected A0 CLI host. Use when the user asks to inspect or edit files on their computer, local files, CLI host files, or files that are explicitly not Docker/server files.
+description: Guide safe use of the text_editor tool for reading, writing, and patching files on the connected A0 CLI host. Use when the user asks to inspect or edit files on their computer, local files, CLI host files, or files that are explicitly not Docker/server files.
 ---
 
 # Host File Editing
 
 ## Boundary
 
-Use `text_editor_remote` only for file work on the machine where A0 CLI is running. These paths and files belong to the CLI host, not the Agent Zero server or Docker container.
+Use `destination: host` with `text_editor` for file work on the machine where A0 CLI is running. These paths and files belong to the CLI host, not the Agent Zero server or Docker container.
 
 If the task belongs inside Agent Zero's own runtime, use the normal server-side file tools instead.
 
@@ -24,6 +24,11 @@ If the task belongs inside Agent Zero's own runtime, use the normal server-side 
 - Use `patch_text` for context-anchored edits, especially after inserts/deletes or when line numbers may have shifted.
 - Use `patch` with `edits` only for small line-range edits based on the latest remote read.
 - If freshness-aware line patching rejects an edit as stale, reread the file and retry with updated ranges.
+- Treat reads as bounded text previews (2,000 lines / 256 KiB). Follow
+  `next_line` for another small slice; use the authenticated HTTP transfer path
+  for complete large files and binary data.
+- Keep each write or patch payload within 256 KiB. Do not split a binary file
+  into text-editor calls.
 
 ## Patch Text Rules
 
@@ -40,3 +45,6 @@ If the task belongs inside Agent Zero's own runtime, use the normal server-side 
 - If no CLI is connected, ask the user to connect A0 CLI to this Agent Zero instance.
 - If writes are blocked, tell the user to switch local file access to Read&Write with F3.
 - If a request times out or the CLI disconnects, summarize the failure and wait for reconnection.
+- If the tool rejects binary or oversized content, use the CLI/Core HTTP
+  upload/download path when the workflow exposes it; otherwise ask the user to
+  attach or upload the file through A0 CLI.

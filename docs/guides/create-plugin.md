@@ -45,8 +45,8 @@ Keep it minimal and frontend-only:
 - no network calls.
 
 If the plugin already exists, improve it instead of creating a duplicate.
-When finished, run the a0-review-plugin skill on unread_dot and summarize
-PASS/WARN/FAIL. Do not run CodeRabbit.
+When finished, use a0-create-plugin references/review.md on unread_dot and
+summarize PASS/WARN/FAIL. Do not run CodeRabbit.
 ```
 
 The important part is not the exact wording. The important part is giving Agent
@@ -84,6 +84,13 @@ per_project_config: false
 per_agent_config: false
 ```
 
+If the plugin depends on particular Agent Zero releases, declare them with a
+quoted `a0_version`, for example `a0_version: ">=3.0,<4.0"`. It accepts exact
+versions, ranges, wildcards and lists of alternatives; see the
+[version requirement specification](../developer/plugins.md#agent-zero-version-requirements).
+Plugin Hub shows the requirement and warns before installing on an incompatible
+A0 version, with an option to continue for custom forks.
+
 The two Web UI extension files are the little doorways into the running
 interface:
 
@@ -119,10 +126,11 @@ every other chat.
 
 ## Review It
 
-Run the plugin review skill before treating the plugin as done:
+Use the authoring skill's review reference before treating the plugin as done:
 
 ```text
-Use the a0-review-plugin skill to review /a0/usr/plugins/unread_dot.
+Load a0-create-plugin and read references/review.md.
+Review /a0/usr/plugins/unread_dot.
 Report PASS/WARN/FAIL by phase.
 ```
 
@@ -148,8 +156,10 @@ Once the small version works, change only one thing at a time:
 - show a different status for running chats and finished chats;
 - turn the plugin into a publishable project with a `LICENSE`, screenshots, and a clearer README.
 
-Small plugins are good teachers. You can see the whole machine turning without
-standing inside the engine.
+If your plugin adds a workflow for the agent, start with a skill. When it needs
+its own callable, declare it in `SKILL.md` so it becomes available on demand.
+When migrating an existing tool, keep its backend in the plugin and remove
+the standalone tool file. See the [authoring pattern for skill callables](../../skills/a0-create-plugin/references/implementation.md#agent-facing-capabilities).
 
 ## Related
 

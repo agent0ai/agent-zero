@@ -1,12 +1,13 @@
 import { createStore } from "/js/AlpineStore.js";
 import { callJsonApi } from "/js/api.js";
 import { showConfirmDialog } from "/js/confirmDialog.js";
+import { store as notificationStore, toastFrontendNotice } from "/components/notifications/notification-store.js";
 
+const EXTENSIONS_ROOT = "/a0/usr/_browser/extensions";
 const BROWSER_EXTENSIONS_API = "/plugins/_browser/extensions";
+const BROWSER_SETUP_API = "/plugins/_browser/host_browser_setup";
 const BROWSER_STATUS_API = "/plugins/_browser/status";
 const RUNTIME_BACKENDS = new Set(["container", "host_required"]);
-const BROWSER_TAB_SCOPES = new Set(["per_context", "shared"]);
-const HOST_PRIVACY_POLICIES = new Set(["enforce_local", "warn", "allow"]);
 const HOST_PROFILE_MODES = new Set(["existing", "agent"]);
 const DEFAULT_MAX_OPEN_TABS = 32;
 const MIN_MAX_OPEN_TABS = 1;
@@ -32,20 +33,17 @@ function normalizePathList(value) {
 function ensureConfig(config) {
   if (!config || typeof config !== "object") return null;
   config.extension_paths = normalizePathList(config.extension_paths);
-  config.default_homepage = String(config.default_homepage || "about:blank").trim() || "about:blank";
   config.autofocus_active_page = normalizeBoolean(config.autofocus_active_page, true);
-  config.browser_tab_scope = normalizeChoice(config.browser_tab_scope, BROWSER_TAB_SCOPES, "per_context");
+  config.annotation_screenshots = normalizeBoolean(config.annotation_screenshots, false);
   config.max_open_tabs = normalizeInt(config.max_open_tabs, DEFAULT_MAX_OPEN_TABS, MIN_MAX_OPEN_TABS, HARD_MAX_OPEN_TABS);
+  config.evaluate_timeout_seconds ??= 30;
   config.runtime_backend = normalizeRuntimeBackend(config.runtime_backend);
   config.proxy_server = String(config.proxy_server || "").trim();
   config.proxy_bypass = String(config.proxy_bypass || "").trim();
   config.proxy_username = String(config.proxy_username || "");
   config.proxy_password = String(config.proxy_password || "");
-  config.host_browser_privacy_policy = normalizeChoice(
-    config.host_browser_privacy_policy,
-    HOST_PRIVACY_POLICIES,
-    "allow",
-  );
+  config.keyboard_layout = normalizeXkbToken(config.keyboard_layout);
+  config.keyboard_variant = normalizeXkbToken(config.keyboard_variant);
   config.host_browser_profile_mode = normalizeChoice(
     config.host_browser_profile_mode,
     HOST_PROFILE_MODES,
@@ -66,6 +64,14 @@ function normalizeInt(value, fallback, minimum, maximum) {
   const number = Number.parseInt(value, 10);
   if (!Number.isFinite(number)) return fallback;
   return Math.max(minimum, Math.min(maximum, number));
+}
+
+function normalizeXkbToken(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 32);
 }
 
 function normalizeRuntimeBackend(value) {
@@ -127,6 +133,7 @@ function hostBrowserFamilyLabel(value) {
     "edge-dev": "Edge Dev",
     brave: "Brave",
     opera: "Opera",
+    safari: "Safari",
     vivaldi: "Vivaldi",
   };
   const label = labels[base] || "Host browser";
@@ -148,12 +155,15 @@ export const store = createStore("browserConfig", {
   config: null,
   extensionsList: [],
   extensionsLoading: false,
-  extensionsError: "",
-  extensionsMessage: "",
+  extensionInstallUrl: "",
+  extensionActionLoading: false,
+  extensionsRoot: "",
   extensionDeleteLoadingPath: "",
   hostBrowserStatus: null,
   hostBrowserStatusLoading: false,
+  hostBrowserStatusRefreshing: false,
   hostBrowserStatusRefreshTimer: null,
+  hostBrowserSetupOpening: "",
   hostBrowserCustomEndpoint: "",
   hostBrowserCustomMode: false,
 
@@ -167,11 +177,12 @@ export const store = createStore("browserConfig", {
     this.stopHostBrowserStatusRefresh();
     this.config = null;
     this.extensionsList = [];
-    this.extensionsError = "";
-    this.extensionsMessage = "";
+    this.extensionInstallUrl = "";
     this.extensionDeleteLoadingPath = "";
     this.hostBrowserStatus = null;
     this.hostBrowserStatusLoading = false;
+    this.hostBrowserStatusRefreshing = false;
+    this.hostBrowserSetupOpening = "";
     this.hostBrowserCustomEndpoint = "";
     this.hostBrowserCustomMode = false;
   },
@@ -210,15 +221,6 @@ export const store = createStore("browserConfig", {
     return this.config?.autofocus_active_page === false ? "Off" : "On";
   },
 
-  setBrowserTabScope(value) {
-    const safeConfig = ensureConfig(this.config);
-    if (!safeConfig) return;
-    safeConfig.browser_tab_scope = normalizeChoice(value, BROWSER_TAB_SCOPES, "per_context");
-  },
-
-  browserTabScopeLabel() {
-    return this.config?.browser_tab_scope === "shared" ? "Shared" : "Per chat";
-  },
 
   normalizeMaxOpenTabs() {
     const safeConfig = ensureConfig(this.config);
@@ -237,36 +239,28 @@ export const store = createStore("browserConfig", {
     return "Docker Browser";
   },
 
-  privacyPolicyLabel() {
-    const value = this.config?.host_browser_privacy_policy || "allow";
-    if (value === "warn") return "Warn When Using Cloud";
-    if (value === "allow") return "Allow";
-    return "Local Models Only";
-  },
-
   hostBrowserOptions() {
     const connectors = Array.isArray(this.hostBrowserStatus?.connectors)
       ? this.hostBrowserStatus.connectors
       : [];
-    const options = [{ value: "", label: "Automatic (A0 CLI chooses)" }];
+    const options = [{ value: "", label: "Automatic (first available)" }];
     const seen = new Set([""]);
     for (const connector of connectors) {
       const advertised = Array.isArray(connector?.available_browsers)
         ? connector.available_browsers
         : [];
       for (const browser of advertised) {
-        const value = normalizeCustomHostBrowserEndpoint(browser?.cdp_endpoint || browser?.id);
+        const endpoint = normalizeCustomHostBrowserEndpoint(browser?.cdp_endpoint);
+        const browserId = normalizeHostBrowserSelection(browser?.id);
+        const family = normalizeHostBrowserSelection(browser?.family);
+        const value = endpoint
+          ? browserId || endpoint
+          : family === "safari" ? browserId : "";
         if (!value || seen.has(value)) continue;
         seen.add(value);
         const label = browser?.label || hostBrowserFamilyLabel(browser?.family || value);
         const status = browser?.status ? ` - ${hostBrowserStatusLabel(browser.status)}` : "";
         options.push({ value, label: `${label}${status}` });
-      }
-      const fallbackValue = normalizeCustomHostBrowserEndpoint(connector?.cdp_endpoint || connector?.browser_id);
-      if (fallbackValue && !seen.has(fallbackValue)) {
-        seen.add(fallbackValue);
-        const label = connector?.browser_label || hostBrowserFamilyLabel(connector?.browser_family || fallbackValue);
-        options.push({ value: fallbackValue, label });
       }
     }
     const selected = normalizeHostBrowserSelection(this.config?.host_browser_selection);
@@ -333,8 +327,13 @@ export const store = createStore("browserConfig", {
   },
 
   async loadHostBrowserStatus() {
-    if (this.hostBrowserStatusLoading) return;
-    this.hostBrowserStatusLoading = true;
+    if (this.hostBrowserStatusLoading || this.hostBrowserStatusRefreshing) return;
+    const initial = !this.hostBrowserStatus;
+    if (initial) {
+      this.hostBrowserStatusLoading = true;
+    } else {
+      this.hostBrowserStatusRefreshing = true;
+    }
     try {
       const response = await callJsonApi(BROWSER_STATUS_API, {});
       this.hostBrowserStatus = response?.host_browser || { connectors: [] };
@@ -342,7 +341,57 @@ export const store = createStore("browserConfig", {
       this.hostBrowserStatus = { connectors: [] };
     } finally {
       this.hostBrowserStatusLoading = false;
+      this.hostBrowserStatusRefreshing = false;
     }
+  },
+
+  async openHostBrowserSetup(browserFamily) {
+    if (this.hostBrowserSetupOpening) return;
+    const family = String(browserFamily || "").trim().toLowerCase();
+    if (!["chrome", "opera", "edge"].includes(family)) return;
+    this.hostBrowserSetupOpening = family;
+    try {
+      await callJsonApi(BROWSER_SETUP_API, { browser_family: family });
+      const label = family === "edge" ? "Edge" : `${family[0].toUpperCase()}${family.slice(1)}`;
+      notificationStore.addFrontendToastOnly(
+        "success",
+        `${label} remote-debugging setup opened on the connected host.`,
+        "",
+        4,
+      );
+    } catch (error) {
+      console.error("Failed to open host browser setup:", error);
+      toastFrontendNotice(
+        "error",
+        "Connect Launcher or A0 CLI and select an installed host browser.",
+        "Could not open browser setup",
+        { frontendOnly: true, displayTime: 7 },
+      );
+    } finally {
+      this.hostBrowserSetupOpening = "";
+    }
+  },
+
+  hostBrowserSetupAvailable(browserFamily) {
+    const family = String(browserFamily || "").trim().toLowerCase();
+    const connectors = Array.isArray(this.hostBrowserStatus?.connectors)
+      ? this.hostBrowserStatus.connectors
+      : [];
+    return connectors.some((connector) => {
+      if (!Array.isArray(connector?.features) || !connector.features.includes("open_remote_debugging")) {
+        return false;
+      }
+      const browsers = Array.isArray(connector?.available_browsers)
+        ? connector.available_browsers
+        : [];
+      return browsers.some((browser) => {
+        const available = String(browser?.family || browser?.browser_family || "")
+          .trim()
+          .toLowerCase()
+          .replace(/-(?:a0|cdp)$/, "");
+        return available === family || (family === "edge" && available === "edge-dev");
+      });
+    });
   },
 
   hostBrowserConnectorLabel() {
@@ -355,18 +404,18 @@ export const store = createStore("browserConfig", {
       return `${hostBrowserFamilyLabel(active.browser_family)}${profile}: ${hostBrowserStatusLabel(active.status)}`;
     }
     const preparable = connectors.find((item) => item?.can_prepare || item?.supported);
-    if (preparable) return "A0 CLI connected - browser will open on first use";
-    if (connectors.length) return "A0 CLI connected - host browser unavailable";
-    return "Connect A0 CLI to use a host browser";
+    if (preparable) return "Host connected - browser will open on first use";
+    if (connectors.length) return "Host connected - host browser unavailable";
+    return "Connect through Launcher or A0 CLI to use a host browser";
   },
 
   browserRuntimeStatusLabel() {
     if (this.config?.runtime_backend !== "host_required") {
-      return "Docker browser runs inside Agent Zero; A0 CLI host-browser status does not affect it.";
+      return "Docker browser runs inside Agent Zero; host-browser connection status does not affect it.";
     }
     const label = this.hostBrowserConnectorLabel();
-    if (label.startsWith("Connect A0 CLI") || label.includes("unavailable")) {
-      return `${label}. Switch Browser location to Internal Docker browser to browse without A0 CLI.`;
+    if (label.startsWith("Connect through Launcher") || label.includes("unavailable")) {
+      return `${label}. Switch Browser location to Internal Docker browser to browse without a host connection.`;
     }
     return label;
   },
@@ -392,7 +441,6 @@ export const store = createStore("browserConfig", {
   async loadExtensionsList() {
     if (this.extensionsLoading) return;
     this.extensionsLoading = true;
-    this.extensionsError = "";
     try {
       const response = await callJsonApi(BROWSER_EXTENSIONS_API, { action: "list" });
       if (!response?.ok) {
@@ -401,17 +449,15 @@ export const store = createStore("browserConfig", {
       this.applyExtensionPayload(response);
     } catch (error) {
       this.extensionsList = [];
-      this.extensionsError = error instanceof Error ? error.message : String(error);
+      notificationStore.addFrontendToastOnly("error", error instanceof Error ? error.message : String(error));
     } finally {
       this.extensionsLoading = false;
     }
   },
 
   applyExtensionPayload(response = {}) {
+    this.extensionsRoot = response.root || EXTENSIONS_ROOT;
     this.extensionsList = Array.isArray(response.extensions) ? response.extensions : [];
-    if (Array.isArray(response.extension_paths) && this.config) {
-      this.config.extension_paths = normalizePathList(response.extension_paths);
-    }
   },
 
   extensionEnabled(extension) {
@@ -434,6 +480,70 @@ export const store = createStore("browserConfig", {
     safeConfig.extension_paths = paths;
   },
 
+  createExtensionWithAgent(context) {
+    this.prefillExtensionPrompt(context,
+      [
+        "Load browser-automation and read references/browser-extension-control.md to create a new Chrome extension for Agent Zero's Browser.",
+        "Start by asking me for the extension name, purpose, target websites, and required permissions.",
+        `Create it under ${this.extensionsRoot || EXTENSIONS_ROOT}/<extension-slug> and keep permissions minimal.`,
+      ].join("\n")
+    );
+  },
+
+  askAgentInstallExtension(context) {
+    const url = String(this.extensionInstallUrl || "").trim();
+    const prompt = url
+      ? [
+          "Load browser-automation and read references/browser-extension-control.md to review and optionally install this Chrome Web Store extension.",
+          `Chrome Web Store URL or id: ${url}`,
+          "Explain the permissions and any sandbox risk before enabling it.",
+        ].join("\n")
+      : [
+          "Load browser-automation and read references/browser-extension-control.md to help me review and install a Chrome Web Store extension.",
+          "Ask me for the Chrome Web Store URL or extension id first.",
+          "Explain the permissions and any sandbox risk before enabling it.",
+        ].join("\n");
+    this.prefillExtensionPrompt(context, prompt);
+  },
+
+  async installExtensionFromUrl() {
+    if (this.extensionActionLoading) return;
+    const url = String(this.extensionInstallUrl || "").trim();
+    if (!url) {
+      notificationStore.addFrontendToastOnly("info", "Paste a Chrome Web Store URL or extension id first.");
+      return;
+    }
+
+    this.extensionActionLoading = true;
+    notificationStore.addFrontendToastOnly("info", "Installing extension… Large packages may take a few minutes.");
+    try {
+      const response = await callJsonApi("/plugins/_browser/extensions", {
+        action: "install_web_store",
+        url,
+      });
+      if (!response?.ok) {
+        throw new Error(response?.error || "Install failed.");
+      }
+      this.applyExtensionPayload(response);
+      this.setExtensionEnabled(response.path, true);
+      this.extensionInstallUrl = "";
+      notificationStore.addFrontendToastOnly("success", `Installed ${response.name || response.id}.`);
+    } catch (error) {
+      notificationStore.addFrontendToastOnly("error", error instanceof Error ? error.message : String(error));
+    } finally {
+      this.extensionActionLoading = false;
+    }
+  },
+
+  async prefillExtensionPrompt(context, prompt) {
+    if (context?.confirmDiscardUnsavedChanges && !context.confirmDiscardUnsavedChanges()) return;
+    const { store: chat } = await import("/components/chat/input/input-store.js");
+    await globalThis.closeModal?.();
+    chat.message = prompt;
+    chat.adjustTextareaHeight?.();
+    chat.focus?.();
+  },
+
   extensionCanDelete(extension) {
     return Boolean(extension?.can_delete);
   },
@@ -447,10 +557,11 @@ export const store = createStore("browserConfig", {
   async deleteExtension(extension) {
     const path = String(extension?.path || "").trim();
     if (!path) return;
-    this.extensionsError = "";
-    this.extensionsMessage = "";
     if (!this.extensionCanDelete(extension)) {
-      this.extensionsError = "Only Browser-managed extensions can be deleted.";
+      toastFrontendNotice("error", "Only Browser-managed extensions can be deleted.", "", {
+        frontendOnly: true,
+        displayTime: 5,
+      });
       return;
     }
     const name = String(extension?.name || "this extension").trim();
@@ -473,9 +584,10 @@ export const store = createStore("browserConfig", {
         throw new Error(response?.error || "Could not delete extension.");
       }
       this.applyExtensionPayload(response);
-      this.extensionsMessage = `Deleted ${response.name || name}.`;
+      this.setExtensionEnabled(path, false);
+      notificationStore.addFrontendToastOnly("success", `Deleted ${response.name || name}.`);
     } catch (error) {
-      this.extensionsError = error instanceof Error ? error.message : String(error);
+      notificationStore.addFrontendToastOnly("error", error instanceof Error ? error.message : String(error));
     } finally {
       this.extensionDeleteLoadingPath = "";
     }

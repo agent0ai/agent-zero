@@ -2,6 +2,7 @@ import asyncio
 import concurrent.futures
 import json
 import re
+import subprocess
 import sys
 import threading
 import zipfile
@@ -15,6 +16,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+# Import real modules first so setdefault stubs below never shadow them for later collectors.
+import agent
+import helpers.tool
+import helpers.ws
+import helpers.ws_manager
+import plugins._model_config.helpers.model_config
+
 
 class _TestAgentContext:
     @staticmethod
@@ -22,9 +30,27 @@ class _TestAgentContext:
         return None
 
 
+class _TestAgent:
+    pass
+
+
+class _TestAgentConfig:
+    pass
+
+
+class _TestAgentContextType:
+    BACKGROUND = "background"
+    USER = SimpleNamespace(value="user")
+
+
 class _TestResponse(SimpleNamespace):
-    def __init__(self, message="", break_loop=False, **kwargs):
-        super().__init__(message=message, break_loop=break_loop, **kwargs)
+    def __init__(self, message="", break_loop=False, additional=None, **kwargs):
+        super().__init__(
+            message=message,
+            break_loop=break_loop,
+            additional=additional,
+            **kwargs,
+        )
 
 
 class _TestTool:
@@ -45,6 +71,15 @@ class _TestTool:
         self.message = message
         self.loop_data = loop_data
 
+    async def after_execution(self, response, **kwargs):
+        self.agent.hist_add_tool_result(
+            self.name,
+            response.message.strip(),
+            id=self.log.id,
+            **(response.additional or {}),
+        )
+        self.log.update(content=response.message.strip())
+
 
 class _TestWsHandler:
     def __init__(self, *args, **kwargs):
@@ -52,6 +87,11 @@ class _TestWsHandler:
 
     async def emit_to(self, sid, event, data, correlation_id=None):
         self.emitted.append((sid, event, data, correlation_id))
+
+
+class _TestWsManager:
+    async def emit_to(self, *args, **kwargs):
+        pass
 
 
 class _TestWsResult(dict):
@@ -67,14 +107,28 @@ class _TestWsResult(dict):
         )
 
 
-sys.modules.setdefault("agent", SimpleNamespace(AgentContext=_TestAgentContext))
+sys.modules.setdefault(
+    "agent",
+    SimpleNamespace(
+        Agent=_TestAgent,
+        AgentConfig=_TestAgentConfig,
+        AgentContext=_TestAgentContext,
+        AgentContextType=_TestAgentContextType,
+    ),
+)
 sys.modules.setdefault("helpers.tool", SimpleNamespace(Response=_TestResponse, Tool=_TestTool))
 sys.modules.setdefault("helpers.ws", SimpleNamespace(WsHandler=_TestWsHandler))
-sys.modules.setdefault("helpers.ws_manager", SimpleNamespace(WsResult=_TestWsResult))
+sys.modules.setdefault("helpers.ws_manager", SimpleNamespace(
+    WsResult=_TestWsResult,
+    WsPayloadTooLargeError=ValueError,
+    get_shared_ws_manager=lambda: _TestWsManager(),
+))
 _model_config_stub = ModuleType("plugins._model_config.helpers.model_config")
 _model_config_stub.get_presets = lambda: []
 _model_config_stub.get_preset_by_name = lambda name: None
 _model_config_stub.get_chat_model_config = lambda agent=None: {}
+_model_config_stub.get_vision_model_config = lambda agent=None: {}
+_model_config_stub.build_vision_model = lambda agent=None: None
 sys.modules.setdefault("plugins._model_config.helpers.model_config", _model_config_stub)
 
 
@@ -82,7 +136,8 @@ sys.modules.setdefault("plugins._model_config.helpers.model_config", _model_conf
 def anyio_backend():
     return "asyncio"
 
-from helpers import ephemeral_images
+from browser_fixtures import native_page
+from helpers import ephemeral_images, virtual_desktop
 from helpers.errors import RepairableException
 from plugins._browser.helpers.config import (
     build_browser_launch_config,
@@ -101,21 +156,14 @@ from plugins._browser.helpers.extension_manager import (
     uninstall_browser_extension,
 )
 import plugins._browser.helpers.extension_manager as browser_extension_manager_module
-from plugins._browser.helpers.runtime import (
-    BrowserPage,
-    _BrowserRuntimeCore,
-    _BrowserScreencast,
-    list_runtime_sessions,
-    normalize_url,
-)
+from plugins._browser.sandbox.runtime import BrowserPage, _BrowserRuntimeCore, _BrowserScreencast
+from plugins._browser.helpers.sandbox import BrowserConnection, upload_request
+from plugins._browser.helpers.url import normalize_url
 import plugins._browser.helpers.runtime as browser_runtime_module
-from plugins._browser.helpers.playwright import (
-    get_playwright_binary,
-    get_playwright_cache_dir,
-)
-import plugins._browser.helpers.playwright as browser_playwright_module
+from plugins._browser.sandbox.display import BrowserInteractiveView
+import plugins._browser.sandbox.display as browser_interactive_view_module
 import plugins._browser.hooks as browser_hooks_module
-import plugins._browser.tools.browser as browser_tool_module
+import plugins._browser.helpers.browser_handler as browser_tool_module
 import plugins._browser.api.ws_browser as ws_browser_module
 
 
@@ -158,18 +206,66 @@ def test_browser_config_normalizes_extension_paths(tmp_path):
         "extension_paths": [str(extension_dir)],
         "default_homepage": "about:blank",
         "autofocus_active_page": True,
-        "browser_tab_scope": "per_context",
+        "annotation_screenshots": False,
         "max_open_tabs": 32,
+        "evaluate_timeout_seconds": 30.0,
         "runtime_backend": "container",
-        "host_browser_privacy_policy": "allow",
         "host_browser_profile_mode": "existing",
         "host_browser_selection": "",
         "proxy_server": "",
         "proxy_bypass": "",
         "proxy_username": "",
         "proxy_password": "",
+        "keyboard_layout": "",
+        "keyboard_variant": "",
         "model_preset": "",
     }
+
+
+def test_browser_config_normalizes_keyboard_layout():
+    config = normalize_browser_config(
+        {
+            "keyboard_layout": "  DE  ",
+            "keyboard_variant": "  Mac  ",
+        }
+    )
+
+    assert config["keyboard_layout"] == "de"
+    assert config["keyboard_variant"] == "mac"
+
+    cleared = normalize_browser_config(
+        {
+            "keyboard_layout": "",
+            "keyboard_variant": "mac",
+        }
+    )
+
+    assert cleared["keyboard_layout"] == ""
+    assert cleared["keyboard_variant"] == ""
+
+    unsafe = normalize_browser_config(
+        {
+            "keyboard_layout": "de; rm -rf /",
+            "keyboard_variant": "mac & echo pwned",
+        }
+    )
+
+    for token in (unsafe["keyboard_layout"], unsafe["keyboard_variant"]):
+        assert token == token.lower()
+        for forbidden in (" ", ";", "&", "|", "$", "`", "'", '"'):
+            assert forbidden not in token
+
+
+def test_browser_keyboard_layout_restarts_runtime():
+    from plugins._browser.helpers.config import browser_runtime_config
+
+    base = browser_runtime_config({"keyboard_layout": "de", "keyboard_variant": "mac"})
+
+    assert base["keyboard_layout"] == "de"
+    assert base["keyboard_variant"] == "mac"
+
+    changed = browser_runtime_config({"keyboard_layout": "us", "keyboard_variant": "mac"})
+    assert changed != base
 
 
 def test_browser_config_normalizes_model_preset():
@@ -177,7 +273,7 @@ def test_browser_config_normalizes_model_preset():
     assert "model" not in normalize_browser_config({"model": "main"})
 
 
-def test_browser_config_normalizes_host_backend_and_privacy_policy():
+def test_browser_config_drops_retired_host_policy_and_preserves_routing():
     config = normalize_browser_config(
         {
             "runtime_backend": "host-required",
@@ -187,7 +283,7 @@ def test_browser_config_normalizes_host_backend_and_privacy_policy():
     )
 
     assert config["runtime_backend"] == "host_required"
-    assert config["host_browser_privacy_policy"] == "warn"
+    assert "host_browser_privacy_policy" not in config
     assert config["host_browser_profile_mode"] == "agent"
 
 
@@ -219,6 +315,9 @@ def test_browser_config_normalizes_host_browser_selection():
         normalize_browser_config({"host_browser_choice": "chrome"})["host_browser_selection"]
         == "chrome"
     )
+    assert normalize_browser_config({"host_browser_selection": " Safari:Default "})[
+        "host_browser_selection"
+    ] == "safari:default"
     assert (
         normalize_browser_config({"host_browser_selection": "ws://127.0.0.1:9222/devtools/Browser/AbC?token=XyZ"})[
             "host_browser_selection"
@@ -237,18 +336,77 @@ def test_browser_config_normalizes_host_browser_selection():
     )
 
 
+def test_browser_config_store_lists_supported_host_targets_and_preserves_custom_endpoint():
+    path = PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-config-store.js"
+    source = path.read_text(encoding="utf-8")
+    source = re.sub(r"^import .*;\n", "", source, flags=re.M)
+    source = source.replace("export const store = createStore", "const store = createStore")
+    endpoint = "ws://localhost:9222/devtools/browser/old-guid"
+    browser_status = {
+        "connectors": [
+            {
+                "browser_id": "chrome-cdp",
+                "cdp_endpoint": endpoint,
+                "features": ["open_remote_debugging"],
+                "available_browsers": [
+                    {
+                        "id": "chrome-cdp",
+                        "family": "chrome-cdp",
+                        "label": "Chrome (allowed)",
+                        "cdp_endpoint": endpoint,
+                    },
+                    {
+                        "id": "chrome:default",
+                        "family": "chrome",
+                        "label": "Chrome profile",
+                        "cdp_endpoint": "",
+                    },
+                    {
+                        "id": "safari:default",
+                        "family": "safari",
+                        "label": "Safari - Automation window",
+                        "cdp_endpoint": "",
+                        "status": "ready",
+                    },
+                ],
+            }
+        ]
+    }
+    script = (
+        "const browserStatus = "
+        + json.dumps(browser_status)
+        + ";\n"
+        + "const createStore = (_name, value) => value;\n"
+        + "const callJsonApi = async () => ({ host_browser: browserStatus });\n"
+        + "const showConfirmDialog = async () => false;\n"
+        + source
+        + f"\nstore.config = ensureConfig({{ host_browser_selection: {json.dumps(endpoint)} }});\n"
+        + "await store.loadHostBrowserStatus();\n"
+        + f"if (store.config.host_browser_selection !== {json.dumps(endpoint)}) throw new Error('custom endpoint changed');\n"
+        + "const values = store.hostBrowserOptions().map((option) => option.value);\n"
+        + "if (!values.includes('chrome-cdp')) throw new Error('stable browser id is missing');\n"
+        + "if (!values.includes('safari:default')) throw new Error('Safari WebDriver id is missing');\n"
+        + f"if (values.includes({json.dumps(endpoint)})) throw new Error('volatile endpoint was advertised');\n"
+        + "if (values.includes('chrome:default')) throw new Error('local profiles leaked into the dropdown');\n"
+        + "if (!store.hostBrowserSetupAvailable('chrome')) throw new Error('installed Chrome setup is hidden');\n"
+        + "if (store.hostBrowserSetupAvailable('opera')) throw new Error('missing Opera setup is visible');\n"
+        + "if (store.hostBrowserSetupAvailable('edge')) throw new Error('missing Edge setup is visible');\n"
+        + "browserStatus.connectors[0].available_browsers.push({ family: 'edge-dev-a0' });\n"
+        + "if (!store.hostBrowserSetupAvailable('edge')) throw new Error('installed Edge Dev setup is hidden');\n"
+        + "store.config.extension_paths = ['/scoped/extension'];\n"
+        + "store.applyExtensionPayload({ extension_paths: ['/global/extension'], extensions: [] });\n"
+        + "if (store.config.extension_paths[0] !== '/scoped/extension') throw new Error('refresh replaced scoped or unsaved extensions');\n"
+
+    )
+
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
+
+
 def test_browser_config_normalizes_max_open_tabs():
     assert normalize_browser_config({"max_open_tabs": "12"})["max_open_tabs"] == 12
     assert normalize_browser_config({"max_open_tabs": "0"})["max_open_tabs"] == 1
     assert normalize_browser_config({"max_open_tabs": "200"})["max_open_tabs"] == 50
     assert normalize_browser_config({"max_open_tabs": "oops"})["max_open_tabs"] == 32
-
-
-def test_browser_config_normalizes_tab_scope():
-    assert normalize_browser_config({})["browser_tab_scope"] == "per_context"
-    assert normalize_browser_config({"browser_tab_scope": "shared"})["browser_tab_scope"] == "shared"
-    assert normalize_browser_config({"browser_tab_scope": "per-context"})["browser_tab_scope"] == "per_context"
-    assert normalize_browser_config({"browser_tab_scope": "everything"})["browser_tab_scope"] == "per_context"
 
 
 def test_browser_model_selection_uses_presets(monkeypatch):
@@ -292,6 +450,47 @@ def test_browser_model_selection_falls_back_to_main_for_missing_preset(monkeypat
     assert selection["config"] == {"provider": "openrouter", "name": "main/model"}
 
 
+def test_browser_model_preset_controls_followup_turn_and_clears(monkeypatch):
+    import importlib
+    import plugins._browser.helpers.config as browser_config_module
+
+    state = {}
+    agent = SimpleNamespace(
+        set_data=lambda key, value: state.__setitem__(key, value),
+        get_data=lambda key: state.get(key),
+    )
+    monkeypatch.setattr(
+        browser_config_module,
+        "resolve_browser_model_selection",
+        lambda agent=None, settings=None: {
+            "source_kind": "preset",
+            "selected_preset_name": "Browser",
+        },
+    )
+
+    browser_config_module.activate_browser_model(agent)
+    assert browser_config_module.browser_model_is_active(agent)
+
+    provider_module = importlib.import_module(
+        "plugins._browser.extensions.python._functions.agent.Agent.get_chat_model.start._20_browser_model"
+    )
+    cleanup_module = importlib.import_module(
+        "plugins._browser.extensions.python.monologue_end._20_browser_model"
+    )
+    selected_model = object()
+    monkeypatch.setattr(
+        provider_module,
+        "resolve_browser_model",
+        lambda agent, fallback=None: selected_model,
+    )
+    model_data = {"result": object()}
+    provider_module.BrowserModelProvider(agent).execute(data=model_data)
+    assert model_data["result"] is selected_model
+
+    cleanup_module.BrowserModelCleanup(agent).execute()
+    assert not browser_config_module.browser_model_is_active(agent)
+
+
 def test_browser_model_preset_options_include_missing_selected(monkeypatch):
     from plugins._model_config.helpers import model_config
 
@@ -319,18 +518,20 @@ def test_browser_main_model_summary_shows_current_model(monkeypatch):
     assert get_browser_main_model_summary() == "openrouter / example/main"
 
 
-def test_browser_launch_config_uses_full_chromium_for_all_sessions(tmp_path):
+def test_browser_launch_config_enables_only_selected_extensions(tmp_path):
     default_launch = build_browser_launch_config(
         {
             "extension_paths": [],
         }
     )
 
-    assert default_launch["browser_mode"] == "chromium"
-    assert default_launch["channel"] is None
-    assert default_launch["requires_full_browser"] is True
     assert default_launch["proxy"] is None
+    assert "--hide-crash-restore-bubble" in default_launch["args"]
+    assert "--disable-infobars" in default_launch["args"]
     assert not any(arg.startswith("--load-extension=") for arg in default_launch["args"])
+    assert "--no-sandbox" not in default_launch["args"]
+    assert "--disable-dev-shm-usage" not in default_launch["args"]
+    assert "--disable-gpu" not in default_launch["args"]
     assert "--headless=new" not in default_launch["args"]
 
     extension_dir = tmp_path / "extension"
@@ -342,105 +543,22 @@ def test_browser_launch_config_uses_full_chromium_for_all_sessions(tmp_path):
         }
     )
 
-    assert launch["browser_mode"] == "chromium"
-    assert launch["channel"] is None
-    assert launch["requires_full_browser"] is True
     assert launch["extensions"]["active"] is True
     assert any(arg.startswith("--load-extension=") for arg in launch["args"])
     assert "--headless=new" not in launch["args"]
 
 
-def _patch_playwright_cache_root(monkeypatch, tmp_path):
-    monkeypatch.delenv("A0_BROWSER_PLAYWRIGHT_CACHE_DIR", raising=False)
-    monkeypatch.setattr(
-        browser_playwright_module.files,
-        "get_abs_path",
-        lambda *parts: str(tmp_path.joinpath(*parts)),
-    )
 
 
-def _write_playwright_binary(cache_dir: Path) -> Path:
-    browser_binary = cache_dir / "chromium-1169" / "chrome-linux" / "chrome"
-    browser_binary.parent.mkdir(parents=True)
-    browser_binary.write_text("#!/bin/sh\n", encoding="utf-8")
-    return browser_binary
 
 
-def test_browser_playwright_cache_uses_tmp_path(monkeypatch, tmp_path):
-    _patch_playwright_cache_root(monkeypatch, tmp_path)
-    primary_cache = tmp_path / "tmp" / "playwright"
-    browser_binary = _write_playwright_binary(primary_cache)
-
-    assert get_playwright_cache_dir() == str(
-        tmp_path / "tmp" / "playwright"
-    )
-    assert browser_playwright_module.get_playwright_cache_dirs() == [
-        tmp_path / "tmp" / "playwright",
-        tmp_path / "usr" / "plugins" / "_browser" / "playwright",
-        tmp_path / "usr" / "browser" / "playwright",
-    ]
-    assert get_playwright_binary() == browser_binary
 
 
-def test_browser_playwright_binary_ignores_retired_usr_cache(monkeypatch, tmp_path):
-    _patch_playwright_cache_root(monkeypatch, tmp_path)
-    _write_playwright_binary(
-        tmp_path / "usr" / "plugins" / "_browser" / "playwright"
-    )
-
-    assert get_playwright_binary() is None
 
 
-def test_browser_playwright_cache_migrates_valid_retired_usr_cache(monkeypatch, tmp_path):
-    _patch_playwright_cache_root(monkeypatch, tmp_path)
-    retired_cache = tmp_path / "usr" / "plugins" / "_browser" / "playwright"
-    _write_playwright_binary(retired_cache)
-
-    result = browser_hooks_module.cleanup_playwright_cache()
-
-    assert result["errors"] == []
-    assert result["migrated"] == str(retired_cache)
-    assert get_playwright_binary() == (
-        tmp_path / "tmp" / "playwright" / "chromium-1169" / "chrome-linux" / "chrome"
-    )
-    assert not retired_cache.exists()
-
-
-def test_browser_playwright_cache_removes_retired_usr_cache_when_tmp_valid(
-    monkeypatch, tmp_path
-):
-    _patch_playwright_cache_root(monkeypatch, tmp_path)
-    primary_cache = tmp_path / "tmp" / "playwright"
-    retired_cache = tmp_path / "usr" / "plugins" / "_browser" / "playwright"
-    _write_playwright_binary(primary_cache)
-    _write_playwright_binary(retired_cache)
-
-    result = browser_hooks_module.cleanup_playwright_cache()
-
-    assert result["errors"] == []
-    assert result["migrated"] == ""
-    assert str(retired_cache) in result["removed"]
-    assert get_playwright_binary() == (
-        primary_cache / "chromium-1169" / "chrome-linux" / "chrome"
-    )
-    assert not retired_cache.exists()
-
-
-def test_browser_playwright_cache_missing_dirs_do_not_raise(monkeypatch, tmp_path):
-    _patch_playwright_cache_root(monkeypatch, tmp_path)
-
-    result = browser_hooks_module.cleanup_playwright_cache()
-
-    assert result["errors"] == []
-    assert result["migrated"] == ""
-    assert result["removed"] == []
-    assert not (tmp_path / "tmp" / "playwright").exists()
-    assert browser_playwright_module.get_playwright_cache_dirs() == [
-        tmp_path / "tmp" / "playwright",
-        tmp_path / "usr" / "plugins" / "_browser" / "playwright",
-        tmp_path / "usr" / "browser" / "playwright",
-    ]
-    assert get_playwright_binary() is None
+def test_browser_install_is_lazy(monkeypatch):
+    monkeypatch.setattr(browser_hooks_module.subprocess, 'check_call', lambda *a, **k: pytest.fail('Host installation'))
+    assert browser_hooks_module.install()['installed_on_demand']
 
 
 def test_browser_extension_storage_uses_plugin_user_path(monkeypatch, tmp_path):
@@ -686,41 +804,26 @@ def test_browser_extension_manager_uses_modern_chrome_prodversion(monkeypatch):
     assert "prodversion=120.0.0.0" not in url
 
 
-def test_browser_extension_menu_exposes_agent_and_url_paths():
-    html = (PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-panel.html").read_text(
-        encoding="utf-8"
-    )
-    skill = (
-        PROJECT_ROOT
-        / "plugins"
-        / "_browser"
-        / "skills"
-        / "browser-extension-control"
-        / "SKILL.md"
-    )
-
-    assert "Create New Extension with A0" in html
-    assert "+ Create New with A0" not in html
-    assert "Input a Chrome Web Store URL" in html
-    assert "My Browser Extensions" not in html
-    assert "Browser LLM Preset" in html
-    assert "Chrome Extensions" in html
-    assert "Installed extensions" in html
-    assert "deleteExtension(extension)" not in html
-    assert "No extensions installed yet." not in html
-    assert "Browser Extension Settings" not in html
-    assert "<span>Settings</span>" in html
-    assert "extensionHasOpenUi(extension)" in html
-    assert "openExtensionUi(extension)" in html
-    assert "<span>Open</span>" in html
-    assert "hasExtensionInstallUrl()" in html
-    assert "malicious or buggy extensions" in html
-    assert "'Installing…' : 'Install URL'" in html
-    assert ':aria-busy="$store.browserPage.extensionActionLoading.toString()"' in html
-    assert "Large packages may take a few minutes." in (
-        PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-store.js"
-    ).read_text(encoding="utf-8")
-    assert skill.exists()
+def test_browser_quick_settings_and_config_management():
+    panel = (PROJECT_ROOT / "plugins/_browser/webui/browser-panel.html").read_text()
+    config = (PROJECT_ROOT / "plugins/_browser/webui/config.html").read_text()
+    for action in ("Create New Extension with A0", "Chrome Web Store URL", "Install URL", "Scan with A0"):
+        assert action not in panel
+        assert action in config
+    for label in ("Browser LLM Preset", "More settings", "Configure host browser"):
+        assert label in panel
+    assert "Installed extensions" not in panel
+    assert "Page zoom" not in panel
+    assert 'role="tablist" aria-label="Chromium windows"' in panel
+    assert 'aria-label="New window"' in panel
+    assert 'aria-label="Browser address"' not in panel
+    assert "setRuntimeBackend('host_required')" in panel
+    assert "setRuntimeBackend('container')" in panel
+    assert 'x-show="$store.browserPage.runtimeBackend === \'host_required\'"' in panel
+    for action in ("history", "clearData", "passwords", "addresses", "extensions", "downloadSettings", "downloads"):
+        assert f"openBrowserPage('{action}')" not in config
+    assert "Do not include" in config
+    assert 'x-model.boolean="config.annotation_screenshots"' in config
 
 
 def test_browser_viewer_allows_slow_extension_startup():
@@ -729,11 +832,12 @@ def test_browser_viewer_allows_slow_extension_startup():
     )
 
     assert "const BROWSER_SUBSCRIBE_TIMEOUT_MS = 60000;" in js
-    assert "const BROWSER_FIRST_INSTALL_TIMEOUT_MS = 300000;" in js
+    assert "const BROWSER_STARTUP_TIMEOUT_MS = 2100000;" in js
     assert "const BROWSER_COMMAND_TIMEOUT_MS = 45000;" in js
-    assert "? BROWSER_FIRST_INSTALL_TIMEOUT_MS" in js
+    assert "? BROWSER_STARTUP_TIMEOUT_MS" in js
     assert ": BROWSER_SUBSCRIBE_TIMEOUT_MS" in js
-    assert "Installing Chromium for the first Browser run" in js
+    assert "browserInstallExpected" not in js
+    assert "Installing Chromium for the first Browser run" not in js
 
 
 def test_browser_viewer_creates_chat_when_no_context_is_selected():
@@ -778,6 +882,20 @@ def test_browser_canvas_startup_waits_for_raw_viewport_settle():
     assert "if (this.hasFrame() && !targetChanged)" in js
     assert "this.cancelFrameRender();" in js
     assert "this.resetRenderedFrame();" in js
+
+
+def test_browser_interactive_modal_handoff_reconciles_after_viewer_resize():
+    js = (PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-store.js").read_text(
+        encoding="utf-8"
+    )
+
+    assert "const INTERACTIVE_VIEWPORT_SETTLE_MS = 320;" in js
+    assert "const surfaceMode = this._mode;" in js
+    assert 'surfaceMode === "modal" && this.usesInteractiveTransport()' in js
+    assert "this.scheduleViewportSyncForSurface(sequence, INTERACTIVE_VIEWPORT_SETTLE_MS, surfaceMode);" in js
+    assert "scheduleViewportSyncForSurface(sequence, delayMs = 0, mode = this._mode)" in js
+    assert "this._mode !== mode" in js
+    assert "(!force && !restartStream && this._lastViewportKey === key)" in js
 
 
 def test_browser_surface_handoffs_keep_existing_frame_until_replacement_arrives():
@@ -849,7 +967,7 @@ def test_browser_canvas_restarts_stream_after_page_navigation():
     assert reconnect_index < restart_index
 
 
-def test_browser_entry_points_prefer_canvas_and_modal_dock_handoff():
+def test_browser_entry_points_use_shared_canvas_surface():
     browser_button_path = (
         PROJECT_ROOT
         / "plugins"
@@ -883,7 +1001,7 @@ def test_browser_entry_points_prefer_canvas_and_modal_dock_handoff():
         / "_browser"
         / "extensions"
         / "webui"
-        / "surfaces_register"
+        / "right_canvas_register_surfaces"
         / "register-browser.js"
     ).read_text(encoding="utf-8")
     browser_store = (PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-store.js").read_text(
@@ -902,12 +1020,10 @@ def test_browser_entry_points_prefer_canvas_and_modal_dock_handoff():
     assert "finishDockHandoff()" in register_js
     assert "cancelDockHandoff()" in register_js
     assert "defaultOpenMode" not in canvas_store
-    assert "await surface.beginDockHandoff?.(payload)" in canvas_store
-    assert "await this.closeDockSourceModal(payload, modalPath)" in canvas_store
-    assert "delete openPayload.closeSourceModal" in canvas_store
-    assert "await surface.finishDockHandoff?.({ ...openPayload, opened })" in canvas_store
-    assert "await surface.cancelDockHandoff?.(payload)" in canvas_store
-    assert "async closeDockSourceModal" in canvas_store
+    assert "moveShell(parent)" in canvas_store
+    assert "Alpine.mutateDom" in canvas_store
+    assert "parent.moveBefore(shell, null)" in canvas_store
+    assert "await payload.closeSourceModal() === false" in canvas_store
 
     assert "dock(metadata.surfaceId" in surfaces_js
     assert "button.disabled = true" in surfaces_js
@@ -954,7 +1070,7 @@ def test_browser_entry_points_prefer_canvas_and_modal_dock_handoff():
         assert "Alpine.store" not in js
 
 
-def test_surface_buttons_keep_modal_and_canvas_entry_points_separate():
+def test_shared_canvas_keeps_modal_and_sidebar_controls():
     canvas_store = (PROJECT_ROOT / "webui" / "components" / "canvas" / "right-canvas-store.js").read_text(
         encoding="utf-8"
     )
@@ -984,10 +1100,9 @@ def test_surface_buttons_keep_modal_and_canvas_entry_points_separate():
         canvas_store.index("\n  shouldRender()"):
         canvas_store.index("};\n\nexport const store")
     ]
-    surface_button_block = surfaces_js[
-        surfaces_js.index("function createModalSurfaceButton"):
-        surfaces_js.index("function configureModalSurfaceSwitcher")
-    ]
+    canvas_modal = (PROJECT_ROOT / "webui/components/canvas/canvas-modal.html").read_text()
+    assert '$store.rightCanvas.mountModal($el)' in canvas_modal
+
 
     assert "surfaceModes: {}" in canvas_store
     assert "mountedSurfaces: {}" in canvas_store
@@ -999,13 +1114,10 @@ def test_surface_buttons_keep_modal_and_canvas_entry_points_separate():
     assert 'import { store as chatsStore } from "/components/sidebar/chats/chats-store.js";' in canvas_store
     assert "async openLatest(surfaceId" in canvas_store
     assert "async openModalSurface(surfaceId" in canvas_store
-    assert "this.recordSurfaceMode(targetId, SURFACE_MODE_DOCKED" in canvas_store
-    assert "this.recordSurfaceMode(targetId, SURFACE_MODE_FLOATING)" in canvas_store
     assert "surfaceModes: this.surfaceModes" in canvas_store
     assert "normalizeSurfaceMode(mode)" in canvas_store
     assert "migratePersistedSurfaceState" in canvas_store
     assert "if (this.isMobileMode && !surface.actionOnly)" not in canvas_store
-    assert "return await this.openModalSurface(targetId, payload);" in canvas_store
     assert "return await this.open(targetId, payload);" in canvas_store
     assert 'return await this.open(this.activeSurfaceId || this.panelSurfaces[0]?.id || "", { source: "mobile-toggle" });' in canvas_store
     assert "isWelcomeVisible()" in canvas_store
@@ -1020,19 +1132,15 @@ def test_surface_buttons_keep_modal_and_canvas_entry_points_separate():
     assert "failed to close before modal open" not in open_modal_block
 
     assert '@click="$store.rightCanvas.openLatest(surface.id)"' not in canvas_html
-    assert canvas_html.count('@click="$store.rightCanvas.open(surface.id)"') == 2
+    assert '@click="$store.rightCanvas.open(surface.id)"' in canvas_html
+    assert '@click="$store.rightCanvas.openFromRail(surface.id)"' in canvas_html
     assert "body.right-canvas-mobile-mode .right-canvas-rail" in canvas_css
     assert "display: flex !important;" in canvas_css
-    assert "body.right-canvas-mobile-mode .right-canvas-shell" in canvas_css
+    assert "body.right-canvas-mobile-mode .right-canvas > .right-canvas-shell" in canvas_css
     assert "body.right-canvas-mobile-mode .right-canvas,\nbody.right-canvas-mobile-mode .right-canvas-rail" not in canvas_css
 
     assert "recordMode(metadata.surfaceId, SURFACE_MODE_FLOATING)" in surfaces_js
-    assert "configureModalSurfaceSwitcher" in surfaces_js
-    assert "surface-switcher" in surfaces_js
-    assert "surface-button" in surfaces_js
     assert "SINGLE_VISIBLE_MODAL_SURFACE_PATHS" not in modals_js
-    assert "modal-surface-parked" in surfaces_js
-    assert "parkSiblingSurfaceModals(activeModal)" in surfaces_js
     assert "activateModal(modal)" in modals_js
     assert "closeSurfaceGroupModals" not in modals_js
     assert "closeSurfaceGroupModals" in surfaces_js
@@ -1041,9 +1149,6 @@ def test_surface_buttons_keep_modal_and_canvas_entry_points_separate():
     assert "button.title = title" not in modals_js
     assert "button.title = metadata.title" not in modals_js
     assert "rightCanvasStore.panelSurfaces" not in modals_js
-    assert 'await recordMode(normalizedId, SURFACE_MODE_FLOATING)' in surfaces_js
-    assert "const openPromise = ensureModalOpen(targetModalPath)" in surface_button_block
-    assert "await closeModal(modal.path)" not in surface_button_block
     assert "modalRequiresExplicitClose" in modals_js
     assert "modalSurfaceMetadata" not in modals_js
     assert "modal-content-loaded" in modals_js
@@ -1112,11 +1217,10 @@ def test_transient_ui_layers_above_modals_below_confirm_dialogs():
     assert all(z < confirm_z for z in [toast_z, *tooltip_z_indexes])
 
 
-def test_browser_tool_does_not_auto_open_canvas_policy_is_documented():
-    prompt = (
-        PROJECT_ROOT / "plugins" / "_browser" / "prompts" / "agent.system.tool.browser.md"
+def test_browser_skill_keeps_shared_browser_workflow():
+    browser_skill = (
+        PROJECT_ROOT / "plugins" / "_browser" / "skills" / "browser-automation" / "SKILL.md"
     ).read_text(encoding="utf-8")
-    from helpers import tokens
 
     config = (PROJECT_ROOT / "plugins" / "_browser" / "default_config.yaml").read_text(
         encoding="utf-8"
@@ -1128,25 +1232,37 @@ def test_browser_tool_does_not_auto_open_canvas_policy_is_documented():
         PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-config-store.js"
     ).read_text(encoding="utf-8")
 
-    assert "must not open a Browser surface automatically" in prompt
-    assert "Use the tool headlessly unless the user opens the Browser surface" in prompt
-    assert "optional visible WebUI viewer" in prompt
-    assert "screenshot" in prompt
-    assert "vision_load" in prompt
-    assert "select_option" in prompt
-    assert "set_checked" in prompt
-    assert "upload_file" in prompt
-    assert "browser-form-workflows" in prompt
-    assert "first load `browser-automation` with `skills_tool:load`" in prompt
-    assert "`browser-automation` links to `browser-form-workflows`" in prompt
-    assert "does not automatically load screenshots" in prompt
-    assert "chrome://inspect/#remote-debugging" in prompt
-    assert "opera://inspect/#remote-debugging" in prompt
-    assert tokens.approximate_tokens(prompt) <= 650
+    assert "same Container tabs used by all Browser actions, including `cdp`" in browser_skill
+    assert "Host Chromium uses the same Browser tool and action arguments" in browser_skill
+    assert "headless" not in browser_skill
+    assert "references/browser-form-workflows.md" in browser_skill
+    assert "references/browser-extension-control.md" in browser_skill
+    assert "Pass the returned `vision_load.tool_args.paths` to `vision_load`" in browser_skill
+    assert "references/browser-controls.md" in browser_skill
+    controls = (PROJECT_ROOT / "plugins/_browser/skills/browser-automation/references/browser-controls.md").read_text()
+    assert "chrome://inspect/#remote-debugging" in controls
+    assert "opera://inspect/#remote-debugging" in controls
     assert "already open" in config
     assert "already-open Browser surface" in config_html
     assert "chrome://inspect/#remote-debugging" in config_html
     assert "opera://inspect/#remote-debugging" in config_html
+    assert "Safari Settings &gt; Advanced" in config_html
+    assert "Show features for web developers" in config_html
+    assert "Allow remote automation" in config_html
+    assert "dedicated automation window" in config_html
+    assert "Safari setup steps" in config_html
+    assert "Chromium browser setup steps" in config_html
+    assert "openHostBrowserSetup('chrome')" in config_html
+    assert "openHostBrowserSetup('opera')" in config_html
+    assert "openHostBrowserSetup('edge')" in config_html
+    assert "hostBrowserSetupAvailable('chrome')" in config_html
+    assert "hostBrowserSetupAvailable('opera')" in config_html
+    assert "hostBrowserSetupAvailable('edge')" in config_html
+    assert "Brave, Vivaldi, and Chromium are supported" in config_html
+    assert 'const BROWSER_SETUP_API = "/plugins/_browser/host_browser_setup"' in config_store_js
+    assert "openHostBrowserSetup(browserFamily)" in config_store_js
+    assert "hostBrowserSetupAvailable(browserFamily)" in config_store_js
+    assert "Manual debug endpoint" in config_html
     assert "A0_HOST_BROWSER_REMOTE_DEBUGGING_ENDPOINTS" in config_html
     assert "Custom endpoint" in config_html
     assert "localhost:9222" in config_html
@@ -1155,36 +1271,25 @@ def test_browser_tool_does_not_auto_open_canvas_policy_is_documented():
     assert "HOST_BROWSER_STATUS_REFRESH_MS = 1000" in config_store_js
 
 
-def test_browser_skills_are_plugin_owned_and_progressively_linked():
+def test_browser_form_reference_keeps_form_workflows():
     automation_path = (
         PROJECT_ROOT / "plugins" / "_browser" / "skills" / "browser-automation" / "SKILL.md"
     )
-    skill_path = PROJECT_ROOT / "plugins" / "_browser" / "skills" / "browser-form-workflows" / "SKILL.md"
-    assert automation_path.exists()
-    assert skill_path.exists()
     automation = automation_path.read_text(encoding="utf-8")
-    skill = skill_path.read_text(encoding="utf-8")
-    assert skill.startswith("---\n")
+    forms = (automation_path.parent / "references/browser-form-workflows.md").read_text(encoding="utf-8")
     automation_frontmatter = automation.split("---", 2)[1]
-    frontmatter = skill.split("---", 2)[1]
     assert "name: browser-automation" in automation_frontmatter
     assert "triggers:" in automation_frontmatter
     assert "browser screenshot" in automation_frontmatter
     assert "host browser" in automation_frontmatter
-    assert "name: browser-form-workflows" in frontmatter
-    assert "description:" in frontmatter
-    assert "triggers:" in frontmatter
-    assert "fill web form" in frontmatter
-    assert "file upload" in frontmatter
+    assert "fill web form" in automation_frontmatter
+    assert "file upload" in automation_frontmatter
     assert "progressive-disclosure workflow guide" in automation
-    assert "`browser-form-workflows` with `skills_tool:load`" in automation
-    assert 'skill_name: "browser-form-workflows"' in automation
-    assert "form-specific extension of `browser-automation`" in skill
-    assert "select_option" in skill
-    assert "set_checked" in skill
-    assert "upload_file" in skill
-    assert "browser:screenshot" in skill
-    assert "vision_load" in skill
+    assert "select_option" in forms
+    assert "set_checked" in forms
+    assert "upload_file" in forms
+    assert "browser:screenshot" in forms
+    assert "vision_load" in forms
 
 
 def test_browser_canvas_uses_plain_panel_without_debug_probe():
@@ -1234,7 +1339,7 @@ def test_browser_ui_spinners_have_browser_local_animation():
         encoding="utf-8"
     )
 
-    assert ":class=\"{ spinning: $store.browserPage.extensionActionLoading }\"" in main_html
+    assert ":class=\"{ spinning: $store.browserConfig.extensionActionLoading }\"" in config_html
     assert "@keyframes browser-spin" in main_html
     assert "@keyframes browser-config-spin" in config_html
 
@@ -1249,11 +1354,9 @@ def test_browser_extension_settings_stay_user_facing():
 
     assert "Choose which installed Chrome extensions Browser loads." in config_html
     assert "Installed extensions" in config_html
-    assert "Browser tabs" in config_html
-    assert "Separate per chat" in config_html
-    assert "Shared across chats" in config_html
-    assert "Maximum tabs per chat" in config_html
-    assert 'x-model="$store.browserConfig.config.browser_tab_scope"' in config_html
+    assert "Load browser-automation and read references/browser-extension-control.md" in config_store
+    assert "browser_tab_scope" not in config_html
+    assert "Maximum number of open tabs before the agent must reuse an existing tab." in config_html
     assert 'x-model.number="$store.browserConfig.config.max_open_tabs"' in config_html
     assert 'x-model="$store.browserConfig.config.proxy_server"' in config_html
     assert 'x-model="$store.browserConfig.config.proxy_bypass"' in config_html
@@ -1263,7 +1366,7 @@ def test_browser_extension_settings_stay_user_facing():
     assert "<summary>Proxy server</summary>" in config_html
     assert 'type="password"' in config_html
     assert "normalizeMaxOpenTabs()" in config_html
-    assert "BROWSER_TAB_SCOPES" in config_store
+    assert "BROWSER_TAB_SCOPES" not in config_store
     assert "HARD_MAX_OPEN_TABS = 50" in config_store
     assert "extensionDeleteTitle(extension)" in config_html
     assert "deleteExtension(extension)" in config_html
@@ -1278,74 +1381,155 @@ def test_browser_extension_settings_stay_user_facing():
     assert "Browser caches Playwright Chromium" not in config_html
 
 
-def test_browser_viewer_uses_tabs_for_session_switching():
-    main_html = (PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-panel.html").read_text(
-        encoding="utf-8"
-    )
-    browser_store = (
-        PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-store.js"
-    ).read_text(encoding="utf-8")
-
-    assert 'class="browser-session-tabs" role="tablist"' in main_html
-    assert 'class="browser-tab"' in main_html
-    assert 'class="browser-new-tab"' in main_html
-    assert 'browser in $store.browserPage.visibleBrowsers()' in main_html
-    assert ':key="$store.browserPage.browserTabKey(browser)"' in main_html
-    assert "browser.context_id" in main_html
-    assert ':title="$store.browserPage.browserTabTooltip(browser)"' in main_html
-    assert "browser-tab-context" not in main_html
-    assert 'handleSelectedContextChange($store.chats?.selected)' in main_html
-    assert "activeBrowserContextId" in browser_store
-    assert "sameBrowserTab" in browser_store
-    assert "applyBrowserListing" in browser_store
-    assert "syncViewerToSelectedContext(selectedContextId)" in browser_store
-    assert "async syncViewerToSelectedContext" in browser_store
-    assert "isVisibleBrowserSurface()" in browser_store
-    assert "firstBrowserInContext(selectedContextId)" in browser_store
-    assert "visibleBrowsers()" in browser_store
-    assert 'tabScope: "per_context"' in browser_store
-    assert "applyTabScope(data)" in browser_store
-    assert 'if (this.tabScope === "shared") return browsers;' in browser_store
-    assert "requestedContextId && requestedContextId !== inFlightContextId" in browser_store
-    assert "create_browser: Boolean(options.createBrowser || options.create_browser)" in browser_store
-    assert "browserTabTooltip(browser)" in browser_store
-    assert "browserChatTitle(browser = {})" in browser_store
-    assert "contextId.slice" not in browser_store
-    assert '"browser_viewer_sessions"' in browser_store
-    assert "$store.browserPage.openNewBrowser()" in main_html
-    assert "browser-select" not in main_html
-    assert "browser-live-dot" not in main_html
-    assert "async openNewBrowser()" in browser_store
-    assert "browserTabTitle(browser)" in browser_store
-    assert "Scan with A0" in browser_store
-    assert "Review with A0" not in browser_store
-    assert "Using ${this.mainModelSummary}" in browser_store
-
-
-def test_browser_tabs_close_without_confirmation_or_busy_lock():
-    main_html = (PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-panel.html").read_text(
-        encoding="utf-8"
-    )
-    browser_store = (
-        PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-store.js"
-    ).read_text(encoding="utf-8")
-    close_start = main_html.index('class="browser-tab-close"')
-    close_end = main_html.index("</button>", close_start)
-    close_markup = main_html[close_start:close_end]
-
-    assert '@click.stop="$store.browserPage.closeBrowser(browser.id, browser.context_id)"' in main_html
-    assert "@pointerdown.stop" in close_markup
-    assert "$confirmClick" not in main_html
-    assert "isBusy()" not in close_markup
-    assert ':disabled="$store.browserPage.isClosingBrowser(browser.id, browser.context_id)"' in close_markup
-    assert "--browser-tab-close-size: 32px;" in main_html
-    assert "async closeBrowser(id, contextId = \"\")" in browser_store
-    assert "isClosingBrowser(id, contextId = \"\")" in browser_store
-    assert "_closingBrowserIds" in browser_store
-    assert "_commandInFlightCount" in browser_store
+def test_browser_tab_switch_completes_without_reloading_shared_interactive_viewer():
+    source = (PROJECT_ROOT / "plugins/_browser/webui/browser-store.js").read_text(encoding="utf-8")
+    source = source[source.index("const BROWSER_SUBSCRIBE_TIMEOUT_MS"):source.index("export const store")]
+    script = """
+import assert from 'node:assert/strict';
+let responseData;
+let superseded = false;
+const websocket = { request: async () => {
+  if (superseded) model._connectSequence++;
+  return { results: [{ ok: true, data: responseData }] };
+} };
+""" + source + """
+Object.assign(model, {
+  loading: false, contextId: 'ctx', activeBrowserContextId: 'ctx', activeBrowserId: 2,
+  _bindSocketEvents: async () => {},
+  currentViewportSize: () => ({ width: 900, height: 600 }),
+});
+for (const [transport, oldUrl, nextUrl, stale, busy] of [
+  ['interactive', '/viewer', '/viewer', false, false],
+  ['interactive', '', '/viewer', false, true],
+  ['interactive', '/viewer', '/new-viewer', false, true],
+  ['screencast', '/viewer', '', false, true],
+  ['snapshot', '', '', false, true],
+  ['interactive', '/viewer', '/viewer', true, true],
+]) {
+  Object.assign(model, {
+    viewerTransport: transport, interactiveViewUrl: oldUrl,
+    switchingBrowserId: 2, _surfaceSwitching: true,
+  });
+  responseData = {
+    browsers: [{ id: 2, context_id: 'ctx', loading: false }],
+    active_browser_id: 2, viewer_transport: transport,
+    interactive_view: { available: Boolean(nextUrl), url: nextUrl },
+  };
+  superseded = stale;
+  await model.connectViewer({ browserId: 2, contextId: 'ctx' });
+  assert.equal(model.isBusy(), busy, JSON.stringify([transport, oldUrl, nextUrl, stale]));
+  assert.equal(model.isBrowserLoading(model.browsers[0]), busy);
+  assert.equal(model._surfaceSwitching, busy);
+  assert.equal(model.switchingBrowserId, busy ? 2 : null);
+  assert.equal(model.interactiveViewUrl, stale ? oldUrl : nextUrl);
+}
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
 
 
-def test_browser_viewer_defaults_to_live_screencast_with_snapshot_fallback():
+def test_browser_viewer_clears_empty_context_and_ignores_late_responses():
+    source = (PROJECT_ROOT / "plugins/_browser/webui/browser-store.js").read_text(encoding="utf-8")
+    source = source[source.index("const BROWSER_SUBSCRIBE_TIMEOUT_MS"):source.index("export const store")]
+    script = """
+import assert from 'node:assert/strict';
+const ok = data => ({ results: [{ ok: true, data }] });
+const empty = context_id => ({ context_id, active_browser_id: null, browsers: [],
+  viewer_transport: 'snapshot', interactive_view: null });
+const deferred = () => { let resolve; const promise = new Promise(r => resolve = r); return {promise, resolve}; };
+let request = async () => ok(empty('empty'));
+const websocket = { request: (...args) => args[0] === 'browser_startup_status' ? Promise.resolve(ok({startup: {state: 'starting'}})) : request(...args), emit: async () => {} };
+const chatsStore = { selected: 'old' };
+""" + source + """
+Object.assign(model, {
+  loading: false, _surfaceMounted: true,
+  contextId: 'old', activeBrowserContextId: 'old', activeBrowserId: 1,
+  browsers: [{ id: 1, context_id: 'old', currentUrl: 'https://old.example' }],
+  address: 'https://old.example', addressFocused: true,
+  frameState: { id: 1, currentUrl: 'https://old.example' },
+  switchingBrowserId: 1, _surfaceSwitching: true,
+  _bindSocketEvents: async () => {},
+  currentViewportSize: () => ({ width: 900, height: 600 }),
+  isVisibleBrowserSurface: () => true,
+  syncViewportAfterSurfaceOpen: async () => {},
+});
+// Empty subscriptions are authoritative, even if the previous tab still exists elsewhere.
+await model.connectViewer({ browserId: null, contextId: 'empty' });
+assert.equal(model.activeBrowserId, null);
+assert.equal(model.address, '');
+assert.equal(model.frameState, null);
+assert.equal(model.isBusy(), false);
+
+// A confirmed failure releases the spinner; unknown transport outcomes recover separately.
+{
+  Object.assign(model, { switchingBrowserId: 1, _surfaceSwitching: true });
+  request = async () => {
+    return { results: [{ ok: false, error: { error: 'offline' } }] };
+  };
+  await assert.rejects(model.connectViewer({ contextId: 'empty' }), /offline/);
+  assert.equal(model.isBusy(), false);
+  assert.equal(model.connected, false);
+}
+
+// Two pending context refreshes finish out of order. Only the latest may subscribe.
+const slow = deferred();
+const fast = deferred();
+const subscriptions = [];
+model.refreshBrowserSessions = async id => {
+  if (id === 'slow') await slow.promise;
+  if (id === 'fast') await fast.promise;
+};
+request = async (event, data) => {
+  subscriptions.push(data.context_id);
+  return ok(empty(data.context_id));
+};
+const switchingSlow = model.syncViewerToSelectedContext('slow');
+await Promise.resolve();
+const switchingFast = model.syncViewerToSelectedContext('fast');
+await Promise.resolve();
+slow.resolve();
+await switchingSlow;
+assert.equal(model.loading, true);
+fast.resolve();
+await switchingFast;
+assert.deepEqual(subscriptions, ['fast']);
+assert.equal(model.contextId, 'fast');
+assert.equal(model.isBusy(), false);
+
+// Leaving a chat also invalidates an already pending viewer response.
+const pending = deferred();
+request = async () => pending.promise;
+const connecting = model.connectViewer({ browserId: 1, contextId: 'old' });
+await Promise.resolve();
+await Promise.resolve();
+await model.syncViewerToSelectedContext('');
+pending.resolve(ok({ active_browser_id: 1, browsers: model.browsers,
+  viewer_transport: 'interactive', interactive_view: { available: true, url: '/old-viewer' } }));
+await connecting;
+assert.equal(model.contextId, '');
+assert.equal(model.activeBrowserId, null);
+assert.equal(model.address, '');
+assert.equal(model.interactiveViewUrl, '');
+assert.equal(model.isBusy(), false);
+
+// A late open-command result cannot take the user back to their previous chat.
+const commandReply = deferred();
+request = async () => commandReply.promise;
+model.contextIdForNewBrowser = async () => 'old';
+const opening = model.command('open');
+await Promise.resolve();
+await model.syncViewerToSelectedContext('');
+commandReply.resolve(ok({ result: { id: 1, context_id: 'old', currentUrl: 'https://old.example' },
+  browsers: [{ id: 1, context_id: 'old' }] }));
+await opening;
+assert.equal(model.contextId, '');
+assert.equal(model.address, '');
+assert.equal(model.activeBrowserId, null);
+assert.equal(model.isBusy(), false);
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
+
+
+def test_browser_viewer_defaults_to_interactive_with_screencast_and_snapshot_fallbacks():
     ws_browser = (PROJECT_ROOT / "plugins" / "_browser" / "api" / "ws_browser.py").read_text(
         encoding="utf-8"
     )
@@ -1353,7 +1537,7 @@ def test_browser_viewer_defaults_to_live_screencast_with_snapshot_fallback():
         encoding="utf-8"
     )
     runtime = (
-        PROJECT_ROOT / "plugins" / "_browser" / "helpers" / "runtime.py"
+        PROJECT_ROOT / "plugins" / "_browser" / "sandbox" / "runtime.py"
     ).read_text(encoding="utf-8")
     browser_store = (
         PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-store.js"
@@ -1365,6 +1549,9 @@ def test_browser_viewer_defaults_to_live_screencast_with_snapshot_fallback():
     assert 'runtime.call("screenshot"' in ws_browser
     assert 'VIEWER_TRANSPORT_SNAPSHOT = "snapshot"' in ws_browser
     assert 'VIEWER_TRANSPORT_SCREENCAST = "screencast"' in ws_browser
+    assert 'VIEWER_TRANSPORT_INTERACTIVE = "interactive"' in ws_browser
+    assert "async def _effective_viewer(" in ws_browser
+    assert "return VIEWER_TRANSPORT_SCREENCAST, viewer" in ws_browser
     assert "def _viewer_transport(data: dict[str, Any])" in ws_browser
     assert "return VIEWER_TRANSPORT_SNAPSHOT" in ws_browser
     assert "self._stream_state" in ws_browser
@@ -1382,6 +1569,8 @@ def test_browser_viewer_defaults_to_live_screencast_with_snapshot_fallback():
     assert "except TimeoutError:" in ws_browser
     assert "stop_screencast" in ws_browser
     assert "viewer_transport == VIEWER_TRANSPORT_SCREENCAST" in ws_browser
+    assert "viewer_transport != VIEWER_TRANSPORT_INTERACTIVE" in ws_browser
+    assert "if viewer_transport == VIEWER_TRANSPORT_INTERACTIVE" in ws_browser
     assert '"viewer_transport": viewer_transport' in ws_browser
     assert "viewer_transport: str = VIEWER_TRANSPORT_SNAPSHOT" in ws_browser
     assert '"Page.startScreencast"' in runtime
@@ -1393,7 +1582,7 @@ def test_browser_viewer_defaults_to_live_screencast_with_snapshot_fallback():
     assert "def _notify_stopped(self) -> None:" in runtime
     assert "server_loop.call_soon_threadsafe(stop_event.set)" in ws_browser
     assert "await self._deliver_frame(" in runtime
-    assert "await asyncio.wrap_future(future)" in runtime
+    assert "inspect.isawaitable(future)" in runtime
     assert '"Page.stopScreencast"' in runtime
     assert '"Emulation.setDeviceMetricsOverride"' in runtime
     assert '"Emulation.setVisibleSize"' in runtime
@@ -1410,8 +1599,18 @@ def test_browser_viewer_defaults_to_live_screencast_with_snapshot_fallback():
     assert "return await globalThis.createImageBitmap(blob);" in browser_store
     assert 'const BROWSER_VIEWER_TRANSPORT_SNAPSHOT = "snapshot";' in browser_store
     assert 'const BROWSER_VIEWER_TRANSPORT_SCREENCAST = "screencast";' in browser_store
-    assert "viewerTransport: BROWSER_VIEWER_TRANSPORT_SCREENCAST" in browser_store
-    assert "liveScreencastEnabled: true" in browser_store
+    assert 'const BROWSER_VIEWER_TRANSPORT_INTERACTIVE = "interactive";' in browser_store
+    assert "const VIEWPORT_SYNC_INTERVAL_MS = 50;" in browser_store
+    assert "viewerTransport: BROWSER_VIEWER_TRANSPORT_INTERACTIVE" in browser_store
+    assert "return BROWSER_VIEWER_TRANSPORT_INTERACTIVE;" in browser_store
+    assert "usesInteractiveTransport()" in browser_store
+    assert "isInteractiveSurface(stage = null)" in browser_store
+    assert "prepareInteractiveViewFrame(frame = null)" in browser_store
+    assert "a0BrowserViewer?.connected" in browser_store
+    assert "#shadow_pointer" not in browser_store
+    assert "syncInteractiveViewSize()" in browser_store
+    assert "frame?.contentWindow?.a0BrowserViewer?.resize();" in browser_store
+    assert "applyViewer(data = {})" in browser_store
     assert "requestedViewerTransport()" in browser_store
     assert "normalizeViewerTransport(value = \"\")" in browser_store
     assert "usesScreencastTransport()" in browser_store
@@ -1473,7 +1672,6 @@ def test_browser_viewer_defaults_to_live_screencast_with_snapshot_fallback():
     assert "imageViewerStore.open(src, { name: \"Browser screenshot\" });" in browser_tool_handler
     assert "if (staticUri) {" in browser_tool_handler
     assert "openStaticScreenshot(staticUri);" in browser_tool_handler
-    assert "delete displayKvps[BROWSER_SNAPSHOT_META_KEY];" in browser_tool_handler
     assert "startBrowserScreenshotPreview(button, image, resolveBrowserPayload)" in browser_tool_handler
     assert "FRAME_FALLBACK_SCREENSHOT_SECONDS" not in ws_browser
     assert '"browser_viewer_state"' in ws_browser
@@ -1483,6 +1681,11 @@ def test_browser_viewer_defaults_to_live_screencast_with_snapshot_fallback():
     assert "canvas_wheel_screenshot" not in ws_browser
     assert "surface_mode: this._mode" not in browser_store
     assert '<canvas class="browser-frame browser-frame-canvas"' in main_html
+    assert '<iframe class="browser-interactive-frame"' in main_html
+    assert 'x-if="$store.browserPage.isInteractiveSurface($el.parentElement)"' in main_html
+    assert 'aria-label="Browser viewport"' in main_html
+    assert 'title="Interactive Browser viewport"' not in main_html
+    assert 'allow="clipboard-write; autoplay"' in main_html
     assert 'x-init="$store.browserPage.attachFrameCanvas($el)"' in main_html
     assert '<img class="browser-frame browser-frame-image"' in main_html
     assert "$store.browserPage.hasFrame()" in main_html
@@ -1537,14 +1740,13 @@ def test_browser_viewer_frame_dimensions_reject_crops_but_allow_uniform_scaling(
 
 def test_browser_navigation_errors_stay_inside_native_browser_page():
     runtime = (
-        PROJECT_ROOT / "plugins" / "_browser" / "helpers" / "runtime.py"
+        PROJECT_ROOT / "plugins" / "_browser" / "sandbox" / "runtime.py"
     ).read_text(encoding="utf-8")
 
-    assert "Error as PlaywrightError" in runtime
-    assert "except PlaywrightError as exc:" in runtime
+    assert "except CDPError as exc:" in runtime
     assert "Browser navigation showed a native error page" in runtime
-    assert "await self._settle(page)" in runtime
-    assert "except (PlaywrightError, PlaywrightTimeoutError):" in runtime
+    assert "await page.goto(url, wait_until=wait_until, timeout=30000)" in runtime
+    assert "except (CDPError, TimeoutError):" in runtime
 
 
 def test_browser_annotate_mode_ui_and_prompt_hooks():
@@ -1555,27 +1757,53 @@ def test_browser_annotate_mode_ui_and_prompt_hooks():
         PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-store.js"
     ).read_text(encoding="utf-8")
 
-    assert "Annotate" in panel_html
-    assert "Annotating" in panel_html
+    assert 'title="Annotate" aria-label="Annotate"' in panel_html
+    assert ':aria-pressed="$store.browserPage.annotating.toString()"' in panel_html
+    assert "$store.browserPage.annotating ? 'rate_review' : 'edit_note'" in panel_html
     assert "browser-annotation-layer" in panel_html
     assert "browser-annotation-tray" in panel_html
     assert "annotationTrayStyle()" in panel_html
     assert "startAnnotationTrayDrag($event)" in panel_html
-    assert "Draft to chat" in panel_html
-    assert "Send now" in panel_html
+    assert "Draft to chat" not in panel_html
+    assert "Send now" not in panel_html
+    assert 'class="browser-annotation-popover-close"' in panel_html
+    assert panel_html.count('class="browser-annotation-mic mic-inactive"') == 2
+    assert 'class="browser-annotation-send"' in panel_html
+    assert 'name="arrow_forward"' in panel_html
+    assert 'name="add_comment"' not in panel_html
+    assert "data-whisper-microphone" in panel_html
+    assert "syncAnnotationMicrophoneUI()" in panel_html
+    assert "startAnnotationVoice(true)" in panel_html
     assert "@pointerdown.stop.prevent=\"$store.browserPage.startAnnotationSelection($event)\"" in panel_html
+    assert "clearAnnotationHover()" in panel_html
     assert "@keydown.window=\"$store.browserPage.handleKeydown($event)\"" in panel_html
     assert "annotationComments: []" in browser_store
+    assert "annotationHover: null" in browser_store
     assert "annotationTrayPosition: null" in browser_store
+    assert "pendingAnnotations()" in browser_store
+    assert "annotationBatchLabel()" in browser_store
+    assert "updateAnnotationHover(event)" in browser_store
+    assert "startAnnotationVoice(draftComment = false)" in browser_store
+    assert "this.annotationDraftText = existing" in browser_store
+    assert "options.sendImmediately" in browser_store
     assert "clampAnnotationTrayPosition" in browser_store
     assert '"browser_viewer_annotation"' in browser_store
-    assert 'event?.key === "." && (event.metaKey || event.ctrlKey)' in browser_store
+    assert 'matchesChordKey(event, ".") && (event.metaKey || event.ctrlKey)' in browser_store
     assert "Browser annotations" in browser_store
+    assert "Instruction:" in browser_store
+    assert "Page ${pageIndex + 1}" in browser_store
     assert "Comment:" in browser_store
     assert "Coordinates:" in browser_store
     assert "Selector:" in browser_store
     assert "DOM:" in browser_store
     assert "value=\\\"[redacted]\\\"" in browser_store
+
+    whisper_store = (
+        PROJECT_ROOT / "plugins" / "_whisper_stt" / "webui" / "whisper-stt-store.js"
+    ).read_text(encoding="utf-8")
+    assert "finalTranscriptHandler" in whisper_store
+    assert "deliverVoiceMessage(text)" in whisper_store
+    assert '"[data-whisper-microphone], #microphone-button"' in whisper_store
 
 
 def test_browser_visual_mode_bridges_clipboard_shortcuts():
@@ -1583,7 +1811,7 @@ def test_browser_visual_mode_bridges_clipboard_shortcuts():
         PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-store.js"
     ).read_text(encoding="utf-8")
     runtime = (
-        PROJECT_ROOT / "plugins" / "_browser" / "helpers" / "runtime.py"
+        PROJECT_ROOT / "plugins" / "_browser" / "sandbox" / "runtime.py"
     ).read_text(encoding="utf-8")
     ws_browser = (
         PROJECT_ROOT / "plugins" / "_browser" / "api" / "ws_browser.py"
@@ -1613,9 +1841,31 @@ def test_browser_visual_mode_bridges_clipboard_shortcuts():
     assert 'runtime.call(\n                    "clipboard"' in ws_browser
 
 
+def test_browser_visual_mode_only_forwards_text_producing_alt_keys():
+    browser_store = (
+        PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-store.js"
+    ).read_text(encoding="utf-8")
+    start = browser_store.index("function isAltTextInput")
+    end = browser_store.index("\n}\n", start) + 3
+    helper = browser_store[start:end]
+    script = helper + """
+const check = (condition, message) => {
+  if (!condition) throw new Error(message);
+};
+check(isAltTextInput({ key: "@", altKey: true, ctrlKey: true }, "Windows"), "AltGr text was blocked");
+check(isAltTextInput({ key: "€", altKey: true, getModifierState: (name) => name === "AltGraph" }, "Linux"), "AltGraph text was blocked");
+check(isAltTextInput({ key: "@", altKey: true }, "MacIntel"), "Option text was blocked");
+check(!isAltTextInput({ key: "f", altKey: true }, "Windows"), "Windows Alt shortcut became text");
+check(!isAltTextInput({ key: "d", altKey: true }, "Linux"), "Linux Alt shortcut became text");
+check(!isAltTextInput({ key: "@", altKey: true, metaKey: true }, "MacIntel"), "Command shortcut became text");
+"""
+
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
+
+
 def test_browser_runtime_and_content_helper_expose_annotation_target():
     runtime = (
-        PROJECT_ROOT / "plugins" / "_browser" / "helpers" / "runtime.py"
+        PROJECT_ROOT / "plugins" / "_browser" / "sandbox" / "runtime.py"
     ).read_text(encoding="utf-8")
     helper = (
         PROJECT_ROOT / "plugins" / "_browser" / "assets" / "browser-page-content.js"
@@ -1650,7 +1900,7 @@ def test_browser_content_helper_keeps_label_wrapped_controls_referenceable():
         PROJECT_ROOT / "plugins" / "_browser" / "assets" / "browser-page-content.js"
     ).read_text(encoding="utf-8")
 
-    assert 'const VERSION = "13"' in helper
+    assert 'const VERSION = "15"' in helper
     assert "function patchOpenShadowDom" in helper
     assert "Element.prototype.attachShadow = patched" in helper
     assert "const REQUIRED_API_NAMES = Object.freeze([" in helper
@@ -1670,112 +1920,33 @@ def test_browser_content_helper_keeps_label_wrapped_controls_referenceable():
     assert "frameChain: Array.isArray(entry?.frameChain)" in helper
 
 
-def test_browser_panel_exposes_agent_friendly_address_input():
-    panel = (
-        PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-panel.html"
-    ).read_text(encoding="utf-8")
-
-    assert 'class="browser-address-form" aria-label="Browser navigation"' in panel
-    assert 'class="browser-address" aria-label="Browser address" name="browser_address"' in panel
-
-
-def test_browser_panel_groups_mobile_toolbar_controls_above_address():
-    panel = (
-        PROJECT_ROOT / "plugins" / "_browser" / "webui" / "browser-panel.html"
-    ).read_text(encoding="utf-8")
-
-    toolbar_index = panel.index('<div class="browser-toolbar">')
-    nav_index = panel.index('<div class="browser-navigation">', toolbar_index)
-    controls_index = panel.index('<div class="browser-session-controls">', toolbar_index)
-    address_index = panel.index('<form class="browser-address-form"', toolbar_index)
-
-    assert nav_index < controls_index < address_index
-    assert ".browser-panel {\n      --browser-chrome-surface:" in panel
-    assert "container-type: inline-size;" in panel
-    assert "@container (max-width: 460px)" in panel
-    assert ".browser-toolbar {\n        grid-template-columns: auto minmax(0, 1fr) auto;" in panel
-    assert '          "nav . controls"\n          "address address address";' in panel
-    assert ".browser-session-controls {\n        width: auto;" in panel
-    assert ".browser-address-form {\n        width: 100%;" in panel
-
-
 def test_browser_runtime_requires_current_content_helper_for_modifier_clicks():
     runtime = (
-        PROJECT_ROOT / "plugins" / "_browser" / "helpers" / "runtime.py"
+        PROJECT_ROOT / "plugins" / "_browser" / "sandbox" / "runtime.py"
     ).read_text(encoding="utf-8")
 
-    assert "__spaceBrowserPageContent__?.ready?.()" in runtime
+    version = re.search(r'const VERSION = "(\d+)"', (PROJECT_ROOT / 'plugins/_browser/assets/browser-page-content.js').read_text())[1]
+    assert f"__spaceBrowserPageContent__?.version === '{version}'" in runtime
+    assert "context.add_init_script" not in runtime
+    assert "isolated_context=False" in runtime
 
 
 @pytest.mark.anyio
-async def test_browser_dom_helper_clicks_content_ref_inside_iframe():
-    pytest.importorskip("playwright.async_api")
-    from playwright.async_api import async_playwright
-
-    browser_binary = get_playwright_binary()
-    if not browser_binary:
-        pytest.skip("Playwright Chromium binary is not installed")
-
-    dom_helper = (
-        PROJECT_ROOT / "plugins" / "_browser" / "assets" / "browser-dom-helper.js"
-    ).read_text(encoding="utf-8")
-    content_helper = (
-        PROJECT_ROOT / "plugins" / "_browser" / "assets" / "browser-page-content.js"
-    ).read_text(encoding="utf-8")
-
-    async with async_playwright() as playwright:
-        try:
-            browser = await playwright.chromium.launch(
-                executable_path=str(browser_binary),
-                headless=True,
-                args=["--no-sandbox"],
-            )
-        except Exception as exc:
-            pytest.skip(f"Playwright Chromium could not launch: {exc}")
-
-        try:
-            context = await browser.new_context()
-            await context.add_init_script(dom_helper)
-            await context.add_init_script(content_helper)
-            page = await context.new_page()
-            await page.set_content(
-                """
-                <html>
-                  <body>
-                    <iframe srcdoc="
-                      <html>
-                        <body>
-                          <button id='inside' onclick=&quot;document.body.dataset.clicked = 'yes'; this.textContent = 'Clicked inside frame'&quot;>
-                            Frame Launch
-                          </button>
-                        </body>
-                      </html>
-                    "></iframe>
-                  </body>
-                </html>
-                """
-            )
-            await page.wait_for_function(
-                "() => Boolean(document.querySelector('iframe')?.contentWindow?.__spaceBrowserDomHelper__)"
-            )
-
-            captured = await page.evaluate(
-                "(payload) => globalThis.__spaceBrowserPageContent__.capture(payload || null)",
-                None,
-            )
-            document_content = str(captured.get("document") or "")
-            match = re.search(r"\[button (\d+)\]\s*Frame Launch", document_content)
-            assert match, document_content
-
-            action = await page.evaluate(
-                "(ref) => globalThis.__spaceBrowserPageContent__.click(ref)",
-                match.group(1),
-            )
-            frame = next(frame for frame in page.frames if frame != page.main_frame)
-            assert await frame.evaluate("() => document.body.dataset.clicked") == "yes"
-            assert action["status"]["reacted"] is True
-        finally:
-            await browser.close()
+async def test_browser_dom_helper_clicks_content_ref_inside_iframe(native_page):
+    page = native_page
+    await page.evaluate("""() => {
+        const frame = document.createElement('iframe');
+        frame.srcdoc = '<button onclick="document.body.dataset.clicked=1">Frame Launch</button>';
+        document.body.append(frame);
+        return new Promise(resolve => frame.onload = resolve);
+    }""")
+    core = _BrowserRuntimeCore("cdp-helper")
+    await core._ensure_content_helper(page)
+    captured = await page.evaluate("() => globalThis.__spaceBrowserPageContent__.capture(null)", isolated_context=True)
+    ref = re.search(r"\[button (\d+)\]\s*Frame Launch", captured["document"])
+    assert ref, captured["document"]
+    await page.evaluate("ref => globalThis.__spaceBrowserPageContent__.click(ref)", ref[1], isolated_context=True)
+    assert await page.evaluate("() => document.querySelector('iframe').contentDocument.body.dataset.clicked") == "1"
 
 
 @pytest.mark.anyio
@@ -1871,7 +2042,8 @@ async def test_browser_screencast_acknowledges_and_drops_stale_frames():
 
 
 @pytest.mark.anyio
-async def test_browser_screencast_acks_after_consumer_settles():
+@pytest.mark.parametrize('async_consumer', [False, True])
+async def test_browser_screencast_acks_after_consumer_settles(async_consumer):
     class FakeSession:
         def __init__(self):
             self.handlers = {}
@@ -1896,6 +2068,11 @@ async def test_browser_screencast_acks_after_consumer_settles():
         mime="image/jpeg",
     )
     screencast.frame_consumer = lambda frame: delivered.append(frame) or delivery
+    if async_consumer:
+        async def consume(frame):
+            delivered.append(frame)
+            await asyncio.wrap_future(delivery)
+        screencast.frame_consumer = consume
 
     await screencast.start(quality=92, every_nth_frame=1, viewport={"width": 640, "height": 480})
     session.handlers["Page.screencastFrame"](
@@ -2089,30 +2266,87 @@ async def test_browser_screencast_passes_wrong_viewport_frames_to_frontend_valid
     await screencast.stop()
 
 
-def test_browser_docker_installs_full_chromium_to_tmp_cache():
-    script = (
-        PROJECT_ROOT / "docker" / "run" / "fs" / "ins" / "install_playwright.sh"
-    ).read_text(encoding="utf-8")
-
-    assert "PLAYWRIGHT_BROWSERS_PATH=/a0/tmp/playwright" in script
-    assert "playwright install chromium" in script
-    assert "--only-shell" not in script
+def test_browser_installs_full_chromium_only_in_guest():
+    script = (PROJECT_ROOT / 'plugins/_browser/sandbox/install.sh').read_text()
+    assert 'fonts-noto-color-emoji' in script and 'dbus-x11' in script
+    assert '/usr/bin/chromium' not in (PROJECT_ROOT / 'Dockerfile').read_text()
+    requirements = (PROJECT_ROOT / 'plugins/_browser/sandbox/requirements.txt').read_text()
+    assert not [line for line in requirements.splitlines() if line.strip() and not line.startswith('#')]
 
 
-def test_browser_startup_migration_runs_playwright_cache_cleanup():
-    extension = (
-        PROJECT_ROOT
-        / "plugins"
-        / "_browser"
-        / "extensions"
-        / "python"
-        / "startup_migration"
-        / "_20_browser_playwright_cache.py"
-    ).read_text(encoding="utf-8")
+def test_browser_reuses_tuxee_display_bundle():
+    guest = (PROJECT_ROOT / 'plugins/_browser/sandbox/install.sh').read_text()
+    client = (PROJECT_ROOT / 'plugins/_browser/helpers/sandbox.py').read_text()
+    assert "SandboxMount(display_bundle, '/opt/tuxee-gui')" in client
+    assert '/opt/tuxee-gui/bin/tuxee-Xvnc' in guest
+    assert 'xpra-server' not in guest and 'https://xpra.org' not in guest
+    assert '/opt/tuxee-guest-bin/tuxee-Xvnc' in guest
 
-    assert "class BrowserPlaywrightCacheMigration(Extension)" in extension
-    assert "hooks.cleanup_playwright_cache()" in extension
-    assert "PrintStyle.warning" in extension
+
+def test_browser_startup_registers_viewer_routes(monkeypatch):
+    from plugins._browser.extensions.python.startup_migration._20_browser_routes import BrowserRoutes, virtual_desktop_routes
+
+    calls = []
+    monkeypatch.setattr(virtual_desktop_routes, 'install_route_hooks', lambda: calls.append(True))
+    BrowserRoutes(None).execute()
+    assert calls == [True]
+
+
+def test_browser_interactive_view_applies_keyboard_layout(monkeypatch):
+    from plugins._browser.sandbox import display as guest_display
+    from plugins._browser.sandbox.display import BrowserInteractiveView
+    browser_interactive_view_module = guest_display
+    commands = []
+
+    def fake_run(command, **kwargs):
+        commands.append(list(command))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(browser_interactive_view_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        browser_interactive_view_module.shutil,
+        "which",
+        lambda name: "/usr/bin/setxkbmap" if name == "setxkbmap" else None,
+    )
+    monkeypatch.setattr(
+        browser_interactive_view_module,
+        "keyboard_options",
+        lambda: {"layout": "de", "variant": "mac"},
+    )
+
+    view = BrowserInteractiveView("ctx-kb-apply")
+    view.display = 42
+    view._apply_keyboard_layout()
+
+    assert commands == [["/usr/bin/setxkbmap", "-display", ":42", "-layout", "de", "-I/opt/tuxee-gui/xkb", "-variant", "mac"]]
+
+    # no configured layout -> no setxkbmap call
+    monkeypatch.setattr(
+        browser_interactive_view_module,
+        "keyboard_options",
+        lambda: {"layout": "", "variant": ""},
+    )
+    view._apply_keyboard_layout()
+    assert len(commands) == 1
+
+
+@pytest.mark.anyio
+async def test_browser_interactive_views_use_authenticated_loopback_sessions(monkeypatch):
+    view = BrowserConnection('ctx')
+    async def start(context): pass
+    async def request(*args): return {'available': True, 'port': 44001, 'password': 'fixture-secret'}
+    monkeypatch.setattr(view, 'start', start)
+    monkeypatch.setattr(view, 'request', request)
+    try:
+        viewer = await view.call('ctx', 'interactive_viewer', 1)
+        endpoint = virtual_desktop.proxy_for_token(view.token)
+        assert endpoint.host == '127.0.0.1' and endpoint.port == 44001
+        assert endpoint.owner == 'browser-vnc' and endpoint.resize is not None
+        assert endpoint.password == 'fixture-secret' and 'password' not in viewer
+        assert viewer['token'] == view.token
+        assert viewer['url'] == f'/browser/vnc/session/{view.token}/index.html'
+    finally:
+        virtual_desktop.unregister_session(view.token)
 
 
 def test_browser_runtime_removes_stale_profile_singletons(monkeypatch, tmp_path):
@@ -2121,7 +2355,7 @@ def test_browser_runtime_removes_stale_profile_singletons(monkeypatch, tmp_path)
         "get_abs_path",
         lambda *parts: str(tmp_path.joinpath(*parts)),
     )
-    core = _BrowserRuntimeCore("stale-profile")
+    core = _BrowserRuntimeCore("stale-profile", profile=str(tmp_path / "profile"))
     core.profile_dir.mkdir(parents=True)
 
     for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
@@ -2136,26 +2370,68 @@ def test_browser_runtime_removes_stale_profile_singletons(monkeypatch, tmp_path)
 
 
 @pytest.mark.anyio
+async def test_browser_first_open_reuses_headful_bootstrap_page(monkeypatch):
+    class BootstrapPage:
+        url = "about:blank"
+
+        @staticmethod
+        def is_closed():
+            return False
+
+    page = BootstrapPage()
+
+    class Context:
+        closed = False
+        pages = [page]
+
+        @staticmethod
+        async def new_page():
+            raise AssertionError("The first headful tab must reuse Chrome's bootstrap page")
+
+    core = _BrowserRuntimeCore("headful")
+    core.context = Context()
+    core._bootstrap_page = page
+
+    async def register(registered_page):
+        assert registered_page is page
+        browser_page = BrowserPage(id=1, page=registered_page)
+        core.pages[1] = browser_page
+        return browser_page
+
+    async def settle(_page, short=False):
+        return None
+
+    async def state(browser_id):
+        return {"id": browser_id, "currentUrl": "about:blank"}
+
+    core._register_page = register
+    core._settle = settle
+    core._state = state
+
+
+    result = await core.open("about:blank")
+
+    assert result == {"id": 1, "state": {"id": 1, "currentUrl": "about:blank"}}
+    assert core._bootstrap_page is None
+
+
+@pytest.mark.anyio
 async def test_browser_runtime_restarts_when_cached_context_is_stale():
     starts = []
     stopped = []
 
     class StaleContext:
-        @property
-        def pages(self):
-            raise RuntimeError("Target page, context or browser has been closed")
+        closed = True
+
+        async def close(self):
+            stopped.append(True)
 
     class LiveContext:
-        pages = []
-
-    class FakePlaywright:
-        async def stop(self):
-            stopped.append(True)
+        closed = False
 
     core = _BrowserRuntimeCore("ctx")
     core.context = StaleContext()
-    core.playwright = FakePlaywright()
-    core.pages[4] = browser_runtime_module.BrowserPage(id=4, page=object())
+    core.pages[4] = BrowserPage(id=4, page=object())
     core.last_interacted_browser_id = 4
 
     async def fake_start():
@@ -2173,10 +2449,73 @@ async def test_browser_runtime_restarts_when_cached_context_is_stale():
     assert core.last_interacted_browser_id is None
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize('cancel', [False, True])
+async def test_browser_start_failure_stops_chromium_and_display(monkeypatch, cancel):
+    core = _BrowserRuntimeCore('failed-start')
+    stopped = []
+
+    class Chromium:
+        async def close(self):
+            stopped.append('chromium')
+
+    async def fail_start():
+        core.context = Chromium()
+        raise asyncio.CancelledError() if cancel else RuntimeError('launch failed')
+
+    monkeypatch.setattr(core, '_start', fail_start)
+    monkeypatch.setattr(core.interactive_view, 'close', lambda: stopped.append('guest'))
+    with pytest.raises(asyncio.CancelledError if cancel else RuntimeError):
+        await core.ensure_started()
+    assert stopped == ['chromium', 'guest']
+    assert core.context is None
+
+
+@pytest.mark.anyio
+async def test_requests_queued_behind_a_failed_launch_share_its_error_and_later_ones_retry(monkeypatch):
+    stages = []
+    core = _BrowserRuntimeCore('failed-start', on_startup=lambda stage, message: stages.append((stage, message)))
+    launches = []
+
+    async def fail_start():
+        launches.append(True)
+        await asyncio.sleep(0)
+        raise RuntimeError('Chromium started but did not open a window\nChromium reported: Corrupt session')
+
+    monkeypatch.setattr(core, '_start', fail_start)
+    monkeypatch.setattr(core.interactive_view, 'close', lambda: None)
+    results = await asyncio.gather(*(core.ensure_started() for _ in range(3)), return_exceptions=True)
+    assert [str(result) for result in results] == [
+        'Chromium started but did not open a window\nChromium reported: Corrupt session'] * 3
+    assert launches == [True]
+    assert stages == [('error', 'Browser startup failed: Chromium started but did not open a window')]
+    with pytest.raises(RuntimeError):
+        await core.ensure_started()
+    assert launches == [True, True]
+
+
+@pytest.mark.parametrize('content', ['', '{"download": {"default_dir', 'null'])
+def test_preferences_damaged_by_a_restart_do_not_block_startup(tmp_path, content):
+    core = _BrowserRuntimeCore('damaged-profile', profile=str(tmp_path / 'profile'), downloads=str(tmp_path / 'downloads'))
+    preferences = tmp_path / 'profile/Default/Preferences'
+    preferences.parent.mkdir(parents=True)
+    preferences.write_text(content, encoding='utf-8')
+    core._prepare_download_preferences()
+    assert json.loads(preferences.read_text(encoding='utf-8'))['download']['default_directory'] == str(tmp_path / 'downloads')
+    assert core._initial_url() == 'https://duckduckgo.com/'
+
+
+@pytest.mark.anyio
+async def test_browser_list_during_native_shutdown_does_not_restart():
+    core = _BrowserRuntimeCore("shared", tabs=[{"url": "https://example.com"}])
+    core.context = SimpleNamespace(closed=True)
+    assert await core.list() == {"browsers": [], "last_interacted_browser_id": None}
+
+
 def test_browser_runtime_context_close_event_clears_cached_state():
     core = _BrowserRuntimeCore("ctx")
-    core.context = object()
-    core.pages[4] = browser_runtime_module.BrowserPage(id=4, page=object())
+    core.context = SimpleNamespace(closed=False)
+    core.pages[4] = BrowserPage(id=4, page=object())
     core.last_interacted_browser_id = 4
 
     core._on_context_closed()
@@ -2255,7 +2594,6 @@ def test_browser_save_plugin_config_does_not_restart_runtimes_for_viewer_setting
         "_load_saved_browser_config",
         lambda project_name="", agent_profile="": {
             "extension_paths": [],
-            "browser_tab_scope": "per_context",
             "max_open_tabs": 32,
         },
     )
@@ -2275,7 +2613,7 @@ def test_browser_save_plugin_config_does_not_restart_runtimes_for_viewer_setting
         agent_profile="",
     )
 
-    assert result["browser_tab_scope"] == "shared"
+    assert "browser_tab_scope" not in result
     assert result["max_open_tabs"] == 12
     assert restarted == []
 
@@ -2690,7 +3028,7 @@ async def test_browser_viewer_subscribe_can_create_blank_tab_when_requested(monk
         def __init__(self) -> None:
             self.opened = False
 
-        async def call(self, method, *args):
+        async def call(self, method, *args, **kwargs):
             if method == "list":
                 if self.opened:
                     return {
@@ -2699,6 +3037,7 @@ async def test_browser_viewer_subscribe_can_create_blank_tab_when_requested(monk
                     }
                 return {"browsers": [], "last_interacted_browser_id": None}
             if method == "open":
+                assert kwargs == {"wait_until": "commit"}
                 self.opened = True
                 return {"id": 1, "state": {"id": 1, "currentUrl": "about:blank"}}
             raise AssertionError(method)
@@ -2780,18 +3119,67 @@ async def test_browser_viewer_subscribe_returns_initial_snapshot(monkeypatch):
 
     result = await handler.process(
         "browser_viewer_subscribe",
-        {"context_id": "ctx", "browser_id": 1, "viewport_width": 900, "viewport_height": 600},
+        {
+            "context_id": "ctx",
+            "browser_id": 1,
+            "viewport_width": 900,
+            "viewport_height": 600,
+        },
         "sid-snapshot",
     )
 
     assert result["active_browser_id"] == 1
     assert result["snapshot"]["image"] == "jpeg-data"
     assert result["browsers"] == [{"id": 1, "context_id": "ctx", "currentUrl": "https://example.com/"}]
-    assert result["all_browsers"] is False
-    assert result["tab_scope"] == "per_context"
+    assert result["all_browsers"] is True
+    assert result["tab_scope"] == "shared"
     assert ("screenshot", (1,), {"quality": ws_browser_module.SCREENSHOT_QUALITY}) in calls
 
     await handler.on_disconnect("sid-snapshot")
+
+
+@pytest.mark.anyio
+async def test_browser_viewer_subscribe_skips_snapshot_for_interactive(monkeypatch):
+    calls = []
+
+    class FakeRuntime:
+        async def call(self, method, *args, **kwargs):
+            calls.append(method)
+            if method == "list":
+                return {
+                    "browsers": [{"id": 1, "context_id": "ctx", "currentUrl": "about:blank"}],
+                    "last_interacted_browser_id": 1,
+                }
+            if method == "interactive_viewer":
+                return {"available": True, "browser_id": 1, "url": "/desktop/session/test/"}
+            if method == "screenshot":
+                raise AssertionError("Interactive Browser must not wait for a redundant screenshot")
+            raise AssertionError(method)
+
+    async def fake_get_runtime(context_id, create=True):
+        assert context_id == "ctx"
+        assert create is False
+        return FakeRuntime()
+
+    monkeypatch.setattr(ws_browser_module, "get_runtime", fake_get_runtime)
+    monkeypatch.setattr(ws_browser_module, "get_browser_config", lambda: {"browser_tab_scope": "per_context"})
+    monkeypatch.setattr(
+        ws_browser_module.AgentContext,
+        "get",
+        staticmethod(lambda context_id: SimpleNamespace(id=context_id)),
+    )
+
+    handler = ws_browser_module.WsBrowser(SimpleNamespace(), threading.RLock(), manager=None)
+    result = await handler.process(
+        "browser_viewer_subscribe",
+        {"context_id": "ctx", "browser_id": 1, "viewer_transport": "interactive"},
+        "sid-interactive",
+    )
+
+    assert result["viewer_transport"] == "interactive"
+    assert result["snapshot"] is None
+    assert "screenshot" not in calls
+    await handler.on_disconnect("sid-interactive")
 
 
 @pytest.mark.anyio
@@ -2802,6 +3190,7 @@ async def test_browser_viewer_subscribe_without_runtime_does_not_create_runtime(
         return None
 
     monkeypatch.setattr(ws_browser_module, "get_runtime", fake_get_runtime)
+    monkeypatch.setattr(ws_browser_module, "has_restorable_browser_tabs", lambda context_id: False)
     monkeypatch.setattr(ws_browser_module, "get_browser_config", lambda: {"browser_tab_scope": "per_context"})
     monkeypatch.setattr(
         ws_browser_module.AgentContext,
@@ -2827,38 +3216,154 @@ async def test_browser_viewer_subscribe_without_runtime_does_not_create_runtime(
 
 
 @pytest.mark.anyio
-async def test_browser_runtime_sessions_are_context_qualified(monkeypatch):
+async def test_browser_viewer_subscribe_starts_runtime_for_saved_tabs(monkeypatch):
+    calls = []
+
     class FakeRuntime:
         async def call(self, method, *args, **kwargs):
-            assert method == "list"
-            return {
-                "browsers": [{"id": 1, "context_id": "ctx-a", "currentUrl": "https://example.com/"}],
-                "last_interacted_browser_id": 1,
-            }
+            if method == "list":
+                return {
+                    "browsers": [
+                        {"id": 4, "context_id": "ctx", "currentUrl": "https://example.com/"}
+                    ],
+                    "last_interacted_browser_id": 4,
+                }
+            if method == "interactive_viewer":
+                return {"available": True, "browser_id": 4, "url": "/desktop/session/test/"}
+            raise AssertionError(method)
 
+    async def fake_get_runtime(context_id, create=True):
+        calls.append(create)
+        return FakeRuntime() if create else None
+
+    monkeypatch.setattr(ws_browser_module, "get_runtime", fake_get_runtime)
+    monkeypatch.setattr(ws_browser_module, "has_restorable_browser_tabs", lambda context_id: True)
+    monkeypatch.setattr(ws_browser_module, "get_browser_config", lambda: {"browser_tab_scope": "per_context"})
+    monkeypatch.setattr(
+        ws_browser_module.AgentContext,
+        "get",
+        staticmethod(lambda context_id: SimpleNamespace(id=context_id)),
+    )
+
+    handler = ws_browser_module.WsBrowser(SimpleNamespace(), threading.RLock(), manager=None)
+    result = await handler.process(
+        "browser_viewer_subscribe",
+        {"context_id": "ctx", "viewer_transport": "interactive"},
+        "sid-restore",
+    )
+
+    assert calls[:2] == [False, True]
+    assert result["active_browser_id"] == 4
+    assert result["browsers"][0]["currentUrl"] == "https://example.com/"
+    await handler.on_disconnect("sid-restore")
+
+
+@pytest.mark.anyio
+async def test_browser_context_handles_share_one_runtime(monkeypatch):
+    class FakeSharedRuntime:
+        instances = []
+
+        def __init__(self, context_id):
+            self.context_id = context_id
+            self.calls = []
+            self.closed = []
+            self.instances.append(self)
+
+        async def call_for(self, context_id, method, *args, **kwargs):
+            self.calls.append((context_id, method, args, kwargs))
+            return {"context_id": context_id, "method": method}
+
+        async def close(self, delete_profile=False):
+            self.closed.append(delete_profile)
+
+    monkeypatch.setattr(browser_runtime_module, "BrowserRuntime", FakeSharedRuntime)
     with browser_runtime_module._runtime_lock:
         previous_runtimes = dict(browser_runtime_module._runtimes)
+        previous_shared = browser_runtime_module._shared_runtime
         browser_runtime_module._runtimes.clear()
-        browser_runtime_module._runtimes["ctx-a"] = FakeRuntime()
+        browser_runtime_module._shared_runtime = None
     try:
-        sessions = await list_runtime_sessions()
+        first = await browser_runtime_module.get_runtime("ctx-a")
+        second = await browser_runtime_module.get_runtime("ctx-b")
+
+        assert first is not second
+        assert first._runtime is second._runtime
+        assert len(FakeSharedRuntime.instances) == 1
+        assert FakeSharedRuntime.instances[0].context_id == browser_runtime_module.SHARED_RUNTIME_ID
+        assert await first.call("list") == {"context_id": "ctx-a", "method": "list"}
+        assert await second.call("open", "https://example.org/") == {
+            "context_id": "ctx-b",
+            "method": "open",
+        }
+
+        await browser_runtime_module.close_runtime("ctx-a", delete_profile=True)
+        assert browser_runtime_module._shared_runtime is FakeSharedRuntime.instances[0]
+        assert all(call[1] != "close_context" for call in FakeSharedRuntime.instances[0].calls)
+
+        await browser_runtime_module.close_all_runtimes()
+        assert FakeSharedRuntime.instances[0].closed == [False]
     finally:
         with browser_runtime_module._runtime_lock:
             browser_runtime_module._runtimes.clear()
             browser_runtime_module._runtimes.update(previous_runtimes)
+            browser_runtime_module._shared_runtime = previous_shared
 
-    assert sessions == [
-        {
-            "context_id": "ctx-a",
-            "browsers": [{"id": 1, "context_id": "ctx-a", "currentUrl": "https://example.com/"}],
-            "last_interacted_browser_id": 1,
-        }
-    ]
+
+@pytest.mark.parametrize("legacy_name", ["shared", "ctx-a"])
+def test_shared_browser_runtime_adopts_first_requesting_legacy_profile(monkeypatch, tmp_path, legacy_name):
+    from plugins._sandboxing.helpers.storage import prepare_workspace
+    monkeypatch.setattr('plugins._browser.helpers.sandbox.worker.prepare_directory', prepare_workspace)
+    monkeypatch.setattr(
+        browser_runtime_module.files,
+        "get_abs_path",
+        lambda *parts: str(tmp_path.joinpath(*parts)),
+    )
+    legacy_profile = tmp_path / "tmp" / "browser" / "sessions" / legacy_name
+    (legacy_profile / "Default").mkdir(parents=True)
+    (legacy_profile / "Default" / "Cookies").write_bytes(b"legacy-session")
+    (legacy_profile / "SingletonLock").symlink_to("missing-host-123")
+
+    core = BrowserConnection(browser_runtime_module.SHARED_RUNTIME_ID)
+    core.adopt_legacy_profile("ctx-a")
+
+    assert not legacy_profile.exists()
+    assert (core.profile / "Default" / "Cookies").read_bytes() == b"legacy-session"
+    assert core.profile == tmp_path / "usr/plugins/_browser/profile"
+    assert (core.profile / "SingletonLock").is_symlink()
+
+
+def test_browser_profile_migration_preserves_existing_profile(monkeypatch, tmp_path):
+    monkeypatch.setattr(browser_runtime_module.files, "get_abs_path", lambda *parts: str(tmp_path.joinpath(*parts)))
+    core = BrowserConnection("ctx-a")
+    core.profile.mkdir(parents=True)
+    (core.profile / "Cookies").write_bytes(b"current")
+    legacy = tmp_path / "tmp/browser/sessions/shared"
+    legacy.mkdir(parents=True)
+    (legacy / "Cookies").write_bytes(b"legacy")
+    core.adopt_legacy_profile("ctx-a")
+    assert (core.profile / "Cookies").read_bytes() == b"current"
+    assert (legacy / "Cookies").read_bytes() == b"legacy"
+
+
+def test_browser_profile_migration_does_not_publish_an_incomplete_copy(monkeypatch, tmp_path):
+    monkeypatch.setattr(browser_runtime_module.files, "get_abs_path", lambda *parts: str(tmp_path.joinpath(*parts)))
+    core = BrowserConnection("ctx-a")
+    legacy = tmp_path / "tmp/browser/sessions/shared"
+    legacy.mkdir(parents=True)
+    (legacy / "Cookies").write_bytes(b"legacy")
+    def fail_copy(*args):
+        raise OSError("copy interrupted")
+    monkeypatch.setattr("plugins._browser.helpers.sandbox.worker.prepare_directory", fail_copy)
+    with pytest.raises(OSError, match="copy interrupted"):
+        core.adopt_legacy_profile("ctx-a")
+    assert not core.profile.exists()
+    assert (legacy / "Cookies").read_bytes() == b"legacy"
+    assert list(core.profile.parent.iterdir()) == []
 
 
 @pytest.mark.anyio
 async def test_browser_runtime_refuses_new_tabs_when_context_limit_is_reached(monkeypatch):
-    core = _BrowserRuntimeCore("ctx-limit")
+    core = _BrowserRuntimeCore("ctx-limit", config={"max_open_tabs": 2})
     core.pages = {
         1: BrowserPage(1, SimpleNamespace()),
         2: BrowserPage(2, SimpleNamespace()),
@@ -2868,11 +3373,7 @@ async def test_browser_runtime_refuses_new_tabs_when_context_limit_is_reached(mo
         return None
 
     monkeypatch.setattr(core, "ensure_started", fake_ensure_started)
-    monkeypatch.setattr(
-        browser_runtime_module,
-        "get_browser_config",
-        lambda: {"max_open_tabs": 2, "default_homepage": "about:blank"},
-    )
+    core.config["max_open_tabs"] = 2
 
     with pytest.raises(RepairableException, match="Browser tab limit reached"):
         await core.open("https://example.com/")
@@ -2899,58 +3400,7 @@ async def test_browser_viewer_command_returns_only_requested_context_tabs(monkey
     handler = ws_browser_module.WsBrowser(
         SimpleNamespace(),
         threading.RLock(),
-        manager=None,
-    )
-
-    result = await handler.process(
-        "browser_viewer_command",
-        {"context_id": "ctx-a", "command": "list"},
-        "sid-1",
-    )
-
-    assert result["all_browsers"] is False
-    assert result["tab_scope"] == "per_context"
-    assert result["active_browser_context_id"] == "ctx-a"
-    assert result["browsers"] == [{"id": 1, "context_id": "ctx-a", "currentUrl": "about:blank"}]
-
-
-@pytest.mark.anyio
-async def test_browser_viewer_command_can_return_shared_context_tabs(monkeypatch):
-    class FakeRuntime:
-        async def call(self, method, *args, **kwargs):
-            if method == "list":
-                return {
-                    "browsers": [{"id": 1, "context_id": "ctx-a", "currentUrl": "about:blank"}],
-                    "last_interacted_browser_id": 1,
-                }
-            raise AssertionError(method)
-
-    async def fake_get_runtime(context_id, create=True):
-        assert context_id == "ctx-a"
-        return FakeRuntime()
-
-    async def fake_list_runtime_sessions():
-        return [
-            {
-                "context_id": "ctx-a",
-                "browsers": [{"id": 1, "context_id": "ctx-a", "currentUrl": "about:blank"}],
-                "last_interacted_browser_id": 1,
-            },
-            {
-                "context_id": "ctx-b",
-                "browsers": [{"id": 1, "context_id": "ctx-b", "currentUrl": "https://example.org/"}],
-                "last_interacted_browser_id": 1,
-            },
-        ]
-
-    monkeypatch.setattr(ws_browser_module, "get_browser_config", lambda: {"browser_tab_scope": "shared"})
-    monkeypatch.setattr(ws_browser_module, "get_runtime", fake_get_runtime)
-    monkeypatch.setattr(ws_browser_module, "list_runtime_sessions", fake_list_runtime_sessions)
-
-    handler = ws_browser_module.WsBrowser(
-        SimpleNamespace(),
-        threading.RLock(),
-        manager=None,
+        manager=_TestWsManager(),
     )
 
     result = await handler.process(
@@ -2962,7 +3412,7 @@ async def test_browser_viewer_command_can_return_shared_context_tabs(monkeypatch
     assert result["all_browsers"] is True
     assert result["tab_scope"] == "shared"
     assert result["active_browser_context_id"] == "ctx-a"
-    assert [browser["context_id"] for browser in result["browsers"]] == ["ctx-a", "ctx-b"]
+    assert result["browsers"] == [{"id": 1, "context_id": "ctx-a", "currentUrl": "about:blank"}]
 
 
 @pytest.mark.anyio
@@ -2998,52 +3448,6 @@ async def test_browser_viewer_sessions_lists_only_requested_context_without_crea
     assert result == {
         "context_id": "ctx-b",
         "browsers": [{"id": 1, "context_id": "ctx-b", "currentUrl": "about:blank"}],
-        "all_browsers": False,
-        "tab_scope": "per_context",
-    }
-
-
-@pytest.mark.anyio
-async def test_browser_viewer_sessions_can_list_shared_context_tabs(monkeypatch):
-    async def fake_list_runtime_sessions():
-        return [
-            {
-                "context_id": "ctx-a",
-                "browsers": [{"id": 1, "context_id": "ctx-a", "currentUrl": "about:blank"}],
-                "last_interacted_browser_id": 1,
-            },
-            {
-                "context_id": "ctx-b",
-                "browsers": [{"id": 1, "context_id": "ctx-b", "currentUrl": "https://example.org/"}],
-                "last_interacted_browser_id": 1,
-            },
-        ]
-
-    async def fail_get_runtime(*args, **kwargs):
-        raise AssertionError("shared sessions refresh must not fetch one runtime")
-
-    monkeypatch.setattr(ws_browser_module, "get_browser_config", lambda: {"browser_tab_scope": "shared"})
-    monkeypatch.setattr(ws_browser_module, "list_runtime_sessions", fake_list_runtime_sessions)
-    monkeypatch.setattr(ws_browser_module, "get_runtime", fail_get_runtime)
-
-    handler = ws_browser_module.WsBrowser(
-        SimpleNamespace(),
-        threading.RLock(),
-        manager=None,
-    )
-
-    result = await handler.process(
-        "browser_viewer_sessions",
-        {"context_id": "ctx-b"},
-        "sid-1",
-    )
-
-    assert result == {
-        "context_id": "ctx-b",
-        "browsers": [
-            {"id": 1, "context_id": "ctx-a", "currentUrl": "about:blank"},
-            {"id": 1, "context_id": "ctx-b", "currentUrl": "https://example.org/"},
-        ],
         "all_browsers": True,
         "tab_scope": "shared",
     }
@@ -3080,6 +3484,7 @@ async def test_browser_viewer_viewport_input_dispatches_resize(monkeypatch):
             "width": 1280,
             "height": 720,
             "restart_stream": True,
+            "viewer_transport": "interactive",
         },
         "sid-1",
     )
@@ -3089,8 +3494,66 @@ async def test_browser_viewer_viewport_input_dispatches_resize(monkeypatch):
         "snapshot": None,
     }
     assert calls == [
-        ("set_viewport", (7, 1280, 720), {"restart_screencast": True})
+        (
+            "set_viewport",
+            (7, 1280, 720),
+            {
+                "restart_screencast": True,
+                "resize_interactive": True,
+                "include_state": False,
+            },
+        )
     ]
+
+
+@pytest.mark.anyio
+async def test_browser_interactive_resize_uses_native_window_viewport():
+    fitted = []
+
+    class FakePage:
+        viewport_size = None
+
+        async def set_viewport_size(self, viewport):
+            raise AssertionError("Interactive native viewport must not enable emulation")
+
+    class FakeInteractiveView:
+        display = 0
+        width = 1024
+        height = 768
+
+        def resize(self, width, height):
+            self.width = width
+            self.height = height
+            return {"ok": True, "width": width, "height": height}
+
+    page = FakePage()
+    core = _BrowserRuntimeCore("ctx")
+    core.context = SimpleNamespace(closed=False)
+    core.pages[7] = BrowserPage(id=7, page=page)
+    core.interactive_view = FakeInteractiveView()
+
+    async def fake_fit(fitted_page):
+        fitted.append(fitted_page)
+
+    async def fake_state(browser_id):
+        return {"id": browser_id}
+
+    core._fit_browser_window = fake_fit
+    core._state = fake_state
+
+    result = await core.set_viewport(
+        7,
+        1280,
+        720,
+        resize_interactive=True,
+        include_state=False,
+    )
+
+    assert result == {
+        "state": None,
+        "viewport": {"width": 1280, "height": 720},
+    }
+    assert fitted == [page]
 
 
 @pytest.mark.anyio
@@ -3100,14 +3563,15 @@ async def test_browser_runtime_restarts_screencast_without_resizing_same_viewpor
     settled = []
 
     class FakePage:
-        viewport_size = {"width": 1280, "height": 720}
+        async def evaluate(self, script, **kwargs):
+            return {"width": 1280, "height": 720}
 
         async def set_viewport_size(self, viewport):
             viewport_calls.append(dict(viewport))
 
     core = _BrowserRuntimeCore("ctx")
-    core.context = object()
-    core.pages[7] = browser_runtime_module.BrowserPage(id=7, page=FakePage())
+    core.context = SimpleNamespace(closed=False)
+    core.pages[7] = BrowserPage(id=7, page=FakePage())
 
     async def fake_stop_screencasts(browser_id):
         stopped.append(browser_id)
@@ -3140,14 +3604,15 @@ async def test_browser_runtime_applies_changed_viewport_once():
     settled = []
 
     class FakePage:
-        viewport_size = {"width": 1024, "height": 768}
+        async def evaluate(self, script, **kwargs):
+            return {"width": 1024, "height": 768}
 
         async def set_viewport_size(self, viewport):
             calls.append(("viewport", dict(viewport)))
 
     core = _BrowserRuntimeCore("ctx")
-    core.context = object()
-    core.pages[7] = browser_runtime_module.BrowserPage(id=7, page=FakePage())
+    core.context = SimpleNamespace(closed=False)
+    core.pages[7] = BrowserPage(id=7, page=FakePage())
 
     async def fake_stop_screencasts(browser_id):
         stopped.append(browser_id)
@@ -3199,17 +3664,21 @@ async def test_browser_runtime_screenshot_file_defaults_to_chat_scoped_artifact(
                 Path(kwargs["path"]).write_bytes(b"image-bytes")
             return b"image-bytes"
 
-        async def title(self):
-            return "Blank"
+        async def evaluate(self, script, payload=None, **kwargs):
+            return {"title": "Blank", "canGoBack": False, "loading": False}
 
-        async def evaluate(self, script, payload=None):
-            return 1
+    core = _BrowserRuntimeCore(browser_runtime_module.SHARED_RUNTIME_ID)
+    core.context = SimpleNamespace(closed=False)
+    core.pages[5] = BrowserPage(
+        id=5,
+        page=FakePage(),
+    )
+    token = core.request_context_id.set("ctx/id")
 
-    core = _BrowserRuntimeCore("ctx/id")
-    core.context = object()
-    core.pages[5] = browser_runtime_module.BrowserPage(id=5, page=FakePage())
-
-    result = await core.screenshot_file(5, quality=500)
+    try:
+        result = BrowserConnection("ctx/id").save_screenshot(await core.screenshot_file(5, quality=500), "")
+    finally:
+        core.request_context_id.reset(token)
 
     assert Path(result["path"]).read_bytes() == b"image-bytes"
     assert result["a0_path"].startswith("/a0/usr/chats/ctx_id/screenshots/browser/browser-5-")
@@ -3229,12 +3698,15 @@ async def test_browser_runtime_screenshot_file_defaults_to_chat_scoped_artifact(
     assert "path" not in screenshot_calls[-1]
 
     png_path = tmp_path / "custom.png"
-    png_result = await core.screenshot_file(5, quality=1, full_page=True, path=str(png_path))
+    token = core.request_context_id.set("ctx/id")
+    try:
+        png_result = BrowserConnection("ctx/id").save_screenshot(await core.screenshot_file(5, quality=1, full_page=True, path=str(png_path)), str(png_path))
+    finally:
+        core.request_context_id.reset(token)
 
     assert png_result["path"] == str(png_path)
     assert png_result["mime"] == "image/png"
     assert screenshot_calls[-1] == {
-        "path": str(png_path),
         "type": "png",
         "full_page": True,
     }
@@ -3242,7 +3714,7 @@ async def test_browser_runtime_screenshot_file_defaults_to_chat_scoped_artifact(
 
 @pytest.mark.anyio
 async def test_vision_load_materializes_ephemeral_browser_refs(monkeypatch, tmp_path):
-    monkeypatch.setitem(sys.modules, "helpers.tool", SimpleNamespace(Response=_TestResponse, Tool=_TestTool))
+    monkeypatch.setitem(sys.modules, "helpers.tool", SimpleNamespace(Response=_TestResponse, Tool=_TestTool, coerce_bool=helpers.tool.coerce_bool))
     history_stub = ModuleType("helpers.history")
 
     class _RawMessage(dict):
@@ -3262,17 +3734,16 @@ async def test_vision_load_materializes_ephemeral_browser_refs(monkeypatch, tmp_
 
     monkeypatch.setattr(vision_load_module.chat_media.files, "get_abs_path", fake_get_abs_path)
     monkeypatch.setattr(vision_load_module.chat_media.files, "normalize_a0_path", fake_normalize_a0_path)
-    monkeypatch.setattr(
-        vision_load_module.plugins,
-        "get_plugin_config",
-        lambda *args, **kwargs: {"chat_model": {"max_embeds": 10}},
-    )
+    monkeypatch.setattr(vision_load_module, "get_chat_model_config", lambda _agent: {"vision": True, "max_embeds": 10})
+    monkeypatch.setattr(vision_load_module, "get_vision_model_config", lambda _agent: {})
 
     tool_results = []
     messages = []
     updates = []
     agent = SimpleNamespace(
-        context=SimpleNamespace(id="ctx-vision"),
+        context=SimpleNamespace(
+            id="ctx-vision", get_data=lambda *_args, **_kwargs: None
+        ),
         agent_name="Agent 0",
         hist_add_tool_result=lambda *args, **kwargs: tool_results.append((args, kwargs)),
         hist_add_message=lambda *args, **kwargs: messages.append((args, kwargs)),
@@ -3303,7 +3774,7 @@ async def test_vision_load_materializes_ephemeral_browser_refs(monkeypatch, tmp_
     assert stored_ref.startswith("/a0/usr/chats/ctx-vision/screenshots/browser/browser-shot-")
     stored_path = tmp_path / stored_ref.removeprefix("/a0/")
     assert stored_path.read_bytes() == __import__("base64").b64decode(SMALL_JPEG_10X10)
-    assert updates[-1]["result"] == "1 images loaded, 0 skipped"
+    assert updates[-1]["content"] == response.message
 
 
 @pytest.mark.anyio
@@ -3321,7 +3792,7 @@ async def test_browser_runtime_ref_point_resolution_applies_offsets():
         def __init__(self):
             self.mouse = FakeMouse()
 
-        async def evaluate(self, script, payload=None):
+        async def evaluate(self, script, payload=None, **kwargs):
             eval_payloads.append((script, payload))
             if payload and "offsets" in payload:
                 return {
@@ -3330,14 +3801,11 @@ async def test_browser_runtime_ref_point_resolution_applies_offsets():
                     "rect": {"x": 10, "y": 20, "width": 100, "height": 40},
                     "selector": "#target",
                 }
-            return 1
-
-        async def title(self):
-            return "Blank"
+            return {"title": "Blank", "canGoBack": False, "loading": False}
 
     core = _BrowserRuntimeCore("ctx")
-    core.context = object()
-    core.pages[7] = browser_runtime_module.BrowserPage(id=7, page=FakePage())
+    core.context = SimpleNamespace(closed=False)
+    core.pages[7] = BrowserPage(id=7, page=FakePage())
     core._ensure_content_helper = lambda _page: asyncio.sleep(0)
 
     result = await core.hover(7, ref=4, offset_x=3, offset_y=5)
@@ -3366,9 +3834,9 @@ def test_browser_runtime_upload_path_normalization(monkeypatch, tmp_path):
         lambda *parts: str(tmp_path.joinpath(*parts)),
     )
 
-    assert _BrowserRuntimeCore._normalize_upload_paths(path=str(first)) == [str(first)]
-    assert _BrowserRuntimeCore._normalize_upload_paths(paths=["second.txt"]) == [str(second)]
-    assert _BrowserRuntimeCore._normalize_upload_paths(path=str(first), paths=["second.txt"]) == [
+    assert upload_request(path=str(first))["paths"] == [str(first)]
+    assert upload_request(paths=["second.txt"])["paths"] == [str(second)]
+    assert upload_request(path=str(first), paths=["second.txt"])["paths"] == [
         str(second),
         str(first),
     ]
@@ -3392,7 +3860,7 @@ async def test_browser_runtime_clipboard_paste_uses_dom_bridge():
         def __init__(self):
             self.keyboard = FakeKeyboard()
 
-        async def evaluate(self, script, payload=None):
+        async def evaluate(self, script, payload=None, **kwargs):
             if payload is not None:
                 eval_payloads.append((script, payload))
                 return {
@@ -3401,15 +3869,12 @@ async def test_browser_runtime_clipboard_paste_uses_dom_bridge():
                     "changed": True,
                     "default_prevented": False,
                 }
-            return 1
-
-        async def title(self):
-            return "Blank"
+            return {"title": "Blank", "canGoBack": False, "loading": False}
 
     page = FakePage()
     core = _BrowserRuntimeCore("ctx")
-    core.context = object()
-    core.pages[7] = browser_runtime_module.BrowserPage(id=7, page=page)
+    core.context = SimpleNamespace(closed=False)
+    core.pages[7] = BrowserPage(id=7, page=page)
 
     async def fake_settle(_page, short=False):
         settled.append(short)
@@ -3442,7 +3907,7 @@ async def test_browser_runtime_clipboard_paste_falls_back_to_keyboard_insert_tex
         def __init__(self):
             self.keyboard = FakeKeyboard()
 
-        async def evaluate(self, script, payload=None):
+        async def evaluate(self, script, payload=None, **kwargs):
             if payload is not None:
                 return {
                     "action": "paste",
@@ -3450,15 +3915,12 @@ async def test_browser_runtime_clipboard_paste_falls_back_to_keyboard_insert_tex
                     "changed": False,
                     "default_prevented": False,
                 }
-            return 1
-
-        async def title(self):
-            return "Blank"
+            return {"title": "Blank", "canGoBack": False, "loading": False}
 
     page = FakePage()
     core = _BrowserRuntimeCore("ctx")
-    core.context = object()
-    core.pages[7] = browser_runtime_module.BrowserPage(id=7, page=page)
+    core.context = SimpleNamespace(closed=False)
+    core.pages[7] = BrowserPage(id=7, page=page)
     core._settle = lambda _page, short=False: asyncio.sleep(0)
 
     result = await core.clipboard(7, action="paste", text="hello")
@@ -3631,8 +4093,8 @@ def test_browser_runtime_normalizes_multi_group_ids_and_modifiers():
 
 def test_browser_runtime_background_focus_restores_previous_active_tab():
     core = _BrowserRuntimeCore("ctx")
-    core.pages[1] = browser_runtime_module.BrowserPage(id=1, page=object())
-    core.pages[2] = browser_runtime_module.BrowserPage(id=2, page=object())
+    core.pages[1] = BrowserPage(id=1, page=object())
+    core.pages[2] = BrowserPage(id=2, page=object())
 
     assert core._background_focus_target(previous_focus=1, fallback_id=2) == 1
 
@@ -3659,3 +4121,351 @@ def test_legacy_browser_dependency_is_removed():
     assert ("browser" + "-use") not in (PROJECT_ROOT / "requirements.txt").read_text(
         encoding="utf-8"
     )
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_context_cleanup_preserves_shared_event_loop(monkeypatch, timeout):
+    calls = []
+
+    class CleanupTask:
+        def __init__(self, thread_name):
+            calls.append(("thread", thread_name))
+
+        def start_task(self, fn, context_id, **kwargs):
+            calls.append(("close", context_id))
+
+        def result_sync(self, timeout):
+            if should_timeout:
+                raise TimeoutError("cleanup timed out")
+
+        def kill(self, terminate_thread=False):
+            assert not terminate_thread, "Other context cleanup tasks share this thread"
+            calls.append(("cancel", None))
+
+    should_timeout = timeout
+    monkeypatch.setattr(browser_runtime_module, "DeferredTask", CleanupTask)
+    if timeout:
+        with pytest.raises(TimeoutError):
+            browser_runtime_module.close_runtime_sync("first")
+    else:
+        browser_runtime_module.close_runtime_sync("first")
+    assert calls == [("thread", "BrowserCleanup"), ("close", "first"), ("cancel", None)]
+
+
+def test_browser_download_preferences_preserve_user_settings(monkeypatch, tmp_path):
+    monkeypatch.setattr(browser_runtime_module.files, "get_abs_path", lambda *parts: str(tmp_path.joinpath(*parts)))
+    core = _BrowserRuntimeCore("downloads", profile=str(tmp_path / "profile"), downloads=str(tmp_path / "downloads"))
+    path = core.profile_dir / "Default" / "Preferences"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"download": {"prompt_for_download": True}, "unrelated": {"keep": 1}}))
+    core._prepare_download_preferences()
+    saved = json.loads(path.read_text())
+    assert saved["download"] == {"prompt_for_download": True, "default_directory": str(core.downloads_dir)}
+    assert saved["unrelated"] == {"keep": 1}
+    saved["download"]["default_directory"] = "/custom/downloads"
+    path.write_text(json.dumps(saved))
+    core._prepare_download_preferences()
+    assert json.loads(path.read_text()) == saved
+
+
+@pytest.mark.anyio
+async def test_browser_zoom_targets_private_display_and_rejects_invalid_direction(monkeypatch):
+    core = _BrowserRuntimeCore("zoom")
+    calls = []
+
+    async def started():
+        pass
+
+    async def focused():
+        calls.append("focus")
+
+    async def state(browser_id):
+        return {"id": browser_id, "zoom": 110}
+
+    core.ensure_started = started
+    core._state = state
+    core.interactive_view.display = 77
+    core.pages[1] = BrowserPage(id=1, page=SimpleNamespace(bring_to_front=focused))
+    import plugins._browser.sandbox.runtime as guest
+    def call(command, **kwargs):
+        assert kwargs['env']['DISPLAY'] == ':77'
+        calls.append(command)
+    monkeypatch.setattr(guest.subprocess, 'run', call)
+    assert await core.zoom(1, 'in') == {'id': 1, 'zoom': 110}
+    assert calls == ['focus', ['xdotool', 'key', '--clearmodifiers', 'ctrl+plus']]
+    with pytest.raises(ValueError, match="Zoom direction"):
+        await core.zoom(1, "in; arbitrary-command")
+    assert len(calls) == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("enabled,capture,expected", [(False, True, False), (True, False, False), (True, True, True)])
+async def test_annotation_screenshots_require_saved_opt_in_and_explicit_capture(monkeypatch, enabled, capture, expected):
+    calls = []
+    agent = object()
+
+    class Runtime:
+        async def call(self, method, *args, **kwargs):
+            calls.append(method)
+            return {"image": "anBlZw==", "mime": "image/jpeg"} if method == "screenshot" else {"kind": "element"}
+
+    async def runtime(*args, **kwargs):
+        return Runtime()
+
+    def config(agent=None):
+        assert agent is not None
+        return {"annotation_screenshots": enabled}
+
+    monkeypatch.setattr(ws_browser_module, "get_runtime", runtime)
+    monkeypatch.setattr(ws_browser_module.AgentContext, "get", lambda context_id: SimpleNamespace(agent0=agent))
+    monkeypatch.setattr(ws_browser_module, "get_browser_config", config)
+    handler = ws_browser_module.WsBrowser(SimpleNamespace(), threading.RLock(), manager=None)
+    result = await handler.process("browser_viewer_annotation", {
+        "context_id": "ctx", "browser_id": 1, "capture_screenshot": capture,
+        "payload": {"kind": "element"},
+    }, "sid")
+    assert ("screenshot" in result) is expected
+    if capture:
+        assert result["annotation_screenshots"] is enabled
+    assert calls == (["annotation_target", "screenshot"] if expected else ["annotation_target"])
+    assert normalize_browser_config({})["annotation_screenshots"] is False
+    assert normalize_browser_config({"annotation_screenshots": "false"})["annotation_screenshots"] is False
+
+
+@pytest.mark.anyio
+async def test_quick_browser_location_saves_current_project_and_validates_input(monkeypatch):
+    from plugins._browser.api import extensions as api
+
+    saved = []
+    context = SimpleNamespace()
+    agent = SimpleNamespace(context=context)
+    handler = api.Extensions(SimpleNamespace(), threading.RLock())
+    monkeypatch.setattr(handler, "_agent_from_input", lambda data: agent)
+    monkeypatch.setattr(handler, "_browser_extension_payload", lambda agent=None: {"ok": True})
+    monkeypatch.setattr(api, "get_browser_config", lambda agent=None: {"runtime_backend": "container", "proxy_server": "http://proxy.test"})
+    monkeypatch.setattr(api.projects, "get_context_project_name", lambda ctx: "my-project")
+    monkeypatch.setattr(api.plugins, "save_plugin_config", lambda *args: saved.append(args))
+    for value in ("host_required", "container"):
+        assert await handler.process({"action": "set_runtime_backend", "context_id": "ctx", "runtime_backend": value}, None) == {"ok": True}
+        assert saved[-1] == ("_browser", "my-project", "", {"runtime_backend": value, "proxy_server": "http://proxy.test"})
+    for value in ("wrong", [], None):
+        result = await handler.process({"action": "set_runtime_backend", "runtime_backend": value}, None)
+        assert result["ok"] is False
+    monkeypatch.setattr(handler, "_agent_from_input", lambda data: None)
+    result = await handler.process({"action": "set_runtime_backend", "context_id": "deleted", "runtime_backend": "container"}, None)
+    assert result["ok"] is False
+    assert len(saved) == 2
+
+
+def test_browser_annotation_attachments_and_quick_setting_failure():
+    source = (PROJECT_ROOT / "plugins/_browser/webui/browser-store.js").read_text()
+    source = source[source.index("const BROWSER_SUBSCRIBE_TIMEOUT_MS"):source.index("export const store")]
+    script = """
+import assert from 'node:assert/strict';
+let response;
+let request;
+const notices = [];
+const notificationStore = { addFrontendToastOnly: (...args) => notices.push(args) };
+const callJsonApi = async (path, payload) => { request = payload; return response; };
+const attachmentsStore = { files: [], getAttachmentDisplayInfo: () => ({}), addAttachment(item) { this.files.push(item); } };
+""" + source + """
+Object.assign(model, { resolveContextId: () => 'ctx', contextId: 'ctx', activeBrowserContextId: 'ctx' });
+model.annotationComments = [
+  {id: 'ours', contextId: 'ctx', browserId: 1, screenshot: {image: btoa('jpeg')}},
+  {id: 'other', contextId: 'other', browserId: 2, screenshot: {image: btoa('private')}},
+];
+model.attachAnnotationScreenshots();
+assert.equal(attachmentsStore.files.length, 0);
+model.annotationScreenshots = true;
+model.attachAnnotationScreenshots();
+assert.equal(attachmentsStore.files.length, 1);
+assert.equal(await attachmentsStore.files[0].file.text(), 'jpeg');
+assert.equal(attachmentsStore.files[0].name, 'annotation-1-ours.jpg');
+response = {ok: true, runtime_backend: 'host_required', annotation_screenshots: false};
+await model.setRuntimeBackend('host_required');
+assert.equal(request.context_id, 'ctx');
+assert.equal(model.runtimeBackend, 'host_required');
+assert.equal(model.runtimeBackendSaving, false);
+response = {ok: false, error: 'save failed'};
+await model.setRuntimeBackend('container');
+assert.equal(model.runtimeBackend, 'host_required');
+assert.equal(model.runtimeBackendSaving, false);
+assert.deepEqual(notices.at(-1), ['error', 'save failed']);
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("width,height", [(1200, 700), (0, 0)])
+async def test_browser_interactive_viewer_reuses_the_automated_page(width, height):
+    class FakePage:
+        viewport_size = {"width": 1800, "height": 1050}
+
+    class FakeInteractiveView:
+        def __init__(self):
+            self.ensure_calls = []
+
+        def ensure_viewer(self, width, height):
+            self.ensure_calls.append((width, height))
+            return {
+                "available": True,
+                "token": "browser-token",
+                "url": "/desktop/session/browser-token/",
+                "width": width or 1200,
+                "height": height or 700,
+            }
+
+    page = FakePage()
+    interactive_view = FakeInteractiveView()
+    viewport_calls = []
+    stopped = []
+    core = _BrowserRuntimeCore("ctx")
+    core.context = SimpleNamespace(closed=False)
+    core.pages[7] = BrowserPage(id=7, page=page)
+    core.interactive_view = interactive_view
+
+    async def ensure_started():
+        return None
+
+    async def stop_screencasts(browser_id):
+        stopped.append(browser_id)
+
+    async def set_viewport(browser_id, width, height, **kwargs):
+        viewport_calls.append((browser_id, width, height, kwargs))
+        return {"state": {"id": browser_id}, "viewport": {"width": width, "height": height}}
+
+    core.ensure_started = ensure_started
+    core._stop_screencasts_for_browser = stop_screencasts
+    core.set_viewport = set_viewport
+
+    result = await core.interactive_viewer(7, width=width, height=height)
+
+    assert core.pages[7].page is page
+    assert interactive_view.ensure_calls == [(width, height)]
+    assert stopped == [7]
+    assert viewport_calls == [(7, 1200, 700, {"resize_interactive": True})]
+    assert core.last_interacted_browser_id == 7
+    assert result["url"] == "/desktop/session/browser-token/"
+
+
+
+@pytest.mark.anyio
+async def test_browser_interactive_window_fits_native_toolbar_without_fullscreen():
+    commands = []
+
+    class FakePage:
+        async def send(self, method, params=None):
+            commands.append((method, params))
+            if method == "Browser.getWindowForTarget":
+                return {"windowId": 7, "bounds": {"windowState": "normal"}}
+            return {}
+
+    fake_page = FakePage()
+    core = _BrowserRuntimeCore("ctx")
+    core.context = SimpleNamespace(closed=False)
+    core.interactive_view = SimpleNamespace(display=0, width=1200, height=700)
+
+    await core._fit_browser_window(fake_page)
+    core.interactive_view.width = 1280
+    core.interactive_view.height = 720
+    await core._fit_browser_window(fake_page)
+
+    assert commands == [
+        ("Browser.getWindowForTarget", None),
+        (
+            "Browser.setWindowBounds",
+            {
+                "windowId": 7,
+                "bounds": {
+                    "windowState": "normal",
+                    "left": 0,
+                    "top": 0,
+                    "width": 1200,
+                    "height": 700,
+                },
+            },
+        ),
+        ("Browser.getWindowForTarget", None),
+        (
+            "Browser.setWindowBounds",
+            {
+                "windowId": 7,
+                "bounds": {
+                    "windowState": "normal",
+                    "left": 0,
+                    "top": 0,
+                    "width": 1280,
+                    "height": 720,
+                },
+            },
+        ),
+    ]
+
+
+
+@pytest.mark.anyio
+async def test_browser_viewer_falls_back_when_interactive_runtime_is_unavailable():
+    calls = []
+
+    class FakeRuntime:
+        async def call(self, method, *args, **kwargs):
+            calls.append((method, args, kwargs))
+            return {"available": False, "error": "native viewer unavailable"}
+
+    handler = ws_browser_module.WsBrowser(SimpleNamespace(), threading.RLock(), manager=None)
+    transport, viewer = await handler._effective_viewer(
+        FakeRuntime(),
+        7,
+        {
+            "viewer_transport": "interactive",
+            "viewport_width": 1200,
+            "viewport_height": 700,
+        },
+    )
+
+    assert transport == ws_browser_module.VIEWER_TRANSPORT_SCREENCAST
+    assert viewer == {"available": False, "error": "native viewer unavailable"}
+    assert calls == [("interactive_viewer", (7,), {"width": 1200, "height": 700})]
+
+
+@pytest.mark.anyio
+async def test_agent_list_groups_native_windows_and_allows_cross_chat_handoff():
+    class Page:
+        def __init__(self, title):
+            self.url = f"https://example.org/{title}"
+            self.title = title
+
+        async def evaluate(self, *_args, **_kwargs):
+            return {"title": self.title, "visible": True, "focused": self.title == "two"}
+
+    core = _BrowserRuntimeCore("shared")
+    core.context = SimpleNamespace(closed=False)
+    core.pages = {i: BrowserPage(i, Page(title)) for i, title in enumerate(("one", "two"), start=1)}
+    core.interactive_view = SimpleNamespace(display_name=":1")
+    for tab in core.pages.values():
+        async def send(method, window_id=tab.id + 10):
+            assert method == "Browser.getWindowForTarget"
+            return {"windowId": window_id}
+        tab.page.send = send
+    for ctx in ("chat-a", "chat-b"):
+        token = core.request_context_id.set(ctx)
+        try:
+            result = await core.list_windows()
+            assert result["active_tab"] == 2
+            assert [(w["window_id"], w["selected_tab"]) for w in result["windows"]] == [(11, 1), (12, 2)]
+            assert result["windows"][1]["tabs"] == [{"browser_id": 2, "title": "two", "url": "https://example.org/two"}]
+            assert (await core.state(1))["context_id"] == ctx
+        finally:
+            core.request_context_id.reset(token)
+
+
+def test_seed_duckduckgo_once_and_honor_native_homepage(tmp_path):
+    core = _BrowserRuntimeCore("ctx", profile=tmp_path)
+    core._prepare_download_preferences()
+    assert core._initial_url() == "https://duckduckgo.com/"
+    path = tmp_path / "Default/Preferences"
+    prefs = json.loads(path.read_text())
+    prefs["homepage"] = "https://example.org/"
+    path.write_text(json.dumps(prefs))
+    core._prepare_download_preferences()
+    assert core._initial_url() == "https://example.org/"

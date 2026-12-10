@@ -2,11 +2,17 @@
 run terminal, python, or nodejs commands
 args:
 - `runtime`: `terminal`, `python`, `nodejs`, or `output`
-- `code`: command or script code
+- `destination`: execution target from EXTRAS; default `default`
+- `code`: command or script code as a single string, required for `terminal`, `python`, and `nodejs`
 - `session`: terminal session id; default `0`
 - `reset`: kill a session before running; `true` or `false`
 rules:
 - place the command or script in `code`
+- for ad hoc tasks, development, builds, tests, and experiments, create a named temporary sandbox with the `sandbox` tool and reuse it for the task. Honor an explicitly requested or already assigned destination.
+- save needed results outside a task sandbox before deleting it, or let the temporary sandbox expire after inactivity
+- use `destination=local` only for work that requires direct access to the running Agent Zero framework or its operating system. If no sandbox is available for a task that belongs in one, report the blocker.
+- keep the same `destination` for a session's commands, output polls, interactive input, and reset
+- for connected-host workflows, load the `host-code-execution` skill. Use `destination=host` only when the task requires the connected computer and that computer has enabled code execution. Use `input` with the same destination and session for terminal input.
 - use `runtime=output` to poll running work
 - use `input` for interactive terminal prompts
 - if a session is stuck, call again with the same `session` and `reset=true`
@@ -28,7 +34,7 @@ examples:
 {
     "thoughts": [
         "Need to do...",
-        "Need to install...",
+        "Need to install..."
     ],
     "headline": "Installing zip package via terminal",
     "tool_name": "code_execution_tool",
@@ -36,7 +42,7 @@ examples:
         "runtime": "terminal",
         "session": 0,
         "reset": false,
-        "code": "apt-get install zip",
+        "code": "apt-get install zip"
     }
 }
 ~~~
@@ -48,7 +54,7 @@ examples:
     "thoughts": [
         "Need to do...",
         "I can use...",
-        "Then I can...",
+        "Then I can..."
     ],
     "headline": "Executing Python code to check current directory",
     "tool_name": "code_execution_tool",
@@ -56,7 +62,7 @@ examples:
         "runtime": "python",
         "session": 0,
         "reset": false,
-        "code": "import os\nprint(os.getcwd())",
+        "code": "import os\nprint(os.getcwd())"
     }
 }
 ~~~
@@ -68,7 +74,7 @@ examples:
     "thoughts": [
         "Need to do...",
         "I can use...",
-        "Then I can...",
+        "Then I can..."
     ],
     "headline": "Executing Javascript code to check current directory",
     "tool_name": "code_execution_tool",
@@ -76,7 +82,7 @@ examples:
         "runtime": "nodejs",
         "session": 0,
         "reset": false,
-        "code": "console.log(process.cwd());",
+        "code": "console.log(process.cwd());"
     }
 }
 ~~~
@@ -85,13 +91,13 @@ examples:
 ~~~json
 {
     "thoughts": [
-        "Waiting for program to finish...",
+        "Waiting for program to finish..."
     ],
     "headline": "Waiting for long-running program to complete",
     "tool_name": "code_execution_tool",
     "tool_args": {
         "runtime": "output",
-        "session": 0,
+        "session": 0
     }
 }
 ~~~

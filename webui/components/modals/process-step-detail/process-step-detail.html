@@ -92,7 +92,6 @@
             display: flex;
             flex-direction: column;
             height: 100%;
-            max-height: 80vh;
         }
 
         .modal-header-compact {
@@ -133,14 +132,19 @@
 
         .header-actions {
             display: flex;
+            align-items: stretch;
+            flex-wrap: wrap;
             gap: 0.5rem;
         }
 
         .btn-action-header {
+            box-sizing: border-box;
             padding: 0.4rem 0.6rem;
             display: flex;
             align-items: center;
+            justify-content: center;
             gap: 0.25rem;
+            white-space: nowrap;
             background: var(--color-message-bg);
             color: var(--color-text);
             border: 1px solid var(--color-border);
@@ -175,6 +179,18 @@
         .modal-inner.step-detail-modal .modal-scroll {
             scrollbar-width: none;
             -ms-overflow-style: none;
+        }
+
+        .modal-inner.step-detail-modal .modal-scroll,
+        .modal-inner.step-detail-modal .modal-bd,
+        .modal-inner.step-detail-modal .modal-bd > div[x-data],
+        .modal-inner.step-detail-modal .modal-bd > div[x-data] > .step-detail-container {
+            display: flex;
+            flex: 1 1 auto;
+            width: 100%;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
         }
 
         .modal-inner.step-detail-modal .modal-scroll::-webkit-scrollbar {
@@ -292,7 +308,7 @@
 
             .header-actions {
                 width: 100%;
-                justify-content: flex-end;
+                justify-content: flex-start;
             }
         }
     </style>

@@ -12,7 +12,7 @@ from helpers.localization import Localization
 from helpers.log import LogItem
 from helpers.print_style import PrintStyle
 from agent import Agent
-from plugins._memory.tools.memory_load import DEFAULT_THRESHOLD as DEFAULT_MEMORY_THRESHOLD
+from plugins._memory.tools.memory import DEFAULT_THRESHOLD as DEFAULT_MEMORY_THRESHOLD
 
 
 class ConsolidationAction(Enum):
@@ -292,7 +292,7 @@ class MemoryConsolidator:
 
             # Retrieve original memories to extract their metadata
             if memory_ids:
-                original_memories = await db.db.aget_by_ids(memory_ids)
+                original_memories = db.db.get_by_ids(memory_ids)
 
                 # Merge ALL metadata fields from original memories
                 for memory in original_memories:
@@ -344,7 +344,7 @@ class MemoryConsolidator:
             filter=f"area == '{area}'"
         )
         for doc, score in semantic_results:
-            doc.metadata['_consolidation_similarity'] = score
+            doc.metadata['_consolidation_similarity'] = float(score) if score is not None else 0.0
             all_similar.append(doc)
 
         # Step 3: Keyword-based searches with real scores
@@ -358,7 +358,7 @@ class MemoryConsolidator:
                     filter=f"area == '{area}'"
                 )
                 for doc, score in keyword_results:
-                    doc.metadata['_consolidation_similarity'] = score
+                    doc.metadata['_consolidation_similarity'] = float(score) if score is not None else 0.0
                     all_similar.append(doc)
 
         # Step 4: Deduplicate by document ID, keep highest score per memory ID
@@ -621,7 +621,7 @@ class MemoryConsolidator:
         # Step 1: Validate similarity scores for replacement safety
         if result.memories_to_remove:
             # Get the memories to be removed and check their similarity scores
-            memories_to_check = await db.db.aget_by_ids(result.memories_to_remove)
+            memories_to_check = db.db.get_by_ids(result.memories_to_remove)
 
             unsafe_replacements = []
             for memory in memories_to_check:
@@ -706,7 +706,7 @@ class MemoryConsolidator:
 
             if memory_id and new_content:
                 # Validate that the memory exists before attempting to delete it
-                existing_docs = await db.db.aget_by_ids([memory_id])
+                existing_docs = db.db.get_by_ids([memory_id])
                 if not existing_docs:
                     PrintStyle().warning(f"Memory ID {memory_id} not found during update, skipping")
                     continue

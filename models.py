@@ -1,7 +1,9 @@
 from dataclasses import dataclass, field
 from enum import Enum
+import json
 import logging
 import os
+import threading
 from typing import (
     Any,
     Awaitable,
@@ -12,6 +14,7 @@ from typing import (
     AsyncIterator,
     Tuple,
     TypedDict,
+    TYPE_CHECKING,
 )
 
 from litellm import embedding
@@ -40,13 +43,17 @@ from langchain_core.messages import (
     HumanMessage,
     SystemMessage,
 )
-from langchain.embeddings.base import Embeddings
-from sentence_transformers import SentenceTransformer
+from langchain_core.embeddings import Embeddings
 from pydantic import ConfigDict
+
+if TYPE_CHECKING:
+    from helpers.local_embeddings import OnnxSentenceTransformer
 
 
 DEFAULT_LITELLM_GLOBAL_KWARGS: dict[str, Any] = {
     "drop_params": True,
+    # LiteLLM's own fallback is 6000 s for Responses; a stalled stream fails like Chat Completions.
+    "timeout": 600,
 }
 
 # LiteLLM documents drop_params as both a module-level switch and per-call kwarg.
@@ -270,15 +277,19 @@ rate_limiters: dict[str, RateLimiter] = {}
 api_keys_round_robin: dict[str, int] = {}
 
 
-@extensible
-def get_api_key(service: str) -> str:
-    # get api key for the service
-    key = (
+def get_api_key_raw(service: str) -> str:
+    """Read the stored value, including any comma-separated keys."""
+    return (
         dotenv.get_dotenv_value(f"API_KEY_{service.upper()}")
         or dotenv.get_dotenv_value(f"{service.upper()}_API_KEY")
         or dotenv.get_dotenv_value(f"{service.upper()}_API_TOKEN")
         or "None"
     )
+
+
+@extensible
+def get_api_key(service: str) -> str:
+    key = get_api_key_raw(service)
     # if the key contains a comma, use round-robin
     if "," in key:
         api_keys = [k.strip() for k in key.split(",") if k.strip()]
@@ -330,7 +341,10 @@ async def apply_rate_limiter(
         Callable[[str, str, int, int], Awaitable[bool]] | None
     ) = None,
 ):
-    if not model_config:
+    # skip token counting of the whole prompt when no limit is set
+    if not model_config or not (
+        model_config.limit_requests or model_config.limit_input or model_config.limit_output
+    ):
         return
     limiter = get_rate_limiter(
         model_config.provider,
@@ -725,7 +739,8 @@ class LiteLLMChatWrapper(SimpleChatModel):
                         if output["response_delta"]:
                             if response_callback:
                                 stop_response = await response_callback(
-                                    output["response_delta"], result.response
+                                    output["response_delta"],
+                                    parsed.get("response_preview", result.response),
                                 )
                             if tokens_callback:
                                 await tokens_callback(
@@ -763,6 +778,7 @@ class LiteLLMChatWrapper(SimpleChatModel):
                     input_items=ResponsesTransport.input_from_messages(msgs_conv),
                     provider_model_key=self.model_name,
                     capability=transport._capability_metadata(),
+                    finish_reason=transport.last_finish_reason,
                 )
                 if result.output()["response_delta"] and not llm_result.function_calls:
                     llm_result.response = result.output()["response_delta"]
@@ -783,6 +799,34 @@ class LiteLLMChatWrapper(SimpleChatModel):
                 await asyncio.sleep(retry_delay_s)
 
 
+def _embedding_vectors(data: Any) -> List[List[float]]:
+    """Read vectors from an embedding response's ``data`` field.
+
+    Some OpenAI-compatible gateways wrap the whole response in another
+    ``{"data": {...}}`` object, so ``data`` arrives as a dict instead of a list.
+    """
+    if isinstance(data, dict) and isinstance(data.get("data"), list):
+        data = data["data"]
+    if not isinstance(data, list):
+        raise ValueError(
+            "Embedding provider returned an unexpected response: expected 'data' "
+            f"to be a list of embeddings, got {type(data).__name__}"
+        )
+    vectors = []
+    for item in data:
+        if isinstance(item, dict):
+            vector = item.get("embedding")
+        else:
+            vector = getattr(item, "embedding", None)
+        if vector is None:
+            raise ValueError(
+                "Embedding provider returned an unexpected response: an item in "
+                "'data' has no 'embedding' field"
+            )
+        vectors.append(vector)
+    return vectors
+
+
 class LiteLLMEmbeddingWrapper(Embeddings):
     model_name: str
     kwargs: dict = {}
@@ -795,41 +839,51 @@ class LiteLLMEmbeddingWrapper(Embeddings):
         model_config: Optional[ModelConfig] = None,
         **kwargs: Any,
     ):
-        self.model_name = f"{provider}/{model}" if provider != "openai" else model
+        self.model_name = f"{provider}/{model}"
         self.kwargs = kwargs
         self.a0_model_conf = model_config
+    def embed(self, inputs: List[str]) -> List[List[float]]:
+        """Embed provider-ready inputs without assuming a text modality."""
+        configure_litellm()
+        apply_rate_limiter_sync(self.a0_model_conf, " ".join(inputs))
+
+        call_kwargs = _merge_litellm_call_kwargs(self.kwargs)
+        call_kwargs.pop("a0_api_mode", None)
+        resp = embedding(
+            model=self.model_name,
+            input=inputs,
+            **call_kwargs,
+        )
+        return _embedding_vectors(resp.data)  # type: ignore[attr-defined]
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        configure_litellm()
-        # Apply rate limiting if configured
-        apply_rate_limiter_sync(self.a0_model_conf, " ".join(texts))
-
-        resp = embedding(
-            model=self.model_name,
-            input=texts,
-            **_merge_litellm_call_kwargs(self.kwargs),
-        )
-        return [
-            item.get("embedding") if isinstance(item, dict) else item.embedding  # type: ignore
-            for item in resp.data  # type: ignore
-        ]
+        return self.embed(texts)
 
     def embed_query(self, text: str) -> List[float]:
-        configure_litellm()
-        # Apply rate limiting if configured
-        apply_rate_limiter_sync(self.a0_model_conf, text)
+        return self.embed([text])[0]
 
-        resp = embedding(
-            model=self.model_name,
-            input=[text],
-            **_merge_litellm_call_kwargs(self.kwargs),
-        )
-        item = resp.data[0]  # type: ignore
-        return item.get("embedding") if isinstance(item, dict) else item.embedding  # type: ignore
+
+_LOCAL_EMBEDDING_MODELS: dict[tuple[str, str], "OnnxSentenceTransformer"] = {}
+_LOCAL_EMBEDDING_MODELS_LOCK = threading.Lock()
+
+
+def _get_local_embedding_model(
+    model: str, kwargs: dict[str, Any]
+) -> "OnnxSentenceTransformer":
+    key = (model, json.dumps(kwargs, sort_keys=True, default=repr))
+    with _LOCAL_EMBEDDING_MODELS_LOCK:
+        cached = _LOCAL_EMBEDDING_MODELS.get(key)
+        if cached is None:
+            from helpers.local_embeddings import OnnxSentenceTransformer
+
+            cached = OnnxSentenceTransformer(model, **kwargs)
+            _LOCAL_EMBEDDING_MODELS.clear()
+            _LOCAL_EMBEDDING_MODELS[key] = cached
+        return cached
 
 
 class LocalSentenceTransformerWrapper(Embeddings):
-    """Local wrapper for sentence-transformers models to avoid HuggingFace API calls"""
+    """Compatibility wrapper for the validated offline ONNX sentence transformer."""
 
     def __init__(
         self,
@@ -845,7 +899,7 @@ class LocalSentenceTransformerWrapper(Embeddings):
         if model.startswith("sentence-transformers/"):
             model = model[len("sentence-transformers/") :]
 
-        # Filter kwargs for SentenceTransformer only (no LiteLLM params like 'stream_timeout')
+        # Keep local constructor options separate from LiteLLM transport options.
         st_allowed_keys = {
             "device",
             "cache_folder",
@@ -856,26 +910,22 @@ class LocalSentenceTransformerWrapper(Embeddings):
         }
         st_kwargs = {k: v for k, v in (kwargs or {}).items() if k in st_allowed_keys}
 
-        self.model = SentenceTransformer(model, **st_kwargs)
+        self.model = _get_local_embedding_model(model, st_kwargs)
         self.model_name = model
         self.a0_model_conf = model_config
 
-    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+    def embed(self, inputs: List[str]) -> List[List[float]]:
         # Apply rate limiting if configured
-        apply_rate_limiter_sync(self.a0_model_conf, " ".join(texts))
+        apply_rate_limiter_sync(self.a0_model_conf, " ".join(inputs))
 
-        embeddings = self.model.encode(texts, convert_to_tensor=False)  # type: ignore
+        embeddings = self.model.encode(inputs, convert_to_tensor=False)  # type: ignore
         return embeddings.tolist() if hasattr(embeddings, "tolist") else embeddings  # type: ignore
 
-    def embed_query(self, text: str) -> List[float]:
-        # Apply rate limiting if configured
-        apply_rate_limiter_sync(self.a0_model_conf, text)
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return self.embed(texts)
 
-        embedding = self.model.encode([text], convert_to_tensor=False)  # type: ignore
-        result = (
-            embedding[0].tolist() if hasattr(embedding[0], "tolist") else embedding[0]
-        )
-        return result  # type: ignore
+    def embed_query(self, text: str) -> List[float]:
+        return self.embed([text])[0]
 
 
 def _get_litellm_chat(
@@ -946,6 +996,7 @@ def _adjust_call_args(provider_name: str, model_name: str, kwargs: dict):
     return provider_name, model_name, kwargs
 
 
+@extensible
 def _merge_provider_defaults(
     provider_type: ProviderModelType, original_provider: str, kwargs: dict
 ) -> tuple[str, dict]:
@@ -958,7 +1009,15 @@ def _merge_provider_defaults(
         extra_kwargs = cfg.get("kwargs") if isinstance(cfg, dict) else None  # type: ignore[arg-type]
         if isinstance(extra_kwargs, dict):
             for k, v in extra_kwargs.items():
-                kwargs.setdefault(k, v)
+                if k == "extra_body" and isinstance(v, dict):
+                    body = dict(v)
+                    for key in v:
+                        if key in kwargs:
+                            body[key] = kwargs.pop(key)
+                    body.update(kwargs.get(k) or {})
+                    kwargs[k] = body
+                else:
+                    kwargs.setdefault(k, v)
 
     # Inject API key based on the *original* provider id if still missing
     if "api_key" not in kwargs:

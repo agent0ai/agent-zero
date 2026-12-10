@@ -1,0 +1,6 @@
+enabled: true
+agent_profile: ""
+host_file_access: read_write
+host_code_execution: true
+session_history: true
+

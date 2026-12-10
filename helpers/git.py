@@ -1,15 +1,23 @@
 from git import Git, Repo
+from git.exc import GitError
 from giturlparse import parse
 from datetime import datetime, timezone
 from dataclasses import dataclass
 import os
+from pathlib import Path
 import subprocess
 import base64
+from configparser import Error as ConfigError
 import re
+import shutil
 import time
-from urllib.parse import urlparse, urlunparse
+from tempfile import TemporaryDirectory
+from urllib.parse import urlparse, urlsplit, urlunparse
 from helpers import files
+from helpers.file_transfers import rename_no_replace
 from helpers.localization import Localization
+
+BRANCH_LIST_LIMIT = 200
 
 
 def strip_auth_from_url(url: str) -> str:
@@ -19,7 +27,7 @@ def strip_auth_from_url(url: str) -> str:
     parsed = urlparse(url)
     if not parsed.hostname:
         return url
-    clean_netloc = parsed.hostname
+    clean_netloc = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
     if parsed.port:
         clean_netloc += f":{parsed.port}"
     return urlunparse((parsed.scheme, clean_netloc, parsed.path, '', '', ''))
@@ -210,6 +218,7 @@ def get_remote_releases(author: str, repo: str) -> GitRemoteReleasesResult:
 
 
 def get_remote_commits_since_local(repo_path: str) -> GitRemoteCommitsInfo:
+    repo = None
     try:
         repo = Repo(repo_path)
         if repo.bare:
@@ -281,9 +290,13 @@ def get_remote_commits_since_local(repo_path: str) -> GitRemoteCommitsInfo:
             last_remote_commit_at="",
             error=str(e),
         )
+    finally:
+        if repo is not None:
+            repo.close()
 
 
 def get_repo_release_info(repo_path: str) -> GitRepoReleaseInfo:
+    repo = None
     try:
         repo = Repo(repo_path)
         if repo.bare:
@@ -378,6 +391,9 @@ def get_repo_release_info(repo_path: str) -> GitRepoReleaseInfo:
             release=None,
             error=str(e),
         )
+    finally:
+        if repo is not None:
+            repo.close()
 
 
 def get_git_info():
@@ -397,12 +413,45 @@ def get_git_info():
         "version": state.release.version if state.release else "",
     }
 
+_version_cache: tuple[object, str] = (None, "")
+
+
+def _mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _version_state(repo_path: str) -> object:
+    """HEAD plus the refs a commit, checkout, pull or tag change rewrites."""
+    try:
+        git_dir = Path(repo_path, ".git")
+        if git_dir.is_file():  # worktree or submodule: "gitdir: <path>"
+            git_dir = Path(repo_path, git_dir.read_text().partition(":")[2].strip())
+        common = git_dir / "commondir"
+        common_dir = git_dir / common.read_text().strip() if common.is_file() else git_dir
+        head = (git_dir / "HEAD").read_text().strip()
+    except OSError:
+        return None
+    refs = [common_dir / "packed-refs", common_dir / "refs" / "tags"]
+    if head.startswith("ref: "):
+        refs.append(common_dir / head[5:])
+    return head, tuple(_mtime_ns(ref) for ref in refs)
+
+
 def get_version():
+    global _version_cache
+    state = _version_state(files.get_base_dir())
+    if state is not None and _version_cache[0] == state:
+        return _version_cache[1]
     try:
         git_info = get_git_info()
-        return str(git_info.get("short_tag", "")).strip() or "unknown"
+        version = str(git_info.get("short_tag", "")).strip() or "unknown"
     except Exception:
-        return "unknown"
+        version = "unknown"
+    _version_cache = (state, version)
+    return version
 
 
 def is_official_agent_zero_repo() -> bool:
@@ -430,7 +479,7 @@ def is_official_agent_zero_repo() -> bool:
         return False
 
 
-def clone_repo(url: str, dest: str, token: str | None = None):
+def clone_repo(url: str, dest: str, token: str | None = None, *options: str):
     """Clone a git repository. Uses http.extraHeader for token auth (never stored in URL/config)."""
     cmd = ['git']
     
@@ -440,7 +489,7 @@ def clone_repo(url: str, dest: str, token: str | None = None):
         auth_base64 = base64.b64encode(auth_string.encode()).decode()
         cmd.extend(['-c', f'http.extraHeader=Authorization: Basic {auth_base64}'])
     
-    cmd.extend(['clone', '--progress', '--', url, dest])
+    cmd.extend(['clone', '--progress', *options, '--', url, dest])
     
     env = os.environ.copy()
     env['GIT_TERMINAL_PROMPT'] = '0'
@@ -448,14 +497,67 @@ def clone_repo(url: str, dest: str, token: str | None = None):
     result = subprocess.run(cmd, capture_output=True, text=True, env=env)
     
     if result.returncode != 0:
-        error_msg = result.stderr.strip() or result.stdout.strip() or 'Unknown error'
+        details = [line for line in result.stderr.splitlines() if not line.startswith("Cloning into")]
+        error_msg = "\n".join(details).strip() or result.stdout.strip() or 'Unknown error'
         raise Exception(f"Git clone failed: {error_msg}")
     
     return Repo(dest)
 
 
+def _validate_remote_url(value: str) -> str:
+    message = "Enter an HTTP(S) or SSH Git URL without embedded credentials."
+    url = value.strip() if isinstance(value, str) else ""
+    if not url or re.search(r"[\s\x00-\x1f\x7f\\?#]", url):
+        raise ValueError(message)
+
+    if re.fullmatch(r"[\w.-]+@(?:[\w.-]+|\[[0-9a-fA-F:]+\]):(?!:).+", url):
+        return url
+
+    try:
+        parsed = urlsplit(url)
+        if (
+            parsed.scheme in {"http", "https", "ssh"}
+            and parsed.hostname
+            and parsed.path.strip("/")
+            and parsed.password is None
+            and (parsed.scheme == "ssh" or parsed.username is None)
+            and parsed.port != 0
+        ):
+            return url
+    except ValueError:
+        pass
+    raise ValueError(message)
+
+
+def clone_into(path: Path, url: str, token: str = "", *, exclude: str) -> None:
+    """Clone into an existing folder that has no repository, keeping its files."""
+    url = _validate_remote_url(url)
+    git_dir = path / ".git"
+    if os.path.lexists(git_dir):
+        raise ValueError("This project already has a Git repository.")
+    with TemporaryDirectory(prefix=".git-clone-", dir=path) as staging:
+        clone_repo(url, staging, token, "--no-checkout", "--template=")
+        info = Path(staging, ".git", "info")
+        info.mkdir(exist_ok=True)
+        (info / "exclude").write_text(f"/{exclude}/\n", encoding="utf-8")
+        try:
+            rename_no_replace(Path(staging, ".git"), git_dir)
+        except FileExistsError:
+            raise ValueError("This project already has a Git repository.") from None
+
+    with Repo(path, expand_vars=False) as repo:
+        if not repo.head.is_valid():
+            return  # Empty repository: the project files become its first changes.
+        try:
+            repo.git.read_tree("-mu", "HEAD")  # Refuses to overwrite files already in the folder.
+        except GitError:
+            shutil.rmtree(git_dir)
+            raise ValueError("Some project files have the same names as files in the repository. "
+                             "Move them, then clone again.") from None
+
+
 class DirtyTreeConflictError(Exception):
-    """Raised when a dirty plugin cannot be updated without overwriting local edits."""
+    """Raised when a plugin update conflicts with local commits or edits."""
 
     def __init__(self, conflicting_files: list[str]):
         super().__init__(
@@ -466,20 +568,17 @@ class DirtyTreeConflictError(Exception):
 
 
 def _list_dirty_tracked_files(repo: "Repo") -> list[str]:
-    """Return tracked files with uncommitted modifications, excluding A0 metadata."""
-    def _is_a0_file(path: str) -> bool:
-        return path.startswith(".a0proj") or path == ".a0proj"
-
+    """Return tracked files with uncommitted modifications."""
     changed = {d.a_path for d in repo.index.diff(None)}
     changed.update(d.a_path for d in repo.index.diff("HEAD"))
-    return sorted(p for p in changed if p and not _is_a0_file(p))
+    return sorted(p for p in changed if p)
 
 
 def update_repo(repo_path: str, auto_stash: bool = True) -> Repo:
-    """Fast-forward the repo to its tracking branch.
+    """Update from the tracking branch, rebasing local commits onto upstream.
 
     When `auto_stash` is True (default) and the working tree has uncommitted
-    changes to tracked files, those changes are stashed before the pull and
+    changes to tracked files, those changes are stashed before the rebase and
     reapplied afterwards. If they conflict with the update, the repo and local
     edits are restored to their original state before `DirtyTreeConflictError`
     is raised.
@@ -491,7 +590,11 @@ def update_repo(repo_path: str, auto_stash: bool = True) -> Repo:
     if repo.head.is_detached:
         raise ValueError("Repository HEAD is detached.")
 
-    branch = repo.active_branch.name
+    if any(os.path.exists(os.path.join(repo.git_dir, name)) for name in (
+        "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
+    )):
+        raise ValueError("A Git operation is already in progress. Finish or abort it before updating.")
+
     tracking_branch = repo.active_branch.tracking_branch()
     if tracking_branch is None:
         raise ValueError("Current branch has no tracking remote branch.")
@@ -508,70 +611,78 @@ def update_repo(repo_path: str, auto_stash: bool = True) -> Repo:
     def restore_original_state():
         repo.git.reset("--hard", original_head)
         if dirty_files:
-            repo.git.stash("pop")
+            repo.git.stash("pop", "--index")
 
     try:
         with repo.git.custom_environment(**env):
-            repo.remotes[tracking_branch.remote_name].pull(branch)
-    except Exception:
+            repo.remotes[tracking_branch.remote_name].fetch(tracking_branch.remote_head)
+            repo.git.rebase("--no-autostash", "--no-update-refs", tracking_branch.path)
+    except Exception as error:
+        conflicting_files = sorted(repo.index.unmerged_blobs())
+        if any(os.path.exists(os.path.join(repo.git_dir, name)) for name in (
+            "rebase-merge", "rebase-apply",
+        )):
+            repo.git.rebase("--abort")
         if dirty_files:
             restore_original_state()
+        if conflicting_files:
+            raise DirtyTreeConflictError(conflicting_files) from error
         raise
 
     if dirty_files:
         try:
             repo.git.stash("pop")
-        except Exception:
+        except Exception as error:
+            conflicting_files = sorted(repo.index.unmerged_blobs()) or dirty_files
             restore_original_state()
-            raise DirtyTreeConflictError(dirty_files)
+            raise DirtyTreeConflictError(conflicting_files) from error
 
     return repo
 
 
-# Files to ignore when checking dirty status (A0 project metadata)
-A0_IGNORE_PATTERNS = {".a0proj", ".a0proj/"}
-
-
 def get_repo_status(repo_path: str) -> dict:
     """Get Git repository status, ignoring A0 project metadata files."""
+    repo = None
     try:
-        repo = Repo(repo_path)
+        repo = Repo(repo_path, expand_vars=False)
         if repo.bare:
             return {"is_git_repo": False, "error": "Repository is bare"}
-        
+
         # Remote URL (always strip auth info for security)
         remote_url = ""
         try:
-            if repo.remotes:
-                remote_url = strip_auth_from_url(repo.remotes.origin.url)
-        except Exception:
+            remote_url = strip_auth_from_url(repo.remotes.origin.url)
+        except (AttributeError, ConfigError, ValueError):
             pass
-        
+
         # Current branch
         try:
             current_branch = repo.active_branch.name if not repo.head.is_detached else f"HEAD@{repo.head.commit.hexsha[:7]}"
         except Exception:
             current_branch = "unknown"
-        
+
         # Check dirty status, excluding A0 metadata
-        def is_a0_file(path: str) -> bool:
-            return path.startswith(".a0proj") or path == ".a0proj"
-        
-        # Filter out A0 files from diff and untracked
-        changed_files = [d.a_path for d in repo.index.diff(None)] + [d.a_path for d in repo.index.diff("HEAD")]
-        untracked = repo.untracked_files
-        
-        real_changes = [f for f in changed_files if not is_a0_file(f)]
-        real_untracked = [f for f in untracked if not is_a0_file(f)]
-        
-        is_dirty = len(real_changes) > 0 or len(real_untracked) > 0
-        untracked_count = len(real_untracked)
-        
+        try:
+            # Without rename detection, each changed path occupies one NUL-delimited record.
+            status = repo.git.status(
+                "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames",
+                "--", ".", ":(exclude,top).a0proj",
+                env={"GIT_OPTIONAL_LOCKS": "0"},
+            )
+            worktree_status = {
+                "is_dirty": bool(status),
+                "untracked_count": sum(record.startswith("?? ") for record in status.split("\0")),
+            }
+        except (GitError, OSError):
+            worktree_status = {"error": "Git status unavailable."}
+
+        web_url = repo_web_url(remote_url)
         last_commit = None
         try:
             commit = repo.head.commit
             last_commit = {
                 "hash": commit.hexsha[:7],
+                "url": web_url and f"{web_url}/commit/{commit.hexsha}",
                 "message": str(commit.message).split("\n")[0][:80],
                 "author": str(commit.author),
                 "date": datetime.fromtimestamp(
@@ -581,14 +692,87 @@ def get_repo_status(repo_path: str) -> dict:
             }
         except Exception:
             pass
-        
+
+        try:
+            trees = _worktrees(repo)
+            branches = _branch_targets(repo, trees)
+        except (GitError, OSError):
+            trees, branches = [], []
+
         return {
             "is_git_repo": True,
             "remote_url": remote_url,
+            "web_url": web_url,
             "current_branch": current_branch,
-            "is_dirty": is_dirty,
-            "untracked_count": untracked_count,
+            "branches": branches,
+            "worktrees": trees if len(trees) > 1 else [],
+            **worktree_status,
             "last_commit": last_commit
         }
     except Exception as e:
         return {"is_git_repo": False, "error": str(e)}
+    finally:
+        if repo is not None:
+            repo.close()
+
+
+def repo_web_url(url: str) -> str:
+    """Browser address of an HTTP(S) or SSH remote, or an empty string."""
+    if match := re.fullmatch(r"[\w.-]+@([\w.-]+):(?!/)(.+)", url):
+        url = "ssh://{}/{}".format(*match.groups())
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https", "ssh"} or not parsed.hostname:
+        return ""
+    if parsed.scheme == "ssh":
+        url = f"https://{parsed.hostname}{parsed.path}"
+    return strip_auth_from_url(url).removesuffix("/").removesuffix(".git")
+
+
+def _worktrees(repo: Repo) -> list[dict]:
+    current = Path(repo.working_tree_dir).resolve()
+    trees = []
+    for record in repo.git.worktree("list", "--porcelain", "-z").split("\0\0"):
+        fields = dict(item.partition(" ")[::2] for item in record.split("\0") if item)
+        if "worktree" in fields and "bare" not in fields:
+            path = Path(fields["worktree"]).resolve()
+            trees.append({"folder": path.name, "branch": fields.get("branch", "").removeprefix("refs/heads/"),
+                          "current": path == current})
+    return trees
+
+
+def _branch_targets(repo: Repo, trees: list[dict]) -> list[dict]:
+    """Local branches, then remote branches without a local copy, most recent first."""
+    busy = {tree["branch"]: tree["folder"] for tree in trees if tree["branch"] and not tree["current"]}
+    refs = repo.git.for_each_ref("--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes")
+    local, remote = [], []
+    for ref in refs.splitlines():
+        if ref.startswith("refs/heads/"):
+            local.append(ref.removeprefix("refs/heads/"))
+        elif ref.count("/") > 2 and not ref.endswith("/HEAD"):
+            remote.append(ref.removeprefix("refs/remotes/"))
+
+    targets = [{"name": name, "worktree": busy.get(name, "")} for name in local[:BRANCH_LIST_LIMIT]]
+    known = set(local)
+    untracked = [name for name in remote if name.split("/", 1)[1] not in known]
+    targets += [{"name": name, "remote": True} for name in untracked[:BRANCH_LIST_LIMIT]]
+    return targets
+
+
+def switch_branch(repo_path: str, name: str) -> None:
+    """Switch to a listed branch; remote branches get a local tracking branch."""
+    with Repo(repo_path, expand_vars=False) as repo:
+        target = next((b for b in _branch_targets(repo, _worktrees(repo)) if b["name"] == name), None)
+        if not target:
+            raise ValueError("Choose a branch from the list.")
+        if target.get("worktree"):
+            raise ValueError(f"{name} is checked out in {target['worktree']}. Open that project to work on it.")
+        try:
+            if target.get("remote"):
+                repo.git.switch("--track", name)
+            else:
+                repo.git.switch("--no-guess", name)
+        except GitError as e:
+            detail = str(getattr(e, "stderr", "") or e)
+            if "would be overwritten" in detail:
+                raise ValueError(f"Commit or stash your changes before switching to {name}.") from None
+            raise ValueError(f"Git could not switch to {name}.") from None

@@ -23,12 +23,18 @@ SELF_UPDATE_MANAGER_SOURCE_PATH = Path(
 )
 BACKUP_SUFFIX = ".startup-migration-backup"
 REQUIRED_RUNTIME_MARKERS = (
+    'os.environ.get("A0_SELF_UPDATE_HEALTH_TIMEOUT_SECONDS", "600")',
+    "compresslevel=1,",
+    "strict_timestamps=False,",
+    "def get_top_stash_oid(",
     "def should_include_usr_backup_entry(",
     "Skipping non-regular usr backup entry",
     "def clean_transient_desktop_agent_state(",
     "clean_transient_desktop_agent_state(REPO_DIR, logger)",
     "def refresh_codex_cli(",
     "refresh_codex_cli(logger)",
+    "def run_update_hooks(",
+    "def replace_update_manager(",
 )
 
 
@@ -73,6 +79,11 @@ def ensure_self_update_manager_runtime_current(
 
     if not _missing_required_markers(target_text):
         return {"ok": True, "updated": False, "reason": "already-current"}
+
+    try:
+        compile(source_text, str(source), "exec")
+    except SyntaxError as exc:
+        return {"ok": False, "updated": False, "warning": f"invalid updater source: {exc}"}
 
     try:
         backup = _replace_runtime_manager(target, source_text)

@@ -86,6 +86,52 @@ async def test_snapshot_builder_produces_contract_schema_key_set_and_defaults():
     assert payload["notifications_version"] >= 0
 
 
+@pytest.mark.asyncio
+async def test_negotiated_incremental_snapshot_uses_null_collection_sentinel():
+    from helpers import state_snapshot as snapshot
+
+    request = snapshot.StateRequestV1(
+        context=None,
+        log_from=0,
+        notifications_from=0,
+        timezone="UTC",
+        collections_delta=True,
+    )
+    payload = await snapshot.build_snapshot_from_request(
+        request=request,
+        include_collections=False,
+    )
+
+    snapshot.validate_snapshot_schema_v1(payload)
+    assert set(payload) == EXPECTED_SNAPSHOT_KEYS
+    assert payload["contexts"] is None
+    assert payload["tasks"] is None
+
+
+def test_state_request_collection_delta_is_optional_and_type_checked():
+    from helpers import state_snapshot as snapshot
+
+    base = {
+        "context": None,
+        "log_from": 0,
+        "notifications_from": 0,
+        "timezone": "UTC",
+    }
+
+    assert snapshot.parse_state_request_payload(base).collections_delta is False
+    assert (
+        snapshot.parse_state_request_payload(
+            {**base, "collections_delta": True}
+        ).collections_delta
+        is True
+    )
+    with pytest.raises(snapshot.StateRequestValidationError) as error:
+        snapshot.parse_state_request_payload(
+            {**base, "collections_delta": "yes"}
+        )
+    assert error.value.reason == "collections_delta_type"
+
+
 def test_snapshot_schema_rejects_unexpected_top_level_keys():
     from helpers import state_snapshot as snapshot
 
@@ -122,3 +168,22 @@ def test_notification_payload_and_cursor_are_captured_together():
     assert [item["message"] for item in notifications] == ["first"]
     assert version == 1
     assert [item["message"] for item in manager.output(start=version)] == ["second"]
+
+
+@pytest.mark.asyncio
+async def test_notification_create_preserves_copy_preference(monkeypatch):
+    from api.notification_create import NotificationCreate
+    from helpers.notification import NotificationManager
+
+    manager = NotificationManager()
+    monkeypatch.setattr(NotificationManager, "send_notification", manager.add_notification)
+    handler = NotificationCreate.__new__(NotificationCreate)
+    payload = {"id": "test", "type": "warning", "message": "A warning"}
+
+    result = await handler.process({**payload, "copyable": False}, None)
+    assert result["notification"]["copyable"] is False
+    assert manager.output_all()[0]["copyable"] is False
+
+    result = await handler.process(payload, None)
+    assert result["notification"]["copyable"] is True
+    assert len(manager.output_all()) == 1

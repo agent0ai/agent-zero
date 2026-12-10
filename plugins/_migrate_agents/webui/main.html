@@ -15,7 +15,7 @@
         <header class="mp-intro">
           <p class="mp-kicker">Import from another agent</p>
           <h1>Move your work into Agent Zero</h1>
-          <p class="mp-lede">Bring over chats, projects, memories, instructions, and skills from OpenClaw, Hermes Agent, OpenCode, Claude Code, or Codex. You will review what was found before anything is copied.</p>
+          <p class="mp-lede">Bring over chats, projects, memories, instructions, and skills from Pi, OpenClaw, Hermes Agent, OpenCode, Claude Code, or Codex. You will review what was found before anything is copied.</p>
           <div class="mp-safety"><x-icon name="shield_lock"></x-icon><span>Credentials, authentication files, and hidden reasoning are excluded automatically.</span></div>
         </header>
 
@@ -111,11 +111,11 @@
         <template x-if="$store.migrationParty.preview">
           <section class="mp-section mp-review" aria-labelledby="mp-review-title">
             <div class="mp-section-head">
-              <div><span class="mp-step">04</span><h2 id="mp-review-title">Review what will be imported</h2></div>
+              <div><span class="mp-step">04</span><h2 id="mp-review-title">Review the export</h2></div>
               <span class="mp-ready"><x-icon name="check_circle"></x-icon> Export checked</span>
             </div>
 
-            <div class="mp-stats">
+            <div class="mp-stats" x-show="$store.migrationParty.showImportReview">
               <div><strong x-text="$store.migrationParty.preview.summary.chats"></strong><span>Chats</span></div>
               <div><strong x-text="$store.migrationParty.preview.summary.projects"></strong><span>Projects</span></div>
               <div><strong x-text="$store.migrationParty.preview.summary.memories"></strong><span>Memories</span></div>
@@ -123,7 +123,43 @@
               <div><strong x-text="$store.migrationParty.preview.summary.skills"></strong><span>Skills</span></div>
             </div>
 
-            <div class="mp-review-grid">
+            <template x-if="$store.migrationParty.preview.kanban">
+              <section class="mp-manifest mp-kanban" aria-labelledby="mp-kanban-title" x-data="{ kanban: $store.migrationParty.preview.kanban }">
+                <h3 id="mp-kanban-title">Kanban</h3>
+                <strong x-text="`${kanban.cards} ${kanban.cards === 1 ? 'card' : 'cards'} across ${kanban.boards} ${kanban.boards === 1 ? 'board' : 'boards'}`"></strong>
+                <template x-if="kanban.token">
+                  <div>
+                    <p>Each board will become a new Agent Zero project.</p>
+                    <ul x-show="!kanban.imported?.length">
+                      <template x-for="(title, index) in kanban.titles" :key="index"><li x-text="title"></li></template>
+                    </ul>
+                    <button type="button" class="btn btn-ok" :disabled="$store.migrationParty.busy"
+                            @click="$store.migrationParty.importKanban()"
+                            x-text="$store.migrationParty.busy ? 'Importing…' : kanban.warnings?.length ? 'Retry remaining boards' : 'Import Kanban boards'"></button>
+                  </div>
+                </template>
+                <template x-if="kanban.imported?.length">
+                  <div>
+                    <p>Use the project selector in Welcome Kanban to open the imported boards.</p>
+                    <ul>
+                      <template x-for="board in kanban.imported" :key="board.project">
+                        <li x-text="`${board.title} · ${board.cards} ${board.cards === 1 ? 'card' : 'cards'}`"></li>
+                      </template>
+                    </ul>
+                  </div>
+                </template>
+                <template x-if="kanban.warnings?.length">
+                  <ul role="status">
+                    <template x-for="(warning, index) in kanban.warnings" :key="index"><li x-text="warning"></li></template>
+                  </ul>
+                </template>
+                <p x-show="!kanban.installed">Install Welcome Kanban to bring over these cards.</p>
+                <button type="button" class="btn btn-cancel" x-show="!kanban.installed" :disabled="$store.migrationParty.busy"
+                        @click="$store.migrationParty.openWelcomeKanban()">View Welcome Kanban in Plugin Hub</button>
+              </section>
+            </template>
+
+            <div class="mp-review-grid" x-show="$store.migrationParty.showImportReview">
               <div class="mp-manifest">
                 <h3>Found in this export</h3>
                 <template x-if="$store.migrationParty.preview.projects.length">
@@ -153,7 +189,7 @@
               </div>
             </div>
 
-            <div class="mp-boundary">
+            <div class="mp-boundary" x-show="$store.migrationParty.showImportReview">
               <x-icon name="shield_lock"></x-icon>
               <div><strong>Always excluded</strong><p>Provider keys, credentials, authentication state, channel connections, schedules, hidden reasoning, and running services are not imported. Historical tool records are saved for reference and never replayed.</p><small x-show="$store.migrationParty.preview.summary.redactions" x-text="`${$store.migrationParty.preview.summary.redactions} sensitive value(s) were removed from imported text.`"></small></div>
             </div>
@@ -165,7 +201,7 @@
               </ul>
             </details>
 
-            <label class="mp-consent">
+            <label class="mp-consent" x-show="$store.migrationParty.showImportReview">
               <input type="checkbox" x-model="$store.migrationParty.reviewed">
               <span>I reviewed the preview and want to import the selected items.</span>
             </label>
@@ -173,7 +209,8 @@
         </template>
 
         <footer class="modal-footer mp-footer" data-modal-footer>
-          <button class="btn btn-ok" type="button" @click="$store.migrationParty.primaryAction()" :disabled="$store.migrationParty.primaryDisabled">
+          <button class="btn btn-ok" type="button" x-show="$store.migrationParty.showImportReview"
+                  @click="$store.migrationParty.primaryAction()" :disabled="$store.migrationParty.primaryDisabled">
             <x-icon :name="$store.migrationParty.busy ? 'progress_activity' : ($store.migrationParty.preview ? 'move_to_inbox' : 'manage_search')" :class="$store.migrationParty.busy && 'mp-spin'"></x-icon>
             <span x-text="$store.migrationParty.primaryLabel"></span>
           </button>
@@ -239,6 +276,9 @@
     .mp-review-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: .7rem; }
     .mp-manifest, .mp-options { padding: .8rem; border: 1px solid var(--color-border); border-radius: .68rem; background: var(--color-bg); }
     .mp-manifest h3, .mp-options h3 { margin: 0 0 .6rem; font-size: .76rem; text-transform: uppercase; letter-spacing: .075em; }
+    .mp-kanban { margin: 0 0 .7rem; font-size: .82rem; }
+    .mp-kanban p { margin: .3rem 0 .7rem; color: var(--color-text-secondary); line-height: 1.45; }
+    .mp-kanban ul { max-height: 8rem; overflow: auto; margin: 0 0 .7rem; padding-inline-start: 1.1rem; }
     .mp-project-list, .mp-chat-list { max-height: 12rem; overflow: auto; display: grid; gap: .26rem; }
     .mp-project-list { margin-bottom: .35rem; }
     .mp-project-list > div, .mp-chat-list > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .48rem; align-items: center; padding: .42rem .46rem; border-radius: .4rem; background: var(--color-bg-secondary); font-size: .71rem; }

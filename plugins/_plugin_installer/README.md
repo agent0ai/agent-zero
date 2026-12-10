@@ -12,8 +12,10 @@ This plugin provides the built-in installation workflow for third-party plugins.
   - Accepts an uploaded archive, extracts it safely, locates `plugin.yaml`, validates metadata, and moves the plugin into `usr/plugins/`.
 - **Git install**
   - Clones a repository to a temporary directory, validates the plugin, then installs it into `usr/plugins/`.
+  - Preserves the plugin's thumbnail and downloads a fallback only when none exists. Repository-provided thumbnails update with the plugin through Git.
 - **Plugin update**
-  - Updates already installed Git-backed custom plugins and re-runs installation hooks.
+  - Updates installed Git-backed custom plugins by rebasing local commits onto upstream, then re-runs installation hooks.
+  - If local commits or edits conflict, restores the original checkout and shows the conflicting files in the error toast and plugin details.
 - **Safety checks**
   - Rejects archives with unsafe paths.
   - Rejects missing or invalid `plugin.yaml` files.
@@ -22,6 +24,8 @@ This plugin provides the built-in installation workflow for third-party plugins.
   - Runs the plugin install hook when present and calls `after_plugin_change(...)` so the app refreshes plugin state.
 - **Plugin Hub UI**
   - The web UI store handles browsing Plugin Index entries, showing README content, prompting about third-party plugin risk, and launching install/update actions.
+  - The **Official** filter appears immediately after **All**, even when empty, and automatically includes indexed plugins whose GitHub repositories belong to the `agent0ai` organization.
+  - The detail page shows the plugin's optional `a0_version` requirement and the installed A0 version. Hub installs recheck the repository manifest and warn on mismatches or unverifiable compatibility, with **Install Anyway** available for custom forks. See the [requirement syntax](../../docs/developer/plugins.md#agent-zero-version-requirements). Existing security warnings still apply.
 
 ## Key Files
 

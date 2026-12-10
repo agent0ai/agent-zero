@@ -14,7 +14,7 @@
 - `load_dotenv()`
 - `get_dotenv_file_path()`
 - `get_dotenv_value(key: str, default: Any=...)`
-- `save_dotenv_value(key: str, value: str)`
+- `save_dotenv_value(key: str, value: str, reload_env: bool=...)`
 - Notable constants/configuration names: `KEY_AUTH_LOGIN`, `KEY_AUTH_PASSWORD`, `KEY_RFC_PASSWORD`, `KEY_ROOT_PASSWORD`.
 
 ## Runtime Contracts
@@ -23,10 +23,14 @@
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem reads, filesystem writes, secret handling.
 - Imported dependency areas include: `dotenv`, `files`, `os`, `re`, `typing`.
+- `save_dotenv_value` serializes its read-modify-write under a module lock so concurrent writers in the process cannot drop each other's keys. `_replace_file` writes a sibling temp file and `os.replace`s it onto the resolved target, so a crash mid-write cannot truncate the file; it copies the owner and mode, and a symlinked `usr/.env` stays a link to its updated target.
+- `save_dotenv_value(..., reload_env=False)` updates the persisted file without changing the running process environment.
+- `save_dotenv_value` reads and rewrites `usr/.env` as UTF-8, the encoding python-dotenv loads, so non-ASCII values survive on hosts with a non-UTF-8 locale.
+- Every successful file write invalidates registered `SecretsManager` caches before optional environment reloading, so all credential writers keep alias substitution and masking current. The secrets import is deferred to avoid the dotenv/secrets import cycle.
 
 ## Key Concepts
 
-- Important called helpers/classes observed in the source: `_load_dotenv`, `get_abs_path`, `os.getenv`, `get_dotenv_file_path`, `load_dotenv`, `os.path.isfile`, `f.readlines`, `f.seek`, `f.writelines`, `f.truncate`, `f.write`, `re.match`.
+- Important called helpers/classes observed in the source: `_load_dotenv`, `get_abs_path`, `os.getenv`, `get_dotenv_file_path`, `load_dotenv`, `os.path.isfile`, `f.readlines`, `tempfile.mkstemp`, `os.fsync`, `os.replace`, `f.write`, `re.match`.
 - Keep request/response, tool, or helper semantics documented here at the same time as source changes.
 
 ## Work Guidance

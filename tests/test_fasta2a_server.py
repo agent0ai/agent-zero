@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import sys
@@ -44,7 +45,7 @@ def _load_fasta2a_server(monkeypatch):
             self.body = content if isinstance(content, bytes) else str(content).encode()
             self.media_type = media_type
 
-    starlette_responses_stub.Response = _Response
+    starlette_responses_stub.Response = starlette_responses_stub.JSONResponse = _Response
     starlette_requests_stub = types.ModuleType("starlette.requests")
     starlette_requests_stub.Request = object
     monkeypatch.setitem(sys.modules, "starlette", starlette_stub)
@@ -73,30 +74,57 @@ def _load_fasta2a_server(monkeypatch):
     return importlib.import_module("helpers.fasta2a_server")
 
 
-def test_a2a_agent_card_streaming_capability_is_enabled_by_default(monkeypatch):
-    module = _load_fasta2a_server(monkeypatch)
-
-    updated = module._enable_streaming_capability(
-        b'{"name":"Agent Zero","capabilities":{"streaming":false,"pushNotifications":false}}'
-    )
-
-    agent_card = json.loads(updated)
-    assert agent_card["capabilities"]["streaming"] is True
-    assert agent_card["capabilities"]["pushNotifications"] is False
-
-
-def test_a2a_agent_card_streaming_capability_creates_missing_block(monkeypatch):
-    module = _load_fasta2a_server(monkeypatch)
-
-    updated = module._enable_streaming_capability(b'{"name":"Agent Zero"}')
-
-    assert json.loads(updated)["capabilities"] == {"streaming": True}
-
-
-def test_a2a_proxy_uses_streaming_enabled_fast_a2a_wrapper(monkeypatch):
+def test_a2a_proxy_uses_agent_zero_fast_a2a_wrapper(monkeypatch):
     module = _load_fasta2a_server(monkeypatch)
     proxy = object.__new__(module.DynamicA2AProxy)
 
     proxy._configure()
 
     assert isinstance(proxy.app, module.AgentZeroFastA2A)
+
+
+def test_a2a_token_check_handles_missing_and_non_ascii_tokens(monkeypatch):
+    module = _load_fasta2a_server(monkeypatch)
+
+    assert module._token_matches("test-token", "test-token")
+    assert not module._token_matches(None, "test-token")
+    assert not module._token_matches("tëst-token", "test-token")
+
+
+def test_a2a_request_receive_delivers_chunked_body_once(monkeypatch):
+    module = _load_fasta2a_server(monkeypatch)
+    messages = iter([
+        {"type": "http.request", "body": b'{"params": {"mess', "more_body": True},
+        {"type": "http.request", "body": b'age": {"text": "hi"}}}', "more_body": False},
+        {"type": "http.disconnect"},
+    ])
+
+    async def receive():
+        return next(messages)
+
+    async def read_all():
+        wrapped = module._request_receive(receive, "demo")
+        return await wrapped(), await wrapped()
+
+    first, second = asyncio.run(read_all())
+    assert first["more_body"] is False
+    assert json.loads(first["body"])["params"]["message"] == {"text": "hi", "metadata": {"project": "demo"}}
+    assert second == {"type": "http.disconnect"}
+
+
+def test_a2a_request_receive_fills_optional_output_modes(monkeypatch):
+    module = _load_fasta2a_server(monkeypatch)
+
+    async def rewrite(body):
+        messages = iter([{"type": "http.request", "body": body, "more_body": False}])
+
+        async def receive():
+            return next(messages)
+
+        return (await module._request_receive(receive, None)())["body"]
+
+    filled = json.loads(asyncio.run(rewrite(b'{"params": {"message": {}, "configuration": {}}}')))
+    kept = json.loads(asyncio.run(rewrite(b'{"params": {"configuration": {"acceptedOutputModes": ["application/json"]}}}')))
+    assert filled["params"] == {"message": {}, "configuration": {"acceptedOutputModes": ["text/plain"]}}
+    assert kept["params"]["configuration"]["acceptedOutputModes"] == ["application/json"]
+    assert asyncio.run(rewrite(b"{not json")) == b"{not json"

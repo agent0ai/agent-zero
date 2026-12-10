@@ -13,7 +13,7 @@ export default async function syncTextEditorResultsIntoOpenEditor(context) {
     if (!shouldSyncTextEditorResult(args, payload)) continue;
 
     const target = textEditorTarget(payload);
-    if (!target.path || target.extension !== "md") continue;
+    if (!target.path) continue;
     const explicitOpen = shouldOpenEditorUiFromResult(payload, target);
     if (context.historyEmpty && !explicitOpen) continue;
 
@@ -145,9 +145,10 @@ async function syncOpenEditorSurface(document = {}) {
   if (!editor || !isEditorSurfaceOpen()) return false;
   if (!hasSameDocument(editor, document)) return false;
   if (isDirtySameDocument(editor, document)) return false;
+  const entry = documentEntries(editor).find((entry) => documentsMatch(entry, document));
   await editor.openSession?.({
     path: document.path || "",
-    file_id: document.file_id || "",
+    file_id: entry?.file_id || document.file_id || "",
     ctxid: document.ctxid || document.context_id || "",
     context_id: document.context_id || document.ctxid || "",
     refresh: true,

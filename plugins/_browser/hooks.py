@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import importlib
+import importlib.metadata
+import importlib.util
 import shutil
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
 from helpers import files, plugins, yaml as yaml_helper
@@ -9,12 +15,13 @@ from plugins._browser.helpers.config import (
     browser_runtime_config,
     normalize_browser_config,
 )
-from plugins._browser.helpers.playwright import (
-    find_playwright_binary,
-    get_playwright_cache_dir,
-    get_retired_playwright_cache_dirs,
-)
 from plugins._browser.helpers.runtime import close_all_runtimes_sync
+from plugins._browser.helpers.skill_access import saved_tool_access_allows_browser
+
+
+_SETUP_LOCK = threading.Lock()
+_PLUGIN_DIR = Path(__file__).resolve().parent
+_ROOT_REQUIREMENTS_FILE = _PLUGIN_DIR.parents[1] / "requirements.txt"
 
 
 def _load_saved_browser_config(project_name: str = "", agent_profile: str = "") -> dict:
@@ -45,6 +52,12 @@ def get_plugin_config(default=None, **kwargs):
     return normalize_browser_config(default)
 
 
+def tool_access(tool_name: str, agent=None) -> bool | None:
+    if tool_name != "browser":
+        return None
+    return agent is not None and saved_tool_access_allows_browser(agent)
+
+
 def save_plugin_config(settings=None, project_name="", agent_profile="", **kwargs):
     normalized = normalize_browser_config(settings)
     current = normalize_browser_config(
@@ -55,76 +68,21 @@ def save_plugin_config(settings=None, project_name="", agent_profile="", **kwarg
     return normalized
 
 
-def cleanup_playwright_cache() -> dict:
-    primary = Path(get_playwright_cache_dir())
-    retired_dirs = [
-        path for path in get_retired_playwright_cache_dirs() if path.resolve() != primary.resolve()
-    ]
-    result = {"primary": str(primary), "migrated": "", "removed": [], "errors": []}
 
-    if find_playwright_binary(primary):
-        _remove_cache_dirs(retired_dirs, result)
-        return result
-
-    source = _best_playwright_cache(retired_dirs)
-    if not source:
-        return result
-
-    backup = _next_backup_path(primary) if primary.exists() else None
-    try:
-        if backup:
-            primary.rename(backup)
-        primary.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(source), str(primary))
-        result["migrated"] = str(source)
-    except Exception as exc:
-        if backup and backup.exists() and not primary.exists():
-            backup.rename(primary)
-        result["errors"].append(f"Failed to migrate {source} to {primary}: {exc}")
-        return result
-
-    if not find_playwright_binary(primary):
-        result["errors"].append(f"Migrated Playwright cache is not valid: {primary}")
-        if backup:
-            result["errors"].append(f"Previous primary Playwright cache retained at {backup}")
-        return result
-
-    if backup:
-        _remove_cache_dirs([backup], result)
-    _remove_cache_dirs(retired_dirs, result)
-    return result
+def install():
+    return {'sandbox': True, 'installed_on_demand': True}
 
 
-def _best_playwright_cache(candidates: list[Path]) -> Path | None:
-    valid = [path for path in candidates if path.is_dir() and find_playwright_binary(path)]
-    if not valid:
-        return None
-
-    def modified_at(path: Path) -> float:
-        binary = find_playwright_binary(path)
-        try:
-            return binary.stat().st_mtime if binary else path.stat().st_mtime
-        except OSError:
-            return 0
-
-    return max(valid, key=modified_at)
+def disable():
+    close_all_runtimes_sync()
+    from plugins._browser.helpers.sandbox import worker
+    worker.stop()
 
 
-def _next_backup_path(path: Path) -> Path:
-    backup = path.with_name(f"{path.name}.migration-backup")
-    counter = 2
-    while backup.exists():
-        backup = path.with_name(f"{path.name}.migration-backup-{counter}")
-        counter += 1
-    return backup
-
-
-def _remove_cache_dirs(paths: list[Path], result: dict) -> None:
-    for path in paths:
-        if not path.exists():
-            continue
-        try:
-            shutil.rmtree(path)
-            result["removed"].append(str(path))
-        except Exception as exc:
-            result["errors"].append(f"Failed to remove Playwright cache {path}: {exc}")
+def uninstall():
+    disable()
+    from plugins._browser.helpers.sandbox import worker
+    from helpers.sandbox import get_manager
+    manager = get_manager()
+    if (manager.config.instances_dir / worker.name / 'metadata.json').exists():
+        manager.delete(worker.name)

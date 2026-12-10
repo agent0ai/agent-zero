@@ -1,4 +1,5 @@
 from abc import abstractmethod
+import hmac
 import json
 import threading
 from urllib.parse import urlsplit, unquote
@@ -148,15 +149,13 @@ def requires_api_key(f):
 
         valid_api_key = get_settings()["mcp_server_token"]
 
-        if api_key := request.headers.get("X-API-KEY"):
-            if api_key != valid_api_key:
-                return Response("Invalid API key", 401)
-        elif request.json and request.json.get("api_key"):
+        api_key = request.headers.get("X-API-KEY")
+        if not api_key and request.json:
             api_key = request.json.get("api_key")
-            if api_key != valid_api_key:
-                return Response("Invalid API key", 401)
-        else:
+        if not api_key:
             return Response("API key required", 401)
+        if not isinstance(api_key, str) or not hmac.compare_digest(api_key.encode(), valid_api_key.encode()):
+            return Response("Invalid API key", 401)
         return await f(*args, **kwargs)
 
     return decorated
@@ -214,7 +213,7 @@ def register_api_route(app: Flask, lock: ThreadLockType) -> None:
             return await cached()
 
         # Resolve file path for the handler
-        # Try built-in api folder first, then plugin api folders
+        # Try built-in and plugin api folders before the user fallback
         handler_cls: type[ApiHandler] | None = None
 
         # Check built-in python/api/<path>.py
@@ -238,6 +237,15 @@ def register_api_route(app: Flask, lock: ThreadLockType) -> None:
                         classes = load_classes_from_file(str(plugin_file), ApiHandler)
                         if classes:
                             handler_cls = classes[0]
+
+        # Check user api/<path>.py
+        if handler_cls is None:
+            user_api_dir = files.get_abs_path(files.USER_DIR, files.API_DIR)
+            user_file = files.get_abs_path(user_api_dir, f"{path}.py")
+            if files.is_in_dir(user_file, user_api_dir) and files.exists(user_file):
+                classes = load_classes_from_file(user_file, ApiHandler)
+                if classes:
+                    handler_cls = classes[0]
 
         if handler_cls is None:
             return Response(f"API endpoint not found: {path}", 404)

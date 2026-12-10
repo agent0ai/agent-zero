@@ -59,14 +59,41 @@
                     </div>
                 </div>
 
+                <template x-if="!$store.projects.selectedProject._meta.creating">
+                    <x-component path="projects/project-edit-llm.html"></x-component>
+                </template>
+
                 <!-- Git Status Section -->
-                <template x-if="!$store.projects.selectedProject._meta.creating && $store.projects.selectedProject.git_status?.is_git_repo">
+                <template x-if="!$store.projects.selectedProject._meta.creating">
                     <div class="projects-form-group git-status-section">
-                        <label class="projects-form-label">
+                        <div class="projects-form-label">
                             <x-icon class="git-icon" name="commit"></x-icon>
-                            Git Status
-                        </label>
-                        <div class="git-status-card">
+                            Git Repository
+                        </div>
+                        <template x-if="!$store.projects.selectedProject.git_status?.is_git_repo">
+                            <form x-data="{ gitUrl: '', gitToken: '', gitError: '', connecting: false }"
+                                @submit.prevent="
+                                    if (connecting || !gitUrl.trim()) return;
+                                    connecting = true;
+                                    gitError = '';
+                                    try { await $store.projects.connectGitRemote(gitUrl, gitToken); }
+                                    catch (error) { gitError = error.message; }
+                                    finally { connecting = false; }
+                                ">
+                                <div class="projects-input-with-button-wrapper">
+                                    <input class="projects-form-input" type="text" x-model="gitUrl"
+                                        placeholder="https://github.com/user/repo.git" autocomplete="off" autocapitalize="none"
+                                        spellcheck="false" aria-label="Git repository URL" :disabled="connecting">
+                                    <button class="button" type="submit" :disabled="connecting || !gitUrl.trim()"
+                                        :aria-busy="connecting" x-text="connecting ? 'Cloning...' : 'Clone'"></button>
+                                </div>
+                                <input class="projects-form-input masked-text-input" type="text" x-model="gitToken" x-show="gitUrl.trim()"
+                                    placeholder="Access token for private repositories (optional, not stored)" autocomplete="off"
+                                    aria-label="Access token" :disabled="connecting">
+                                <p class="projects-form-description" role="alert" x-show="gitError" x-text="gitError"></p>
+                            </form>
+                        </template>
+                        <div class="git-status-card" x-cloak x-show="$store.projects.selectedProject.git_status?.is_git_repo">
                             <!-- Repository URL -->
                             <template x-if="$store.projects.selectedProject.git_status.remote_url">
                                 <div class="git-status-row">
@@ -76,29 +103,90 @@
                                     </span>
                                     <div class="git-status-value-with-action">
                                         <span class="git-status-value git-url" x-text="$store.projects.selectedProject.git_status.remote_url"></span>
-                                        <a class="git-action-link" :href="$store.projects.selectedProject.git_status.remote_url" target="_blank" rel="noopener noreferrer" title="Open in browser">
-                                            <x-icon name="open_in_new"></x-icon>
-                                        </a>
+                                        <template x-if="$store.projects.selectedProject.git_status.web_url">
+                                            <a class="git-action-link" :href="$store.projects.selectedProject.git_status.web_url" target="_blank" rel="noopener noreferrer" aria-label="Open repository in browser" title="Open in browser">
+                                                <x-icon name="open_in_new"></x-icon>
+                                            </a>
+                                        </template>
                                     </div>
                                 </div>
                             </template>
-                            
+
                             <!-- Branch -->
-                            <div class="git-status-row">
+                            <div class="git-status-row" x-data="{
+                                switching: false, branchError: '',
+                                get git() { return $store.projects.selectedProject.git_status; },
+                                get local() { return (this.git.branches || []).filter(b => !b.remote); },
+                                get remote() { return (this.git.branches || []).filter(b => b.remote); },
+                                get choices() { return (this.git.branches || []).some(b => b.name !== this.git.current_branch && !b.worktree); },
+                                async switchTo(select) {
+                                    this.switching = true;
+                                    this.branchError = '';
+                                    try { await $store.projects.switchGitBranch(select.value); }
+                                    catch (error) { this.branchError = error.message; select.value = this.git.current_branch; }
+                                    finally { this.switching = false; }
+                                }
+                            }">
                                 <span class="git-status-label">
                                     <x-icon name="fork_right"></x-icon>
                                     Branch
                                 </span>
-                                <span class="git-status-value git-branch" x-text="$store.projects.selectedProject.git_status.current_branch"></span>
+                                <div class="git-status-value">
+                                    <span class="git-branch" x-show="!choices" x-text="git.current_branch"></span>
+                                    <template x-if="choices">
+                                        <label class="git-branch-picker" title="Switch branch">
+                                            <select class="git-branch" aria-label="Switch branch" :disabled="switching" :aria-busy="switching" @change="switchTo($event.target)">
+                                                <template x-if="!local.some(b => b.name === git.current_branch)">
+                                                    <option disabled selected x-text="git.current_branch"></option>
+                                                </template>
+                                                <optgroup label="Local branches">
+                                                    <template x-for="b in local" :key="b.name">
+                                                        <option :value="b.name" :selected="b.name === git.current_branch" :disabled="!!b.worktree"
+                                                            x-text="b.worktree ? b.name + ' · in ' + b.worktree : b.name"></option>
+                                                    </template>
+                                                </optgroup>
+                                                <template x-if="remote.length">
+                                                    <optgroup label="Remote branches">
+                                                        <template x-for="b in remote" :key="b.name">
+                                                            <option :value="b.name" x-text="b.name"></option>
+                                                        </template>
+                                                    </optgroup>
+                                                </template>
+                                            </select>
+                                            <x-icon :name="switching ? 'progress_activity' : 'expand_more'" :class="{ spin: switching }"></x-icon>
+                                        </label>
+                                    </template>
+                                    <p class="git-branch-error" role="alert" x-show="branchError" x-text="branchError"></p>
+                                </div>
                             </div>
-                            
+
+                            <!-- Worktrees -->
+                            <template x-if="$store.projects.selectedProject.git_status.worktrees?.length">
+                                <div class="git-status-row">
+                                    <span class="git-status-label">
+                                        <x-icon name="account_tree"></x-icon>
+                                        Worktrees
+                                    </span>
+                                    <ul class="git-status-value git-worktrees">
+                                        <template x-for="(tree, index) in $store.projects.selectedProject.git_status.worktrees" :key="index">
+                                            <li>
+                                                <span class="git-worktree-branch" x-text="tree.branch || 'Detached'"></span>
+                                                <span class="git-worktree-folder" x-text="tree.folder"></span>
+                                                <span class="git-worktree-tag" x-show="tree.current">This project</span>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                </div>
+                            </template>
+
                             <!-- Status -->
                             <div class="git-status-row">
                                 <span class="git-status-label">
                                     <x-icon name="info"></x-icon>
                                     Status
                                 </span>
-                                <span class="git-status-value" 
+                                <span class="git-status-value"
+                                    x-show="!$store.projects.selectedProject.git_status.error"
                                     :class="$store.projects.selectedProject.git_status.is_dirty ? 'git-dirty' : 'git-clean'">
                                     <template x-if="!$store.projects.selectedProject.git_status.is_dirty">
                                         <span>✓ Clean</span>
@@ -112,8 +200,11 @@
                                         </span>
                                     </template>
                                 </span>
+                                <span class="git-status-value" role="status"
+                                    x-show="$store.projects.selectedProject.git_status.error"
+                                    x-text="$store.projects.selectedProject.git_status.error"></span>
                             </div>
-                            
+
                             <!-- Last Commit -->
                             <template x-if="$store.projects.selectedProject.git_status.last_commit">
                                 <div class="git-status-row">
@@ -122,7 +213,13 @@
                                         Last Commit
                                     </span>
                                     <div class="git-commit-info">
-                                        <span class="git-commit-hash" x-text="$store.projects.selectedProject.git_status.last_commit.hash"></span>
+                                        <a class="git-commit-hash" x-show="$store.projects.selectedProject.git_status.last_commit.url"
+                                            :href="$store.projects.selectedProject.git_status.last_commit.url" target="_blank" rel="noopener noreferrer"
+                                            :title="'Open commit ' + $store.projects.selectedProject.git_status.last_commit.hash + ' in browser'">
+                                            <span x-text="$store.projects.selectedProject.git_status.last_commit.hash"></span><x-icon name="open_in_new"></x-icon>
+                                        </a>
+                                        <span class="git-commit-hash" x-show="!$store.projects.selectedProject.git_status.last_commit.url"
+                                            x-text="$store.projects.selectedProject.git_status.last_commit.hash"></span>
                                         <span class="git-commit-message" x-text="$store.projects.selectedProject.git_status.last_commit.message"></span>
                                         <span class="git-commit-meta">
                                             by <span x-text="$store.projects.selectedProject.git_status.last_commit.author"></span>
@@ -131,7 +228,14 @@
                                     </div>
                                 </div>
                             </template>
+                            <template x-if="!$store.projects.selectedProject.git_status.last_commit">
+                                <div class="git-status-row">
+                                    <span class="git-status-label"><x-icon name="history"></x-icon> Last Commit</span>
+                                    <span class="git-status-value">No commits yet</span>
+                                </div>
+                            </template>
                         </div>
+                        <x-extension id="project-git-actions"></x-extension>
                     </div>
                 </template>
             </div>
@@ -183,6 +287,11 @@
     .projects-form-select:focus {
         border-color: var(--color-primary);
         background: var(--color-input-focus);
+    }
+
+    .projects-form-textarea {
+        resize: vertical;
+        transition: none;
     }
 
     .projects-form-select {
@@ -256,6 +365,11 @@
     }
 
     /* Git Status Styles */
+    .git-status-section form {
+        display: grid;
+        gap: 0.5em;
+    }
+
     .git-status-section .projects-form-label {
         display: flex;
         align-items: center;
@@ -265,6 +379,12 @@
     .git-status-section .git-icon {
         font-size: 1.2em;
         color: var(--color-primary);
+    }
+
+    .git-status-section > #project-git-actions:not(:empty) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5em;
     }
 
     .git-status-card {
@@ -346,6 +466,91 @@
         color: #f59e0b;
     }
 
+    .git-branch-picker {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        margin: -0.2em 0 -0.2em -0.45em;
+    }
+
+    .git-branch-picker select {
+        appearance: none;
+        field-sizing: content;
+        max-width: 100%;
+        min-width: 0;
+        padding: 0.2em 1.7em 0.2em 0.45em;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        font-size: 1em;
+        text-overflow: ellipsis;
+        cursor: pointer;
+    }
+
+    .git-branch-picker select:hover:not(:disabled),
+    .git-branch-picker select:focus-visible {
+        border-color: var(--color-border);
+        background: var(--color-background-hover);
+    }
+
+    .git-branch-picker select:disabled {
+        cursor: progress;
+    }
+
+    .git-branch-picker x-icon {
+        position: absolute;
+        right: 0.35em;
+        font-size: 1.1em;
+        color: var(--color-primary);
+        pointer-events: none;
+    }
+
+    .git-branch-picker option {
+        font-family: var(--font-family-main);
+        color: var(--color-text);
+        background: var(--color-panel);
+    }
+
+    .git-branch-error {
+        margin: 0.35em 0 0;
+        font-size: 0.85em;
+        color: var(--color-error-text);
+    }
+
+    .git-worktrees {
+        display: flex;
+        flex-direction: column;
+        gap: 0.3em;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .git-worktrees li {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 0 0.6em;
+    }
+
+    .git-worktree-branch {
+        font-family: monospace;
+    }
+
+    .git-worktree-folder {
+        font-size: 0.9em;
+        opacity: 0.65;
+    }
+
+    .git-worktree-tag {
+        padding: 0 0.45em;
+        border: 1px solid var(--color-border);
+        border-radius: 999px;
+        font-size: 0.75em;
+        opacity: 0.8;
+    }
+
     .git-commit-info {
         display: flex;
         flex-direction: column;
@@ -356,6 +561,23 @@
         font-family: monospace;
         color: var(--color-primary);
         font-size: 0.9em;
+    }
+
+    a.git-commit-hash {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3em;
+        width: fit-content;
+        text-decoration: none;
+    }
+
+    a.git-commit-hash:hover span {
+        text-decoration: underline;
+    }
+
+    a.git-commit-hash x-icon {
+        font-size: 1em;
+        opacity: 0.7;
     }
 
     .git-commit-message {

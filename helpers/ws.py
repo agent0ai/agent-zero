@@ -1,3 +1,4 @@
+import hmac
 import os
 import threading
 import uuid
@@ -274,11 +275,13 @@ class WsHandler:
         data: dict,
         *,
         correlation_id: str | None = None,
+        max_payload_bytes: int | None = None,
     ) -> None:
         await self.manager.emit_to(
             self._namespace, sid, event, data,
             handler_id=self.identifier,
             correlation_id=correlation_id,
+            max_payload_bytes=max_payload_bytes,
         )
 
     async def broadcast(
@@ -414,7 +417,7 @@ def _check_security(handler_cls: type[WsHandler], ctx: _SecurityContext) -> dict
     if handler_cls.requires_api_key():
         from helpers.settings import get_settings
         valid_key = get_settings().get("mcp_server_token")
-        if not ctx.api_key or ctx.api_key != valid_key:
+        if not isinstance(ctx.api_key, str) or not ctx.api_key or not hmac.compare_digest(ctx.api_key.encode(), (valid_key or "").encode()):
             return {"code": "API_KEY_REQUIRED", "error": "API key required"}
 
     return None
@@ -597,7 +600,12 @@ def register_ws_namespace(
                 )
                 if security_errors:
                     result["results"] = security_errors + result.get("results", [])
-                return result
+                return manager.constrain_ack_response(
+                    NAMESPACE,
+                    sid,
+                    event,
+                    result,
+                )
 
             # All handlers failed security or no manager — return collected errors
             if not passing_handlers:

@@ -4,7 +4,8 @@
 
 - Plugin contract: `/a0/plugins/AGENTS.md`
 - Plugin helper code: `/a0/helpers/plugins.py`
-- Plugin specialist skills: `/a0/skills/a0-plugin-router/SKILL.md`, `/a0/skills/a0-create-plugin/SKILL.md`, `/a0/skills/a0-debug-plugin/SKILL.md`, `/a0/skills/a0-review-plugin/SKILL.md`
+- Sandbox placement and interfaces: [Sandboxed plugin runtimes](../../../docs/developer/plugin-sandboxes.md#choosing-dependency-location), `/a0/helpers/sandbox.py` and `/a0/helpers/sandbox_worker.py`
+- Plugin entrypoints: `/a0/skills/a0-create-plugin/SKILL.md` and `/a0/skills/a0-manage-plugin/SKILL.md`
 - Root development contract: `/a0/AGENTS.md`
 
 ## Plugin-First Rule
@@ -13,8 +14,8 @@ Plugins are the primary way to extend Agent Zero. A plugin can bundle:
 
 - `plugin.yaml`
 - `default_config.yaml`
-- `hooks.py`
-- `execute.py`
+- `hooks.py` (required for setup, dependencies, initialization, and cleanup)
+- `execute.py` (optional non-lifecycle manual action only)
 - `tools/`
 - `api/`
 - `helpers/`
@@ -32,8 +33,9 @@ Use root framework directories only when changing bundled framework behavior its
 - Bundled plugins under `plugins/` may use `plugins.<plugin_name>...` imports.
 - User plugins under `usr/plugins/` should use `usr.plugins.<plugin_name>...` imports.
 - Avoid `sys.path` hacks and symlink-dependent imports.
-- `hooks.py` runs inside the framework runtime (`/opt/venv-a0` in Docker).
-- If a plugin must prepare the agent execution runtime or system packages, it must explicitly target that environment in a subprocess.
+- Prefer existing sandboxes for plugin-owned Python/Node/native packages, heavy inference, browser/document/media workers and external integration clients. Keep lightweight tools, hooks, configuration and authenticated API/UI adapters in the framework and call the guest without importing guest-only libraries or adding them to main requirements/global installs.
+- Main-environment dependencies are legitimate only for functionality that must execute there; document the concrete need and keep that set minimal. `hooks.py` still runs in the framework's global Docker Python environment, so worker sandboxing does not isolate hooks.
+- Hooks and framework management APIs own install/update/uninstall; guest setup may delegate to existing automatic workers using guest-owned manifests/installers and persistent environments. Provision at first actual use, or at enablement/startup for early-needed features and configured listeners. Preserve idempotent retry, disabled-state behavior and owned cleanup; never require `execute.py` or a manual post-install command. Follow `a0-create-plugin` and the sandbox source anchors above.
 
 ## Manifest And Configuration
 
@@ -43,6 +45,7 @@ Every plugin needs `plugin.yaml`. Runtime fields include:
 - `title`
 - `description`
 - `version`
+- `a0_version` (optional supported A0 version requirement or list of alternatives; see the [specification](../../../docs/developer/plugins.md#agent-zero-version-requirements))
 - `settings_sections`
 - `per_project_config`
 - `per_agent_config`
@@ -75,16 +78,16 @@ Plugin UI errors, warnings, success, and info should use the A0 notification sys
 
 ## Workflow
 
-1. Decide whether the request is plugin-specific. If yes, load `a0-plugin-router`.
-2. If creating a plugin, load `a0-create-plugin`.
-3. If debugging a plugin, load `a0-debug-plugin`.
-4. If reviewing or publishing a plugin, load `a0-review-plugin` or `a0-contribute-plugin`.
-5. Read `plugins/AGENTS.md` and any plugin-local `AGENTS.md`.
-6. Keep changes inside the plugin boundary unless shared framework behavior truly belongs in `helpers/` or root code.
-7. Update plugin docs/DOX when user-visible behavior, configuration, routes, hooks, or cleanup changes.
+1. For authoring, changes, review or contribution, load `a0-create-plugin` and its relevant references.
+2. For finding useful plugins or managing installed ones, load `a0-manage-plugin`.
+3. Honor a stated local/community target; ask only if that choice is missing before creating a new plugin.
+4. Read `plugins/AGENTS.md` and any plugin-local `AGENTS.md`.
+5. Keep changes inside the plugin boundary unless shared framework behavior truly belongs in root code.
+6. Update plugin docs/DOX when behavior, configuration, routes, hooks or cleanup changes.
 
 ## Verification
 
+- Check optional guest dependencies stay out of main requirements and feature import/general boot paths do not eagerly install them. Verify first-use setup/retry and early listener readiness where needed; lazy setup reduces the default footprint, not necessarily total disk after use.
 - Run plugin-specific tests after changing a bundled plugin.
 - Run framework tests for touched tools, API handlers, extension points, settings, or WebUI surfaces.
 - Smoke-test external-service, browser, desktop, or connector integrations when practical.
