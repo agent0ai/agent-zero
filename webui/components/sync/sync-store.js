@@ -402,7 +402,7 @@ const model = {
       let response;
       try {
         debug("[syncStore] state_request sent", payload);
-        response = await stateSocket.request("state_request", payload, { timeoutMs: 2000 });
+        response = await stateSocket.request("state_request", payload, { timeoutMs: 10000 });
       } catch (error) {
         this.needsHandshake = true;
         // If the socket isn't connected, we are disconnected (poll may or may not work).
