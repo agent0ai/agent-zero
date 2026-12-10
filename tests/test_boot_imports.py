@@ -146,14 +146,8 @@ async def check():
         # Concurrent cold requests share Python's import lock and the existing singleton.
         responses = await asyncio.gather(*(client.get('/mcp/t-wrong/http') for _ in range(2)))
         assert all(response.status_code == 403 for response in responses)
-        from helpers.mcp_server import mcp_middleware
-        from starlette.exceptions import HTTPException
-        try:
-            await mcp_middleware(None, None)
-        except HTTPException as error:
-            assert error.status_code == 403
-        else:
-            raise AssertionError('Disabled MCP server admitted a request')
+        response = await client.get('/mcp/t-test-token/http')
+        assert response.status_code == 403
         response = await client.get('/a2a/t-test-token/.well-known/agent-card.json')
         assert response.status_code == 403
         config.update(mcp_server_enabled=True, a2a_server_enabled=True)
