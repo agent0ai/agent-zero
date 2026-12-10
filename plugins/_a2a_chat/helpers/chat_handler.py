@@ -116,7 +116,7 @@ class A2AChatTool(Tool):
         try:
             async with await connect_to_agent(agent_url) as conn:
                 task_resp = await conn.send_message(user_message, attachments=attachments, context_id=context_id)
-                task_id = task_resp.get("result", {}).get("id")  # type: ignore[index]
+                task_id = task_resp.get("result", {}).get("task", {}).get("id")  # type: ignore[index]
                 if not task_id:
                     return Response(
                         message=self.agent.read_prompt("fw.a2a_chat.task_failed.md"),

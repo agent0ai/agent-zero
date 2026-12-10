@@ -129,7 +129,7 @@ async def test_agent_connection_does_not_send_ambient_a2a_token(monkeypatch):
 
     request = await _agent_card_request(AgentConnection("http://untrusted.invalid"))
 
-    assert request.url.path == "/.well-known/agent.json"
+    assert request.url.path == "/.well-known/agent-card.json"
     assert "Authorization" not in request.headers
     assert "X-API-KEY" not in request.headers
 
@@ -151,13 +151,13 @@ async def test_agent_zero_token_url_is_preserved_for_discovery_and_rpc():
     connection = AgentConnection("http://peer.invalid/a2a/t-peer-token")
     try:
         card_request = connection._http_client.build_request(
-            "GET", f"{connection.agent_url}/.well-known/agent.json"
+            "GET", f"{connection.agent_url}/.well-known/agent-card.json"
         )
         rpc_request = connection._a2a_client.http_client.build_request("POST", "/")
     finally:
         await connection.close()
 
-    assert card_request.url.path == "/a2a/t-peer-token/.well-known/agent.json"
+    assert card_request.url.path == "/a2a/t-peer-token/.well-known/agent-card.json"
     assert rpc_request.url.path == "/a2a/t-peer-token/"
     assert "Authorization" not in rpc_request.headers
     assert "X-API-KEY" not in rpc_request.headers
@@ -188,13 +188,12 @@ async def test_vps_a2a_discovery_and_conversation_preserve_explicit_auth(monkeyp
         headers.append(request.headers)
         body = await request.json()
         messages.append(body["params"]["message"])
-        return JSONResponse({"jsonrpc": "2.0", "id": body["id"], "result": {
-            "kind": "task", "id": "test-task", "contextId": "test-conversation",
-            "status": {"state": "completed"},
-        }})
+        return JSONResponse({"jsonrpc": "2.0", "id": body["id"], "result": {"task": {
+            "id": "test-task", "contextId": "test-conversation", "status": {"state": "completed"},
+        }}})
 
     peer = fasta2a_server.DynamicA2AProxy.__new__(fasta2a_server.DynamicA2AProxy)
-    peer.app = Starlette(routes=[Route("/.well-known/agent.json", card), Route("/", send_message, methods=["POST"])])
+    peer.app = Starlette(routes=[Route("/.well-known/agent-card.json", card), Route("/", send_message, methods=["POST"])])
     peer._lock = Lock()
     peer._startup_done = True
     peer._reconfigure_needed = False
@@ -209,7 +208,7 @@ async def test_vps_a2a_discovery_and_conversation_preserve_explicit_auth(monkeyp
         assert (await connection.get_agent_card())["name"] == "VPS peer"
         first = await connection.send_message("Hello")
         second = await connection.send_message("Follow up")
-        assert first["result"]["status"]["state"] == second["result"]["status"]["state"] == "completed"
+        assert first["result"]["task"]["status"]["state"] == second["result"]["task"]["status"]["state"] == "completed"
         assert messages[1]["contextId"] == "test-conversation"
         if auth_mode == "project-url":
             assert all(message["metadata"]["project"] == "existing-project" for message in messages)
@@ -219,3 +218,28 @@ async def test_vps_a2a_discovery_and_conversation_preserve_explicit_auth(monkeyp
             assert request_headers.get("X-API-KEY") == ("peer-token" if auth_mode == "explicit-header" else None)
     finally:
         await connection.close()
+
+
+@pytest.mark.asyncio
+async def test_a2a_card_points_clients_at_the_url_they_used(monkeypatch):
+    from helpers import fasta2a_server, settings
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    monkeypatch.setattr(settings, "get_settings", lambda: {
+        "a2a_server_enabled": True, "mcp_server_token": "peer-token",
+    })
+    proxy = fasta2a_server.DynamicA2AProxy()
+    transport = httpx.ASGITransport(app=Starlette(routes=[Mount("/a2a", app=proxy)]))
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="https://peer.invalid") as client:
+            by_url = (await client.get("/a2a/t-peer-token/p-demo/.well-known/agent-card.json")).json()
+            by_header = (await client.get(
+                "/a2a/.well-known/agent-card.json", headers={"Authorization": "Bearer peer-token"},
+            )).json()
+    finally:
+        await proxy._async_shutdown()
+
+    assert by_url["supportedInterfaces"][0]["url"] == "https://peer.invalid/a2a/t-peer-token/p-demo/"
+    assert by_header["supportedInterfaces"][0]["url"] == "https://peer.invalid/a2a/"
+    assert by_url["capabilities"]["streaming"] is True

@@ -74,27 +74,7 @@ def _load_fasta2a_server(monkeypatch):
     return importlib.import_module("helpers.fasta2a_server")
 
 
-def test_a2a_agent_card_streaming_capability_is_enabled_by_default(monkeypatch):
-    module = _load_fasta2a_server(monkeypatch)
-
-    updated = module._enable_streaming_capability(
-        b'{"name":"Agent Zero","capabilities":{"streaming":false,"pushNotifications":false}}'
-    )
-
-    agent_card = json.loads(updated)
-    assert agent_card["capabilities"]["streaming"] is True
-    assert agent_card["capabilities"]["pushNotifications"] is False
-
-
-def test_a2a_agent_card_streaming_capability_creates_missing_block(monkeypatch):
-    module = _load_fasta2a_server(monkeypatch)
-
-    updated = module._enable_streaming_capability(b'{"name":"Agent Zero"}')
-
-    assert json.loads(updated)["capabilities"] == {"streaming": True}
-
-
-def test_a2a_proxy_uses_streaming_enabled_fast_a2a_wrapper(monkeypatch):
+def test_a2a_proxy_uses_agent_zero_fast_a2a_wrapper(monkeypatch):
     module = _load_fasta2a_server(monkeypatch)
     proxy = object.__new__(module.DynamicA2AProxy)
 

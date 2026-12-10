@@ -5,6 +5,7 @@ import atexit
 import json
 from typing import Any, List
 import contextlib
+from datetime import datetime, timezone
 import hmac
 import threading
 
@@ -64,25 +65,32 @@ except ImportError:  # pragma: no cover – library not installed
 _PRINTER = PrintStyle(italic=True, font_color="purple", padding=False)
 
 
-def _enable_streaming_capability(agent_card_body: bytes) -> bytes:
-    """Return an agent-card JSON body with A2A streaming enabled."""
-    agent_card = json.loads(agent_card_body)
-    capabilities = agent_card.get("capabilities")
-    if not isinstance(capabilities, dict):
-        capabilities = {}
-        agent_card["capabilities"] = capabilities
-    capabilities["streaming"] = True
-    return json.dumps(agent_card, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+class AgentZeroStorage(InMemoryStorage):  # type: ignore[misc]
+    """Task statuses stamped in UTC: A2A 1.0 clients parse RFC 3339 timestamps (datalayer/fasta2a#73)."""
+
+    async def submit_task(self, context_id, message):
+        return _stamp(await super().submit_task(context_id, message))
+
+    async def update_task(self, task_id, state, new_artifacts=None, new_messages=None):
+        return _stamp(await super().update_task(task_id, state, new_artifacts, new_messages))
+
+
+def _stamp(task):
+    task['status']['timestamp'] = datetime.now(timezone.utc).isoformat()
+    return task
 
 
 class AgentZeroFastA2A(FastA2A):  # type: ignore[misc]
     """FastA2A app with Agent Zero defaults layered over library defaults."""
 
     async def _agent_card_endpoint(self, request: Request) -> StarletteResponse:
-        response = await super()._agent_card_endpoint(request)
-        body = _enable_streaming_capability(response.body)
-        self._agent_card_json_schema = body
-        return StarletteResponse(content=body, media_type="application/json")
+        # Clients send tasks to the card's URL: the /a2a URL this card was fetched from.
+        # The library builds the card without awaiting, so concurrent fetches keep their own URL.
+        raw_path = request.scope.get("raw_path") or request.url.path.encode()
+        base = raw_path.decode("latin-1").split("/.well-known/", 1)[0]
+        self.url = f"{request.url.scheme}://{request.url.netloc}{base}/"
+        self._agent_card_json_schema = None
+        return await super()._agent_card_endpoint(request)
 
 
 class AgentZeroWorker(Worker):  # type: ignore[misc]
@@ -97,7 +105,10 @@ class AgentZeroWorker(Worker):  # type: ignore[misc]
         context = None
         try:
             task_id = params['id']
+            context_id = params['context_id']
             message = params['message']
+            await self.storage.update_task(task_id=task_id, state='working')  # type: ignore[attr-defined]
+            await self.publish_status(task_id, context_id, 'working')  # type: ignore[attr-defined]
 
             _PRINTER.print(f"[A2A] Processing task {task_id} with new temporary context")
 
@@ -108,10 +119,10 @@ class AgentZeroWorker(Worker):  # type: ignore[misc]
             cfg = initialize_agent()
             context = AgentContext(cfg, type=AgentContextType.BACKGROUND)
 
-            # Retrieve project from message.metadata (standard A2A pattern)
-            metadata = message.get('metadata', {}) or {}
+            # Project from the request or message metadata; the URL project is injected into the message
+            metadata = {**(params.get('metadata') or {}), **(message.get('metadata') or {})}
             project_name = metadata.get('project')
-         
+
             # Activate project if specified
             if project_name:
                 projects.activate_project(context.id, project_name)
@@ -131,8 +142,7 @@ class AgentZeroWorker(Worker):  # type: ignore[misc]
             # Build A2A message from result
             response_message: Message = {  # type: ignore
                 'role': 'agent',
-                'parts': [{'kind': 'text', 'text': str(result_text)}],
-                'kind': 'message',
+                'parts': [{'text': str(result_text)}],
                 'message_id': str(uuid.uuid4())
             }
 
@@ -141,6 +151,9 @@ class AgentZeroWorker(Worker):  # type: ignore[misc]
                 state='completed',
                 new_messages=[response_message]
             )
+            # Streaming clients get the answer with the final status
+            await self.publish_status(task_id, context_id, 'completed', message=response_message)  # type: ignore[attr-defined]
+            await self.broker.event_bus.close(task_id)  # type: ignore[attr-defined]
 
             # Clean up context like non-persistent MCP chats
             context.reset()
@@ -181,17 +194,10 @@ class AgentZeroWorker(Worker):  # type: ignore[misc]
 
     def _convert_message(self, a2a_message: Message) -> UserMessage:  # type: ignore
         """Convert A2A message to Agent Zero UserMessage."""
-        # Extract text from message parts
-        text_parts = [part.get('text', '') for part in a2a_message.get('parts', []) if part.get('kind') == 'text']
-        message_text = '\n'.join(text_parts)
-
-        # Extract file attachments
-        attachments = []
-        for part in a2a_message.get('parts', []):
-            if part.get('kind') == 'file':
-                file_info = part.get('file', {})
-                if 'uri' in file_info:
-                    attachments.append(file_info['uri'])
+        # A2A 1.0 parts carry text or a file url
+        parts = a2a_message.get('parts', [])
+        message_text = '\n'.join(part['text'] for part in parts if 'text' in part)
+        attachments = [part['url'] for part in parts if 'url' in part]
 
         return UserMessage(
             message=message_text,
@@ -240,7 +246,7 @@ class DynamicA2AProxy:
     def _configure(self):
         """Configure the FastA2A application with Agent Zero integration."""
         try:
-            storage = InMemoryStorage()  # type: ignore[arg-type]
+            storage = AgentZeroStorage()  # type: ignore[arg-type]
             broker = InMemoryBroker()  # type: ignore[arg-type]
 
             # Define Agent Zero's skills
@@ -277,6 +283,8 @@ class DynamicA2AProxy:
                 version="1.0.0",
                 provider=provider,
                 skills=skills,
+                default_input_modes=["text/plain"],
+                default_output_modes=["text/plain"],
                 lifespan=None,  # We manage lifespan manually
                 middleware=[],  # No middleware - we handle auth in wrapper
             )
