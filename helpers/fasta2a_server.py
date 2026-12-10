@@ -5,6 +5,7 @@ import atexit
 import json
 from typing import Any, List
 import contextlib
+import hmac
 import threading
 
 from helpers import settings, projects
@@ -480,7 +481,7 @@ class DynamicA2AProxy:
             cfg = settings.get_settings()
             expected_token = cfg.get("mcp_server_token")
 
-            if expected_token and request_token != expected_token:
+            if expected_token and not _token_matches(request_token, expected_token):
                 # Invalid token, return 401
                 await send({
                     'type': 'http.response.start',
@@ -495,51 +496,7 @@ class DynamicA2AProxy:
 
             # If project specified, inject it into the request payload
             if project_name:
-                # Buffer messages and modify before returning the complete body
-                received_messages = []
-                body_modified = False
-                original_receive = receive
-
-                async def receive_wrapper():
-                    nonlocal body_modified
-
-                    # Receive and buffer the next message
-                    message = await original_receive()
-                    received_messages.append(message)
-
-                    # When we get the complete body, inject project into JSON
-                    if message['type'] == 'http.request' and not message.get('more_body', False) and not body_modified:
-                        body_modified = True
-                        try:
-                            import json
-                            # Reconstruct full body from all buffered messages
-                            body_parts = [msg.get('body', b'') for msg in received_messages if msg['type'] == 'http.request']
-                            full_body = b''.join(body_parts)
-                            data = json.loads(full_body)
-
-                            # INJECT project into message.metadata (standard A2A pattern)
-                            if 'params' in data and 'message' in data['params']:
-                                msg_data = data['params']['message']
-                                # Initialize metadata if it doesn't exist
-                                if 'metadata' not in msg_data or msg_data['metadata'] is None:
-                                    msg_data['metadata'] = {}
-                                msg_data['metadata']['project'] = project_name
-
-                            # Serialize back to JSON
-                            modified_body = json.dumps(data).encode('utf-8')
-
-                            # Return modified message IMMEDIATELY (before FastA2A processes it)
-                            return {
-                                'type': 'http.request',
-                                'body': modified_body,
-                                'more_body': False
-                            }
-                        except Exception as e:
-                            _PRINTER.print(f"[A2A] Failed to inject project into payload: {e}")
-
-                    return message
-
-                receive = receive_wrapper
+                receive = _project_receive(receive, project_name)
 
             # Update scope with cleaned path
             scope = dict(scope)
@@ -556,8 +513,8 @@ class DynamicA2AProxy:
                 api_key = request.headers.get("X-API-KEY") or request.query_params.get("api_key")
 
                 is_authorized = (
-                    (auth_header.startswith("Bearer ") and auth_header.split(" ", 1)[1] == expected) or
-                    (api_key == expected)
+                    (auth_header.startswith("Bearer ") and _token_matches(auth_header[7:], expected)) or
+                    _token_matches(api_key, expected)
                 )
 
                 if not is_authorized:
@@ -592,6 +549,43 @@ class DynamicA2AProxy:
                 'body': b'FastA2A app not configured',
             })
             return
+
+
+def _token_matches(given: str | None, expected: str) -> bool:
+    return hmac.compare_digest((given or "").encode(), expected.encode())
+
+
+def _project_receive(receive, project_name: str):
+    """Deliver the whole request body once, with the project in params.message.metadata."""
+    delivered = False
+
+    async def receive_wrapper():
+        nonlocal delivered
+        if delivered:
+            return await receive()
+        body = b''
+        while True:
+            message = await receive()
+            if message['type'] != 'http.request':
+                return message
+            body += message.get('body', b'')
+            if not message.get('more_body', False):
+                break
+        delivered = True
+        try:
+            data = json.loads(body)
+            # INJECT project into message.metadata (standard A2A pattern)
+            if 'params' in data and 'message' in data['params']:
+                msg_data = data['params']['message']
+                if msg_data.get('metadata') is None:
+                    msg_data['metadata'] = {}
+                msg_data['metadata']['project'] = project_name
+            body = json.dumps(data).encode('utf-8')
+        except Exception as e:
+            _PRINTER.print(f"[A2A] Failed to inject project into payload: {e}")
+        return {'type': 'http.request', 'body': body, 'more_body': False}
+
+    return receive_wrapper
 
 
 def is_available():

@@ -4,6 +4,8 @@ from typing import Annotated, Literal, Union
 from urllib.parse import urlparse
 from openai import BaseModel
 from pydantic import Field
+import hmac
+import re
 import fastmcp
 from fastmcp import FastMCP
 import contextvars
@@ -25,6 +27,11 @@ _PRINTER = PrintStyle(italic=True, font_color="green", padding=False)
 
 # Context variable to store project name from URL (per-request)
 _mcp_project_name: contextvars.ContextVar[str | None] = contextvars.ContextVar('mcp_project_name', default=None)
+
+# /t-{token}[/p-{project}]/{sse|messages|http}[/...]
+_MCP_ROUTE = re.compile(
+    r"/t-(?P<token>[^/]+)(?:/p-(?P<project>[^/]+))?(?P<endpoint>/(?:sse|messages|http)(?:/.*)?)"
+)
 
 mcp_server: FastMCP = FastMCP(
     name="Agent Zero integrated MCP Server",
@@ -428,51 +435,24 @@ class DynamicMcpProxy:
         if not sse_app or not http_app:
             raise RuntimeError("MCP apps not initialized")
 
-        # Route based on path
-        path = scope.get("path", "")
+        # Anchored below the /mcp mount, so the token must lead the path
+        root_path = scope.get("root_path", "")
+        route = _MCP_ROUTE.fullmatch(scope.get("path", "").removeprefix(root_path))
+        if not route or not hmac.compare_digest(route["token"].encode(), self.token.encode()):
+            raise StarletteHTTPException(status_code=403, detail="MCP forbidden")
 
-        # Check for token in path (with or without project segment)
-        # Patterns: /t-{token}/sse, /t-{token}/p-{project}/sse, etc.
-        has_token = f"/t-{self.token}/" in path or f"t-{self.token}/" in path
-
-        # Extract project from path BEFORE cleaning and set in context variable
-        project_name = None
-        if "/p-" in path:
-            try:
-                parts = path.split("/p-")
-                if len(parts) > 1:
-                    project_part = parts[1].split("/")[0]
-                    if project_part:
-                        project_name = project_part
-                        _PRINTER.print(f"[MCP] Proxy extracted project from URL: {project_name}")
-            except Exception as e:
-                _PRINTER.print(f"[MCP] Failed to extract project in proxy: {e}")
+        project_name = route["project"]
+        if project_name:
+            _PRINTER.print(f"[MCP] Proxy extracted project from URL: {project_name}")
 
         # Store project in context variable (will be available in send_message)
         _mcp_project_name.set(project_name)
 
-        # Strip project segment from path if present (e.g., /p-project_name/)
-        # This is needed because the underlying MCP apps were configured without project paths
-        cleaned_path = path
-        if "/p-" in path:
-            # Remove /p-{project}/ segment: /t-TOKEN/p-PROJECT/sse -> /t-TOKEN/sse
-            import re
-            cleaned_path = re.sub(r'/p-[^/]+/', '/', path)
-
-        # Update scope with cleaned path for the underlying app
+        # The underlying MCP apps were configured without project paths
         modified_scope = dict(scope)
-        modified_scope['path'] = cleaned_path
-
-        if has_token and ("/sse" in path or "/messages" in path):
-            # Route to SSE app with cleaned path
-            await sse_app(modified_scope, receive, send)
-        elif has_token and "/http" in path:
-            # Route to HTTP app with cleaned path
-            await http_app(modified_scope, receive, send)
-        else:
-            raise StarletteHTTPException(
-                status_code=403, detail="MCP forbidden"
-            )
+        modified_scope["path"] = f"{root_path}/t-{route['token']}{route['endpoint']}"
+        app = http_app if route["endpoint"].startswith("/http") else sse_app
+        await app(modified_scope, receive, send)
 
 
 class PureAsgiMcpMiddleware:

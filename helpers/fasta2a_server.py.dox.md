@@ -23,6 +23,8 @@
   - `reconfigure(self, token: str)`
 - Top-level functions:
 - `_enable_streaming_capability(agent_card_body: bytes) -> bytes`: Ensure the generated A2A agent card advertises streaming support.
+- `_token_matches(given, expected) -> bool`: Constant-time token comparison for the URL, Bearer, and API-key forms.
+- `_project_receive(receive, project_name)`: Buffer the whole request body and deliver it once with the URL project in `params.message.metadata`.
 - `is_available()`: Check if FastA2A is available and properly configured.
 - `get_proxy()`: Get the FastA2A proxy instance.
 - Notable constants/configuration names: `_PRINTER`.

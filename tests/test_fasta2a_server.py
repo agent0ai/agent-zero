@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import sys
@@ -100,3 +101,32 @@ def test_a2a_proxy_uses_streaming_enabled_fast_a2a_wrapper(monkeypatch):
     proxy._configure()
 
     assert isinstance(proxy.app, module.AgentZeroFastA2A)
+
+
+def test_a2a_token_check_handles_missing_and_non_ascii_tokens(monkeypatch):
+    module = _load_fasta2a_server(monkeypatch)
+
+    assert module._token_matches("test-token", "test-token")
+    assert not module._token_matches(None, "test-token")
+    assert not module._token_matches("tëst-token", "test-token")
+
+
+def test_a2a_project_receive_delivers_chunked_body_once(monkeypatch):
+    module = _load_fasta2a_server(monkeypatch)
+    messages = iter([
+        {"type": "http.request", "body": b'{"params": {"mess', "more_body": True},
+        {"type": "http.request", "body": b'age": {"text": "hi"}}}', "more_body": False},
+        {"type": "http.disconnect"},
+    ])
+
+    async def receive():
+        return next(messages)
+
+    async def read_all():
+        wrapped = module._project_receive(receive, "demo")
+        return await wrapped(), await wrapped()
+
+    first, second = asyncio.run(read_all())
+    assert first["more_body"] is False
+    assert json.loads(first["body"])["params"]["message"] == {"text": "hi", "metadata": {"project": "demo"}}
+    assert second == {"type": "http.disconnect"}
