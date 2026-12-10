@@ -4,6 +4,8 @@ import stat
 import sys
 from pathlib import Path
 
+import pytest
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -13,14 +15,23 @@ from extensions.python.startup_migration import _10_self_update_manager as migra
 
 
 SAFE_SOURCE = """#!/usr/bin/env python3
+import os
+import zipfile
 from pathlib import Path
 
 
 REPO_DIR = Path("/a0")
+DEFAULT_HEALTH_TIMEOUT_SECONDS = int(
+    os.environ.get("A0_SELF_UPDATE_HEALTH_TIMEOUT_SECONDS", "600")
+)
 
 
 def get_top_stash_oid(repo_dir):
     return ""
+
+
+def create_usr_backup():
+    return zipfile.ZipFile("backup.zip", "w", compresslevel=1, strict_timestamps=False,)
 
 
 def should_include_usr_backup_entry(source_file, logger):
@@ -33,6 +44,14 @@ def clean_transient_desktop_agent_state(repo_dir, logger):
 
 
 def refresh_codex_cli(logger):
+    return None
+
+
+def run_update_hooks(*args, **kwargs):
+    return None
+
+
+def replace_update_manager(*args, **kwargs):
     return None
 
 
@@ -94,6 +113,26 @@ def test_self_update_runtime_sync_upgrades_moving_stash_selectors(tmp_path):
     assert target.with_name(target.name + migration.BACKUP_SUFFIX).read_text() == stale
 
 
+@pytest.mark.parametrize("current, old", [
+    ('"A0_SELF_UPDATE_HEALTH_TIMEOUT_SECONDS", "600"', '"A0_SELF_UPDATE_HEALTH_TIMEOUT_SECONDS", "180"'),
+    ("compresslevel=1,", "compresslevel=6,"),
+    ("strict_timestamps=False,", "strict_timestamps=True,"),
+])
+def test_self_update_runtime_sync_upgrades_old_runtime_settings(tmp_path, current, old):
+    source = PROJECT_ROOT / "docker" / "run" / "fs" / "exe" / "self_update_manager.py"
+    target = tmp_path / "self_update_manager.py"
+    stale = source.read_text().replace(current, old)
+    target.write_text(stale)
+
+    result = migration.ensure_self_update_manager_runtime_current(
+        target_path=target, source_path=source,
+    )
+
+    assert result["updated"] is True
+    assert target.read_text() == source.read_text()
+    assert target.with_name(target.name + migration.BACKUP_SUFFIX).read_text() == stale
+
+
 def test_self_update_runtime_sync_starts_codex_refresh(monkeypatch, tmp_path):
     calls = []
     manager_path = tmp_path / "self_update_manager.py"
@@ -104,7 +143,11 @@ def test_self_update_runtime_sync_starts_codex_refresh(monkeypatch, tmp_path):
     )
 
     assert migration.start_codex_cli_refresh(manager_path) == ""
-    assert calls[0][0][0] == [sys.executable, str(manager_path), "refresh-codex"]
+    assert calls[0][0][0] == [
+        sys.executable,
+        str(manager_path),
+        "refresh-codex",
+    ]
     assert calls[0][1]["start_new_session"] is True
 
 
@@ -157,6 +200,20 @@ def test_self_update_runtime_sync_missing_target_is_quiet(tmp_path):
     assert result["ok"] is True
     assert result["updated"] is False
     assert "not found" in result["reason"]
+
+
+def test_self_update_runtime_sync_refuses_invalid_python(tmp_path):
+    source = tmp_path / "source.py"
+    target = tmp_path / "runtime.py"
+    source.write_text(SAFE_SOURCE + "\ninvalid syntax here\n")
+    target.write_text("# old updater\n")
+
+    result = migration.ensure_self_update_manager_runtime_current(target_path=target, source_path=source)
+
+    assert not result["ok"]
+    assert "invalid updater source" in result["warning"]
+    assert target.read_text() == "# old updater\n"
+    assert not target.with_name(target.name + migration.BACKUP_SUFFIX).exists()
 
 
 def test_self_update_runtime_sync_skips_non_regular_target(tmp_path):

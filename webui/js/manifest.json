@@ -1,20 +1,20 @@
 {
-  "name": "wgnr.ai Ops",
-  "short_name": "wgnr.ai Ops",
-  "description": "wgnr.ai Ops Autonomous AI",
+  "name": "Agent Zero",
+  "short_name": "Agent Zero",
+  "description": "Autonomous AI agent",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#2A2D32",
-  "theme_color": "#6EA8DB",
+  "background_color": "#1a1a1a",
+  "theme_color": "#333333",
   "icons": [
     {
-      "src": "/public/wgnr-icon-maskable.svg",
+      "src": "/public/icon-maskable.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "maskable"
     },
     {
-      "src": "/public/wgnr-icon.svg",
+      "src": "/public/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

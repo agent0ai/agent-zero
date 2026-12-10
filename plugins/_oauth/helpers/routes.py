@@ -129,6 +129,8 @@ def codex_responses():
             body=json.dumps(upstream_body),
             stream=True,
         )
+    except ProviderError as exc:
+        return _json_error(str(exc), status=exc.status, code=exc.code)
     except Exception as exc:
         return _json_error(str(exc), status=502, code="upstream_error")
 
@@ -170,6 +172,8 @@ def codex_chat_completions():
             body=json.dumps(codex.prepare_responses_body(response_body, force_stream=True)),
             stream=True,
         )
+    except ProviderError as exc:
+        return _json_error(str(exc), status=exc.status, code=exc.code)
     except Exception as exc:
         return _json_error(str(exc), status=502, code="upstream_error")
 
@@ -481,11 +485,13 @@ def _stream_upstream_sse(upstream):
     headers = codex.response_headers(upstream)
     headers.setdefault("Content-Type", "text/event-stream")
     headers.setdefault("Cache-Control", "no-cache")
-    return Response(
+    response = Response(
         stream_with_context(upstream.iter_content(chunk_size=8192)),
         status=upstream.status_code,
         headers=headers,
     )
+    response.call_on_close(upstream.close)
+    return response
 
 
 def _chat_usage(usage: Any) -> dict[str, Any]:
@@ -591,14 +597,14 @@ def _proxy_denied_response() -> Response | None:
 
 
 def _proxy_authorized() -> bool:
-    cfg = codex_config()
-    token = cfg["proxy_token"]
+    from plugins._oauth.helpers.providers import DUMMY_API_KEY
+
     supplied = _supplied_proxy_token()
-    if token and supplied == token:
-        return True
-    if cfg["require_proxy_token"]:
-        return False
-    return _remote_is_loopback(request.remote_addr)
+    configured_token = codex_config()["proxy_token"]
+    return bool(
+        supplied
+        and supplied in {DUMMY_API_KEY, configured_token}
+    )
 
 
 def _supplied_proxy_token() -> str:
@@ -624,13 +630,6 @@ def _host_is_local(host: str) -> bool:
         return True
     try:
         return ipaddress.ip_address(hostname).is_loopback
-    except ValueError:
-        return False
-
-
-def _remote_is_loopback(addr: str | None) -> bool:
-    try:
-        return ipaddress.ip_address(addr or "").is_loopback
     except ValueError:
         return False
 

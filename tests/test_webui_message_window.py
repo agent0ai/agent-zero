@@ -18,6 +18,97 @@ PROCESS_GROUP_DOM_JS = (
     / "process-group-dom.js"
 )
 MESSAGE_COLLAPSE_JS = PROJECT_ROOT / "webui" / "js" / "message-collapse.js"
+MESSAGES_JS = PROJECT_ROOT / "webui" / "js" / "messages.js"
+
+
+def test_response_updates_leave_scrolling_to_the_chat_viewport():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the message-render regression.")
+
+    source = (PROJECT_ROOT / "webui" / "js" / "messages.js").read_text()
+    draw_message = source[
+        source.index("export function _drawMessage("):
+        source.index("\nfunction renderStandaloneMessageContent(")
+    ].replace("export function", "function", 1)
+    script = f"""
+import assert from "node:assert/strict";
+let measurements = 0, scrolls = 0, renders = 0;
+class Scroller {{
+  constructor(body) {{ measurements++; void body.scrollHeight; }}
+  reApplyScroll() {{ scrolls++; }}
+}}
+const renderStandaloneMessageContent = () => renders++;
+const isMassRender = () => false;
+const _windowedRender = false;
+{draw_message}
+
+function update(mainClass, expanded) {{
+  const body = {{ dataset: {{}}, scrollTop: 8,
+    get scrollHeight() {{
+      assert.notEqual(mainClass, "message-agent-response",
+        "response updates must not force layout for an inner scroll viewport");
+      return 100;
+    }},
+  }};
+  const message = {{
+    classList: {{ contains: name => name === "expanded" && expanded, remove() {{}} }},
+    querySelector: selector => selector === ".message-body" ? body : null,
+  }};
+  _drawMessage({{
+    messageContainer: {{ querySelector: () => message }},
+    mainClass, content: "streaming content", markdown: true,
+  }});
+  return body;
+}}
+
+update("message-agent-response", true);
+update("message-agent-response", false);
+assert.equal(measurements, 0);
+assert.equal(scrolls, 0);
+update("message-default", true);
+assert.equal(scrolls, 1, "other standalone messages must retain auto-scroll");
+assert.equal(update("message-default", false).scrollTop, 0);
+assert.equal(measurements, 2);
+assert.equal(renders, 4, "scroll changes must not skip content rendering");
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
+
+
+def test_text_editor_and_code_execution_keep_memory_search_in_the_process_group():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the message-window regression.")
+
+    module_url = "data:text/javascript;base64," + base64.b64encode(
+        MESSAGE_WINDOW_JS.read_bytes()
+    ).decode("ascii")
+    script = f"""
+import assert from "node:assert/strict";
+import {{ MessageWindow, PROCESS_STEP_TYPES, classifyMessageRenderUnits }} from {module_url!r};
+
+for (const type of ["code_exe", "text_editor", "custom_plugin_step"]) {{
+  const classify = messages => classifyMessageRenderUnits(messages, new Set([...PROCESS_STEP_TYPES, type]));
+  const logs = [{{ no: 0, type: "user" }}, {{ no: 1, type: "agent" }},
+    ...Array.from({{ length: 65 }}, (_, i) => ({{ no: i + 2, type }}))];
+  const windowed = new MessageWindow({{
+    getUnitKeys: messages => classify(messages).map(unit => unit.key),
+  }});
+  windowed.reset(logs);
+  windowed.merge([{{ no: 67, type: "util", heading: "Searching memories..." }}]);
+  const units = classify(windowed.visibleMessages());
+  assert.equal(units.length, 67, `${{type}} must retain the whole process group`);
+  assert.ok(units.every(unit => unit.group === units[0].group && unit.isStep),
+    `${{type}} must keep memory search inside the substantive group`);
+
+  const prefixed = classify([{{ type: "util" }}, {{ type }}]);
+  assert.ok(prefixed[0].group && prefixed[0].group === prefixed[1].group);
+  const completed = classify([
+    {{ type }}, {{ type: "response", agentno: 0 }}, {{ type: "util" }},
+  ]);
+  assert.equal(completed[0].group, completed[1].group);
+  assert.equal(completed[2].group, null, "post-response utilities must stay separate");
+}}
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
 
 
 def test_message_window_keeps_tail_and_pages_bidirectionally():
@@ -27,7 +118,7 @@ def test_message_window_keeps_tail_and_pages_bidirectionally():
     source = MESSAGE_WINDOW_JS.read_bytes()
     module_url = "data:text/javascript;base64," + base64.b64encode(source).decode("ascii")
     script = f"""
-import {{ MessageWindow, classifyMessageRenderUnits }} from {module_url!r};
+import {{ MessageWindow, PROCESS_STEP_TYPES, classifyMessageRenderUnits }} from {module_url!r};
 
 function assert(condition, message) {{
   if (!condition) throw new Error(message);
@@ -41,7 +132,7 @@ const pluginBackedGroup = [
   {{ no: 5, id: "step-5", type: "code_exe" }},
   {{ no: 6, id: "response-1", type: "response", agentno: 0 }},
 ];
-const pluginBackedUnits = classifyMessageRenderUnits(pluginBackedGroup);
+const pluginBackedUnits = classifyMessageRenderUnits(pluginBackedGroup, new Set([...PROCESS_STEP_TYPES, "code_exe"]));
 assert(
   pluginBackedUnits.every((unit) => unit.key === pluginBackedUnits[0].key),
   "code execution records must remain inside their surrounding process group",
@@ -336,8 +427,7 @@ def test_process_groups_are_atomic_and_page_steps_in_fifties():
     ).read_text(encoding="utf-8")
 
     assert "const PROCESS_GROUP_STEP_PAGE_SIZE = 50" in messages
-    assert 'classifyMessageRenderUnits(messages)' in messages
-    assert '"code_exe",' in MESSAGE_WINDOW_JS.read_text(encoding="utf-8")
+    assert 'classifyMessageRenderUnits(messages, _processStepTypes)' in messages
     assert "getUnitKeys: getMessageRenderUnitKeys" in messages
     assert "getProcessGroupRenderMessages(windowMessages)" in messages
     assert "const addedMessageKeys = _messageWindow.merge" in messages
@@ -543,3 +633,256 @@ def test_virtual_window_preserves_live_and_navigation_contracts():
     assert "Load ${Math.min" not in messages
     assert "overflow-anchor: none" in message_css
     assert ".message-container.message-window-restored" in message_css
+
+
+def _run_node_script(tmp_path, script):
+    script_path = tmp_path / "probe.mjs"
+    script_path.write_text(script, encoding="utf-8")
+    subprocess.run(["node", str(script_path)], check=True, text=True)
+
+
+def test_window_rebuild_reuses_remaining_collapse_time(tmp_path):
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the step-collapse regression.")
+
+    source = MESSAGES_JS.read_text(encoding="utf-8")
+    assert "resumeCurrentDetailCollapse(history);" in source
+    assert "collapseDeadline" in source
+
+    capture_start = source.index("function captureMessageExpansionState(")
+    resume_start = source.index("function resumeCurrentDetailCollapse(")
+    resume_end = source.index("\nfunction nextAnimationFrame(", resume_start)
+    helpers = source[capture_start:resume_end]
+
+    dom_source = PROCESS_GROUP_DOM_JS.read_text(encoding="utf-8").replace(
+        'import { store as preferencesStore } from '
+        '"/components/sidebar/bottom/preferences/preferences-store.js";\n',
+        'const preferencesStore = { detailMode: "current", showUtils: false };\n',
+    )
+    module_path = tmp_path / "collapse-deadline.mjs"
+    module_path.write_text(
+        dom_source
+        + "const STEP_COLLAPSE_DELAY = { agent: 2000, other: 4000 };\n"
+        "const scheduled = [];\n"
+        "const scheduleStepCollapse = (step, delay) => scheduled.push([step.id, delay]);\n"
+        + helpers
+        + "\nexport { captureMessageExpansionState, restoreMessageExpansionState,"
+        " resumeCurrentDetailCollapse, scheduled, preferencesStore };\n",
+        encoding="utf-8",
+    )
+    script = f"""
+import assert from "node:assert/strict";
+import {{
+  captureMessageExpansionState,
+  restoreMessageExpansionState,
+  resumeCurrentDetailCollapse,
+  scheduled,
+}} from {module_path.as_uri()!r};
+
+const makeStep = (id, {{ expanded = false, deadline = null }} = {{}}) => {{
+  const classes = new Set(expanded ? ["process-step", "expanded"] : ["process-step"]);
+  return {{
+    id,
+    dataset: deadline === null ? {{}} : {{ collapseDeadline: String(deadline) }},
+    classList: {{
+      contains: (name) => classes.has(name),
+      add: (name) => classes.add(name),
+      delete: (name) => classes.delete(name),
+      toggle: (name, force) => (force ? classes.add(name) : classes.delete(name)),
+    }},
+    setAttribute() {{}},
+    getAttribute: (name) => (name === "data-log-type" ? "agent" : null),
+    __setExpanded(expanded) {{
+      if (expanded) classes.add("expanded");
+      else classes.delete("expanded");
+    }},
+  }};
+}};
+
+const mkHistory = (steps, {{ end = 100, total = 100 }} = {{}}) => ({{
+  dataset: {{ messageWindowEnd: String(end), messageWindowTotal: String(total) }},
+  steps,
+  querySelectorAll(selector) {{
+    if (selector === ".process-step.expanded") {{
+      return steps.filter((step) => step.classList.contains("expanded"));
+    }}
+    if (selector === ".process-group") return steps.length ? [{{
+      hasAttribute: () => false,
+      querySelector: () => null,
+      querySelectorAll: (inner) => inner === ".process-step" ? steps : [],
+    }}] : [];
+    if (selector.includes(".process-step[id]")) return steps;
+    return [];
+  }},
+  contains: (element) => steps.includes(element),
+}});
+
+const before = Date.now();
+const oldSteps = [
+  makeStep("halfway", {{ expanded: true, deadline: before + 1000 }}),
+  makeStep("plain", {{ expanded: true }}),
+  makeStep("fresh", {{ expanded: true }}),
+];
+const state = captureMessageExpansionState(mkHistory(oldSteps));
+assert.equal(state.get("deadline:halfway"), String(before + 1000));
+assert.equal(state.has("deadline:plain"), false);
+
+const newSteps = [makeStep("halfway"), makeStep("plain"), makeStep("fresh")];
+const history = mkHistory(newSteps);
+await restoreMessageExpansionState(history, state);
+assert.equal(Number(newSteps[0].dataset.collapseDeadline), before + 1000);
+assert.equal(newSteps[1].dataset.collapseDeadline, undefined);
+
+resumeCurrentDetailCollapse(history);
+assert.equal(scheduled.length, 2, "current live step stays exempt");
+assert.equal(scheduled[0][0], "halfway");
+assert.equal(scheduled[0][1] <= 1000, true, "carried step keeps its remaining time");
+assert.equal(scheduled[1][0], "plain");
+assert.equal(scheduled[1][1], 2000, "fresh step gets the full delay");
+"""
+    _run_node_script(tmp_path, script)
+
+
+def test_window_rebuild_rearms_step_collapse_for_current_detail_mode(tmp_path):
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the step-collapse regression.")
+
+    source = MESSAGES_JS.read_text(encoding="utf-8")
+    assert "resumeCurrentDetailCollapse(history);" in source
+
+    capture_start = source.index("function captureMessageExpansionState(")
+    resume_start = source.index("function resumeCurrentDetailCollapse(")
+    resume_end = source.index("\nfunction nextAnimationFrame(", resume_start)
+    helpers = source[capture_start:resume_end]
+
+    dom_source = PROCESS_GROUP_DOM_JS.read_text(encoding="utf-8").replace(
+        'import { store as preferencesStore } from '
+        '"/components/sidebar/bottom/preferences/preferences-store.js";\n',
+        'const preferencesStore = { detailMode: "current", showUtils: false };\n',
+    )
+    module_path = tmp_path / "collapse.mjs"
+    module_path.write_text(
+        dom_source
+        + "const STEP_COLLAPSE_DELAY = { agent: 2000, other: 4000 };\n"
+        "const scheduled = [];\n"
+        "const scheduleStepCollapse = (step, delay) => scheduled.push([step.id, delay]);\n"
+        + helpers
+        + "\nexport { captureMessageExpansionState, restoreMessageExpansionState,"
+        " resumeCurrentDetailCollapse, scheduled, preferencesStore };\n",
+        encoding="utf-8",
+    )
+    script = f"""
+import assert from "node:assert/strict";
+import {{
+  captureMessageExpansionState,
+  restoreMessageExpansionState,
+  resumeCurrentDetailCollapse,
+  scheduled,
+  preferencesStore,
+}} from {module_path.as_uri()!r};
+
+const makeStep = (id, {{ expanded = false, clicked = false, logType = "agent" }} = {{}}) => {{
+  const classes = new Set(expanded ? ["process-step", "expanded"] : ["process-step"]);
+  return {{
+    id,
+    dataset: clicked ? {{ clicked: "true" }} : {{}},
+    classList: {{
+      contains: (name) => classes.has(name),
+      add: (name) => classes.add(name),
+      delete: (name) => classes.delete(name),
+      toggle: (name, force) => (force ? classes.add(name) : classes.delete(name)),
+    }},
+    setAttribute() {{}},
+    getAttribute: (name) => (name === "data-log-type" ? logType : null),
+    __setExpanded(expanded) {{
+      if (expanded) classes.add("expanded");
+      else classes.delete("expanded");
+    }},
+  }};
+}};
+
+const mkGroup = (steps, {{ complete = false }} = {{}}) => ({{
+  classList: new Set(),
+  hasAttribute: (name) => complete && name === "data-group-complete",
+  querySelector: (selector) =>
+    complete && selector === ".process-group-response" ? {{}} : null,
+  querySelectorAll: (selector) => (selector === ".process-step" ? steps : []),
+}});
+
+const mkHistory = (steps, {{ end = 100, total = 100, complete = false }} = {{}}) => ({{
+  dataset: {{ messageWindowEnd: String(end), messageWindowTotal: String(total) }},
+  steps,
+  groups: [mkGroup(steps, {{ complete }})],
+  querySelectorAll(selector) {{
+    if (selector === ".process-step.expanded") {{
+      return steps.filter((step) => step.classList.contains("expanded"));
+    }}
+    if (selector === ".process-group") return this.groups;
+    if (selector.includes(".process-step[id]")) return steps;
+    return [];
+  }},
+  contains: (element) => steps.includes(element),
+}});
+
+const oldSteps = [
+  makeStep("old-expanded", {{ expanded: true }}),
+  makeStep("old-clicked", {{ expanded: true, clicked: true }}),
+  makeStep("sec", {{ expanded: true }}),
+  makeStep("current", {{ expanded: true }}),
+];
+const state = captureMessageExpansionState(mkHistory(oldSteps));
+
+const newSteps = [
+  makeStep("old-expanded"),
+  makeStep("old-clicked"),
+  makeStep("sec"),
+  makeStep("current"),
+];
+const history = mkHistory(newSteps);
+await restoreMessageExpansionState(history, state);
+assert.equal(
+  newSteps[1].dataset.clicked,
+  "true",
+  "a hand-opened step must stay marked as clicked across a rebuild",
+);
+assert.equal(newSteps[0].dataset.clicked, undefined);
+
+scheduled.length = 0;
+resumeCurrentDetailCollapse(history);
+assert.deepEqual(
+  scheduled,
+  [["old-expanded", 2000], ["sec", 2000]],
+  "collapsing re-arms only for previous unclicked steps, never the current one",
+);
+
+scheduled.length = 0;
+resumeCurrentDetailCollapse(mkHistory(newSteps, {{ end: 60, total: 100 }}));
+assert.deepEqual(
+  scheduled,
+  [],
+  "historical windows must not arm the live collapse timer",
+);
+
+scheduled.length = 0;
+resumeCurrentDetailCollapse(mkHistory(newSteps, {{ complete: true }}));
+assert.deepEqual(
+  scheduled,
+  [],
+  "completed history without a pending deadline stays untouched",
+);
+
+newSteps[0].dataset.collapseDeadline = String(Date.now() - 10);
+newSteps[1].dataset.collapseDeadline = String(Date.now() - 10);
+resumeCurrentDetailCollapse(mkHistory(newSteps, {{ complete: true }}));
+assert.deepEqual(scheduled, [["old-expanded", 0]], "resume the final response timer, preserving manually opened steps");
+
+scheduled.length = 0;
+preferencesStore.detailMode = "expanded";
+resumeCurrentDetailCollapse(history);
+assert.deepEqual(
+  scheduled,
+  [],
+  "other detail modes keep their own expansion rules",
+);
+"""
+    _run_node_script(tmp_path, script)

@@ -422,10 +422,7 @@ def test_renamed_skills_use_standard_frontmatter_only():
         PROJECT_ROOT / "plugins" / "_a0_connector" / "skills" / "host-computer-use-macos" / "SKILL.md",
         PROJECT_ROOT / "plugins" / "_a0_connector" / "skills" / "host-computer-use-windows" / "SKILL.md",
         PROJECT_ROOT / "plugins" / "_a0_connector" / "skills" / "host-file-editing" / "SKILL.md",
-        PROJECT_ROOT / "skills" / "setup-a0-cli" / "SKILL.md",
         PROJECT_ROOT / "plugins" / "_browser" / "skills" / "browser-automation" / "SKILL.md",
-        PROJECT_ROOT / "plugins" / "_browser" / "skills" / "browser-extension-control" / "SKILL.md",
-        PROJECT_ROOT / "plugins" / "_browser" / "skills" / "browser-form-workflows" / "SKILL.md",
     ]
 
     for path in skill_paths:
@@ -433,9 +430,11 @@ def test_renamed_skills_use_standard_frontmatter_only():
         assert errors == []
         expected_keys = {"name", "description"}
         if path.parent.name == "host-computer-use":
-            expected_keys.update({"tags", "triggers"})
-        if path.parent.name in {"browser-automation", "browser-extension-control", "browser-form-workflows", "setup-a0-cli"}:
-            expected_keys.add("triggers")
+            expected_keys.update({"tags", "triggers", "metadata"})
+        if path.parent.name == "browser-automation":
+            expected_keys.update({"allowed-tools", "metadata", "triggers"})
+        if path.parent.name == "scheduled-tasks":
+            expected_keys.update({"triggers", "metadata"})
         assert set(frontmatter) == expected_keys
         assert frontmatter["name"] == path.parent.name
         assert frontmatter["description"]
@@ -446,9 +445,6 @@ def test_browser_skills_rank_for_browser_trigger_phrases(monkeypatch):
     browser_automation = runtime.skill_from_markdown(
         PROJECT_ROOT / "plugins" / "_browser" / "skills" / "browser-automation" / "SKILL.md"
     )
-    browser_forms = runtime.skill_from_markdown(
-        PROJECT_ROOT / "plugins" / "_browser" / "skills" / "browser-form-workflows" / "SKILL.md"
-    )
     document_query = runtime.skill_from_markdown(
         PROJECT_ROOT / "plugins" / "_document_query" / "skills" / "document-query" / "SKILL.md"
     )
@@ -456,7 +452,6 @@ def test_browser_skills_rank_for_browser_trigger_phrases(monkeypatch):
         PROJECT_ROOT / "plugins" / "_a0_connector" / "skills" / "host-computer-use" / "SKILL.md"
     )
     assert browser_automation is not None
-    assert browser_forms is not None
     assert document_query is not None
     assert host_computer is not None
     monkeypatch.setattr(
@@ -465,7 +460,6 @@ def test_browser_skills_rank_for_browser_trigger_phrases(monkeypatch):
         lambda *args, **kwargs: [
             document_query,
             host_computer,
-            browser_forms,
             browser_automation,
         ],
     )
@@ -474,20 +468,12 @@ def test_browser_skills_rank_for_browser_trigger_phrases(monkeypatch):
         "open this URL in my browser and take a screenshot",
         "interact with a JavaScript page and verify it visually",
         "use the host browser for multi-tab browsing",
+        "fill a web form with a checkbox and file upload",
+        "review Chrome Web Store extension permissions",
     )
     for query in browser_queries:
         results = runtime.search_skills(query, limit=3)
         assert results[0].name == "browser-automation"
-
-    form_results = [
-        skill.name
-        for skill in runtime.search_skills(
-            "fill a web form with a checkbox and file upload",
-            limit=3,
-        )
-    ]
-    assert "browser-automation" in form_results
-    assert "browser-form-workflows" in form_results
 
 
 def test_skill_search_does_not_score_description_terms_alone(monkeypatch):
@@ -511,6 +497,117 @@ def test_skill_search_does_not_score_description_terms_alone(monkeypatch):
     assert runtime.search_skills("Open a browser screenshot?", limit=1) == [browser_automation]
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("a\u0301\u0327", "a"),
+        ("café", "cafe"),
+        ("verificación", "verificacion"),
+        ("ελληνικά", "ελληνικά"),
+        ("日本語", "日本語"),
+        ("हिन्दी", "हिन्दी"),
+        ("ASCII", "ascii"),
+        ("русский", "русский"),
+        ("всё", "всё"),
+        ("ёлка", "ёлка"),
+        ("мёд", "мёд"),
+    ],
+)
+def test_search_fold_is_latin_only_and_idempotent(value, expected):
+    folded = runtime._search_fold(value)
+
+    assert folded == expected
+    assert runtime._search_fold(folded) == folded
+
+
+def test_search_fold_preserves_mixed_scripts():
+    value = "café ελληνικά 日本語 हिन्दी всё"
+
+    assert runtime._search_fold(value) == "cafe ελληνικά 日本語 हिन्दी всё"
+
+
+def test_skill_search_is_accent_insensitive_on_both_sides_and_ranks_matches(monkeypatch):
+    ascii_skill = runtime.Skill(
+        name="legal-citation-finder",
+        description="Verificacion de citas y parrafos de sentencias",
+        path=Path("/skills/legal-citation-finder"),
+        skill_md_path=Path("/skills/legal-citation-finder/SKILL.md"),
+    )
+    accented_skill = runtime.Skill(
+        name="legal-pack",
+        description="Herramientas legales",
+        path=Path("/skills/legal-pack"),
+        skill_md_path=Path("/skills/legal-pack/SKILL.md"),
+        triggers=["citación"],
+    )
+    exact_skill = runtime.Skill(
+        name="citación",
+        description="Búsqueda de citas",
+        path=Path("/skills/citación"),
+        skill_md_path=Path("/skills/citación/SKILL.md"),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "list_skills",
+        lambda *args, **kwargs: [ascii_skill, accented_skill, exact_skill],
+    )
+
+    assert ascii_skill in runtime.search_skills("verificación de citas")
+    assert accented_skill in runtime.search_skills("citacion")
+    assert runtime._search_tokens(runtime._search_fold("revisión")) == ["revision"]
+    assert [skill.name for skill in runtime.search_skills("citación", limit=3)] == [
+        "legal-pack",
+        "citación",
+    ]
+
+
+def test_skill_search_preserves_non_latin_scripts(monkeypatch):
+    hindi_skill = runtime.Skill(
+        name="language-help",
+        description="हिन्दी लेखन सहायता",
+        path=Path("/skills/language-help"),
+        skill_md_path=Path("/skills/language-help/SKILL.md"),
+    )
+    monkeypatch.setattr(runtime, "list_skills", lambda *args, **kwargs: [hindi_skill])
+
+    assert runtime.search_skills("हिन्दी") == [hindi_skill]
+
+
+@pytest.mark.parametrize(
+    ("query", "matching_name", "non_matching_name"),
+    [
+        ("всё", "всё", "все"),
+        ("все", "все", "всё"),
+        ("ёлка", "ёлка", "елка"),
+        ("елка", "елка", "ёлка"),
+        ("мёд", "мёд", "мед"),
+        ("мед", "мед", "мёд"),
+    ],
+)
+def test_skill_search_keeps_explicit_cyrillic_distinctions(
+    monkeypatch, query, matching_name, non_matching_name
+):
+    matching_skill = runtime.Skill(
+        name=matching_name,
+        description="Cyrillic distinction",
+        path=Path(f"/skills/{matching_name}"),
+        skill_md_path=Path(f"/skills/{matching_name}/SKILL.md"),
+    )
+    non_matching_skill = runtime.Skill(
+        name=non_matching_name,
+        description="Cyrillic distinction",
+        path=Path(f"/skills/{non_matching_name}"),
+        skill_md_path=Path(f"/skills/{non_matching_name}/SKILL.md"),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "list_skills",
+        lambda *args, **kwargs: [matching_skill, non_matching_skill],
+    )
+
+    assert runtime.search_skills(query) == [matching_skill]
+
+
 def test_host_computer_use_ranks_before_linux_desktop_for_host_screen_queries(monkeypatch):
     host_skill = runtime.skill_from_markdown(
         PROJECT_ROOT / "plugins" / "_a0_connector" / "skills" / "host-computer-use" / "SKILL.md"
@@ -532,7 +629,7 @@ def test_host_computer_use_ranks_before_linux_desktop_for_host_screen_queries(mo
         assert results[0].name == "host-computer-use"
 
     xpra_results = runtime.search_skills(
-        "operate Agent Zero built-in Xpra Desktop LibreOffice GUI",
+        "operate Agent Zero built-in Tuxee Desktop GUI",
         limit=2,
     )
     assert xpra_results[0].name == "linux-desktop"

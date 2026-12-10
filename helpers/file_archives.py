@@ -23,8 +23,8 @@ def normalize_paths(paths) -> list[str]:
     for raw_path in paths:
         if not isinstance(raw_path, str):
             continue
-        path = raw_path.strip()
-        if not path:
+        path = raw_path
+        if not path.strip():
             continue
         if not path.startswith("/"):
             path = f"/{path}"
@@ -145,7 +145,10 @@ def write_zip_entry(zipped, source_path, arc_root, remaining=None):
         import stat
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError("Archive entries must be regular files.")
-        entry = zipfile.ZipInfo.from_file(source_path, arc_root)
+        # Clamp out-of-range mtimes (e.g. epoch-zero files extracted by package
+        # registries) instead of aborting the whole archive; matches backup and
+        # self-update writers.
+        entry = zipfile.ZipInfo.from_file(source_path, arc_root, strict_timestamps=False)
         entry.compress_type = zipfile.ZIP_DEFLATED
         with zipped.open(entry, "w", force_zip64=True) as target:
             receipt = copy_stream(source, target, remaining[0])

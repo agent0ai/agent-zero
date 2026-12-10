@@ -9,6 +9,7 @@ const model = {
   rowMenuStyle: {},
   rowListExtensions: { chat: {}, task: {} },
   _initialized: false,
+  _wasMobile: false,
 
   // Centralized collapse state for all sidebar sections (persisted in localStorage)
   sectionStates: {
@@ -83,11 +84,14 @@ const model = {
     }
   },
 
-  // Handle browser resize to show/hide sidebar based on viewport width
+  // Close the sidebar when the layout turns mobile. Mobile keyboards resize the
+  // viewport too, so resizes within the mobile layout keep it as the user left it.
   handleResize() {
-    if (this.isMobile()) {
+    const mobile = this.isMobile();
+    if (mobile && !this._wasMobile) {
       this.isOpen = false;
     }
+    this._wasMobile = mobile;
     this.menuClose();
     this.rowMenuClose();
   },
@@ -146,6 +150,19 @@ const model = {
     };
   },
 
+  unregisterRowListExtension(kind, name) {
+    if (!this.rowListExtensions[kind]?.[name]) return;
+    const extensions = { ...this.rowListExtensions[kind] };
+    delete extensions[name];
+    this.rowListExtensions = { ...this.rowListExtensions, [kind]: extensions };
+  },
+
+  hasListView(kind) {
+    return Object.values(this.rowListExtensions[kind] || {}).some(
+      (extension) => extension.hasView?.(),
+    );
+  },
+
   sortRows(kind, rows) {
     return Object.values(this.rowListExtensions[kind] || {}).reduce(
       (result, extension) => extension.sort?.(result) || result,
@@ -189,7 +206,7 @@ const model = {
     const menuWidth = 180;
     const spaceBelow = window.innerHeight - rect.bottom - gap - padding;
     const spaceAbove = rect.top - gap - padding;
-    const openUp = spaceBelow < 96 && spaceAbove > spaceBelow;
+    const openUp = spaceAbove > spaceBelow;
     const maxLeft = Math.max(padding, window.innerWidth - menuWidth - padding);
     const left = Math.min(Math.max(rect.right - menuWidth, padding), maxLeft);
 
@@ -199,6 +216,7 @@ const model = {
       top: openUp ? "auto" : `${Math.round(rect.bottom + gap)}px`,
       bottom: openUp ? `${Math.round(window.innerHeight - rect.top + gap)}px` : "auto",
       minWidth: `${menuWidth}px`,
+      maxHeight: `${Math.max(0, openUp ? spaceAbove : spaceBelow)}px`,
     };
   },
 };

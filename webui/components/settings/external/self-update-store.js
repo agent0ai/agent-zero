@@ -670,14 +670,15 @@ const model = {
       if (this.info) {
         this.info.pending = response.pending;
       }
-      notificationStore.frontendWarning(
-        notificationMessage,
-        "Self Update",
-        10,
-        "self-update-restart",
-        undefined,
-        true,
-      ).catch((warningError) => {
+      notificationStore.frontendNotification({
+        type: "warning",
+        message: notificationMessage,
+        title: "Self Update",
+        displayTime: 10,
+        group: "self-update-restart",
+        frontendOnly: true,
+        copyable: false,
+      }).catch((warningError) => {
         console.error("Failed to show self-update warning toast:", warningError);
       });
       await this.restartAndReload();
@@ -824,7 +825,7 @@ const model = {
     const maxWaitMs =
       ((this.info?.pending?.health_timeout_seconds ||
         this.info?.defaults?.health_timeout_seconds ||
-        120) *
+        600) *
         1000) +
       HEALTH_WAIT_BUFFER_MS;
     const deadline = Date.now() + maxWaitMs;

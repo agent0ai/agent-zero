@@ -8,19 +8,21 @@ def test_shared_editor_file_routing_and_dirty_tabs():
     def model(path):
         source = Path(path).read_text()
         source = re.sub(r'^import\b[\s\S]*?;\n', '', source, flags=re.M)
-        return source.replace('export const store = createStore', 'const store = createStore')
+        return source.replace('export ', '')
 
     browser = model('webui/components/modals/file-browser/file-browser-store.js')
     editor = model('plugins/_editor/webui/editor-store.js')
     script = r'''
 import assert from 'node:assert/strict';
 const window = globalThis;
+const getStore = () => null;
 const createStore = (_name, model) => model;
 const createFileTree = () => ({});
 const getNamespacedClient = () => ({ addHandlers() {} });
 const registerUrlHandler = () => {};
 const opened = [];
-const openLatestSurface = async (...args) => opened.push(args);
+const openSurface = async (...args) => opened.push(args);
+const selectSurface = openSurface;
 const fileBrowserStore = (() => {
 ''' + browser + r'''
 return store;
@@ -31,7 +33,7 @@ for (const name of ['file.py', 'probe.jsonl', 'config.yaml', 'Dockerfile', '.env
   assert.equal(fileBrowserStore.fileSurfaceTarget(file(name)), 'editor', name);
 }
 assert.equal(fileBrowserStore.fileSurfaceTarget(file('page.html')), 'browser');
-assert.equal(fileBrowserStore.fileSurfaceTarget(file('sheet.xlsx')), 'desktop');
+assert.equal(fileBrowserStore.fileSurfaceTarget(file('sheet.xlsx')), '');
 assert.equal(fileBrowserStore.isEditableFile(file('page.html')), true);
 assert.equal(fileBrowserStore.isEditableFile(file('image.png')), false);
 assert.equal(fileBrowserStore.isEditableFile({ ...file('big.py'), size: 43 }), false);
@@ -62,6 +64,23 @@ const editorStore = (() => {
 ''' + editor + r'''
 return store;
 })();
+let previewRenders = 0;
+const buildMarkdownPages = text => [{ markdown: text }];
+const renderEditorPreviewMarkdown = text => { previewRenders++; return text; };
+for (const extension of ['json', 'py', 'md', 'txt']) {
+  editorStore.session = { session_id: 'preview-check', extension };
+  editorStore.editorText = 'initial text';
+  editorStore.viewMode = 'source';
+  assert.equal(editorStore.previewHtml(), '', 'source mode must not build a hidden preview');
+  editorStore.viewMode = 'preview';
+  assert.equal(editorStore.previewHtml(), ['md', 'txt'].includes(extension) ? 'initial text' : '');
+  editorStore.viewMode = 'source';
+  editorStore.editorText = 'changed text';
+  assert.equal(editorStore.previewHtml(), '');
+  editorStore.viewMode = 'preview';
+  assert.equal(editorStore.previewHtml(), ['md', 'txt'].includes(extension) ? 'changed text' : '');
+}
+assert.equal(previewRenders, 4, 'render only visible previews, using current source text');
 const tab = { tab_id: 'tab', session_id: 'session', path: '/a0/test.py', extension: 'py', text: 'unsaved', dirty: true };
 editorStore.tabs = [tab];
 editorStore.session = tab;
@@ -78,6 +97,15 @@ globalThis.ace = { require(name) {
   return { getModeForPath(path) { assert.equal(path, tab.path); return { mode: 'ace/mode/python' }; } };
 }};
 assert.equal(editorStore.sourceEditorMode(tab), 'ace/mode/python');
+const aceSession = { setMode() {}, setUseWrapMode() {}, on() {} };
+const aceEditor = { session: aceSession, renderer: { setShowGutter() {}, setScrollMargin() {} }, setTheme() {}, setOptions() {}, setValue() {} };
+aceSession.$editor = aceEditor;
+globalThis.ace = { edit: () => aceEditor, config: { loadModule() {} }, require: () => null };
+editorStore.viewMode = 'source';
+editorStore._root = { querySelector: () => ({}), contains: () => true };
+editorStore.queueRender = () => {};
+editorStore.initSourceEditor();
+assert.equal(editorStore.sourceEditor.__v_skip, true, 'Alpine must neither proxy nor walk the cyclic Ace graph');
 let prevented = 0, stopped = 0, previewSearches = 0;
 const find = { ctrlKey: true, key: 'f', preventDefault() { prevented++; }, stopPropagation() { stopped++; } };
 editorStore.openSearch = () => previewSearches++;
@@ -97,7 +125,7 @@ def test_tool_results_refresh_open_code_but_preserve_dirty_text():
     script = r'''
 import assert from 'node:assert/strict';
 const calls = [];
-const editorStore = { session: { path: '/a0/test.py' }, openSession: async payload => calls.push(payload) };
+const editorStore = { session: { path: '/a0/test.py', file_id: 'fid-1' }, openSession: async payload => calls.push(payload) };
 globalThis.document = { querySelector: () => ({}) };
 globalThis.setTimeout = callback => callback();
 ''' + source + r'''
@@ -105,6 +133,7 @@ const result = id => ({ results: [{ args: { id, timestamp: Date.now(), kvps: { t
 await syncTextEditorResultsIntoOpenEditor(result('clean'));
 assert.equal(calls.length, 1);
 assert.equal(calls[0].path, '/a0/test.py');
+assert.equal(calls[0].file_id, 'fid-1');
 editorStore.session.dirty = true;
 await syncTextEditorResultsIntoOpenEditor(result('dirty'));
 assert.equal(calls.length, 1);

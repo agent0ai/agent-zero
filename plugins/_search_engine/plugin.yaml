@@ -1,0 +1,8 @@
+name: _search_engine
+title: Search Engine
+description: Web-search skill and CLI with SearXNG, Brave Search, Perplexity Search, and DeepSeek Search.
+version: 1.0.0
+settings_sections:
+  - external
+per_project_config: false
+per_agent_config: false

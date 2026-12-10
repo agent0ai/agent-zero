@@ -4,7 +4,6 @@ from helpers import yaml as yaml_helper
 from typing import TypedDict, TYPE_CHECKING, Literal
 from pydantic import BaseModel, model_validator
 import json
-import logging
 import os
 
 GLOBAL_DIR = "."
@@ -12,13 +11,6 @@ USER_DIR = "usr"
 DEFAULT_AGENTS_DIR = "agents"
 USER_AGENTS_DIR = "usr/agents"
 PATHS_CACHE_AREA = "subagent_paths(plugins)"
-
-logger = logging.getLogger(__name__)
-
-# projects whose agents.json registrations were already cross-checked against
-# discovery in this process; keeps the check from spamming on every call
-# (get_available_agents_dict is a hot path)
-_UNDISCOVERED_CHECKED_PROJECTS: set[str] = set()
 
 cache.toggle_area(PATHS_CACHE_AREA, False)
 
@@ -77,7 +69,10 @@ def get_agents_dict(
     merged: dict[str, SubAgentListItem] = dict(default_agents)
 
     # merge with plugin agents
-    for plugin_dir in plugins.get_enabled_plugin_paths(None, "agents"):
+    plugin_dirs = plugins.get_enabled_plugin_paths(None, "agents")
+    for plugin_dir in sorted(
+        plugin_dirs, key=plugins.get_plugin_root_priority, reverse=True
+    ):
         plugin_agents = _get_agents_list_from_dir(plugin_dir, origin="plugin")
         merged = _merge_agent_dicts(merged, plugin_agents)
 
@@ -115,15 +110,7 @@ def _get_agents_list_from_dir(dir: str, origin: Origin) -> dict[str, SubAgentLis
             agent_data.path = files.get_abs_path(dir, subdir)
             agent_data.origin = [origin]
             result[name] = agent_data
-        except Exception as e:
-            logger.warning(
-                "Skipping agent definition '%s' in '%s' (origin=%s): %s: %s",
-                subdir,
-                dir,
-                origin,
-                type(e).__name__,
-                e,
-            )
+        except Exception:
             continue
 
     return result
@@ -140,7 +127,10 @@ def load_agent_data(name: str, project_name: str | None = None) -> SubAgent:
 
     # merge with plugin agents
     # TODO review this
-    for plugin_dir in plugins.get_enabled_plugin_paths(None, "agents"):
+    plugin_dirs = plugins.get_enabled_plugin_paths(None, "agents")
+    for plugin_dir in sorted(
+        plugin_dirs, key=plugins.get_plugin_root_priority, reverse=True
+    ):
         plugin_agent = _load_agent_data_from_dir(plugin_dir, name, origin="plugin")
         merged = _merge_agent(merged, plugin_agent)
 
@@ -273,7 +263,11 @@ def _merge_agent_metadata(
 def get_agents_roots() -> list[str]:
     # from helpers import plugins
 
-    plugin_agents = plugins.get_enabled_plugin_paths(None, "agents")
+    plugin_agents = sorted(
+        plugins.get_enabled_plugin_paths(None, "agents"),
+        key=plugins.get_plugin_root_priority,
+        reverse=True,
+    )
     project_agents = files.find_existing_paths_by_pattern("usr/projects/*/.a0proj/agents")
     paths = [
         files.get_abs_path(DEFAULT_AGENTS_DIR),
@@ -327,52 +321,6 @@ def get_default_promp_file_names() -> list[str]:
     return files.list_files("prompts", filter="*.md")
 
 
-def _warn_undiscovered_project_agents(
-    project_name: str, discovered: dict[str, SubAgentListItem]
-) -> None:
-    """Warn (once per project per process) when a slug is registered in the
-    project's agents.json but was not discovered by agent discovery — e.g. its
-    agent.yaml failed to parse and was skipped."""
-    if project_name in _UNDISCOVERED_CHECKED_PROJECTS:
-        return
-    _UNDISCOVERED_CHECKED_PROJECTS.add(project_name)
-
-    from helpers import projects
-
-    try:
-        abs_path = files.get_abs_path(
-            projects.get_project_meta(project_name), "agents.json"
-        )
-        data = json.loads(files.read_file(abs_path))
-    except Exception:
-        return
-
-    registered: list[str] = []
-    if isinstance(data, dict):
-        agents_field = data.get("agents")
-        if isinstance(agents_field, list):
-            # manifest format: {"agents": [{"slug": ...}, ...]}
-            for entry in agents_field:
-                if isinstance(entry, dict) and isinstance(entry.get("slug"), str):
-                    registered.append(entry["slug"])
-        else:
-            # flat availability format: {"<slug>": {"enabled": ...}}
-            registered = [
-                key for key, value in data.items() if isinstance(value, dict)
-            ]
-    if not registered:
-        return
-
-    undiscovered = [slug for slug in registered if slug not in discovered]
-    if undiscovered:
-        logger.warning(
-            "Project '%s': agents registered in agents.json but not discovered: %s "
-            "(check their agent.yaml for parse errors)",
-            project_name,
-            ", ".join(sorted(undiscovered)),
-        )
-
-
 def get_available_agents_dict(
     project_name: str | None,
 ) -> dict[str, SubAgentListItem]:
@@ -382,9 +330,6 @@ def get_available_agents_dict(
     project_settings = (
         projects.load_project_subagents(project_name) if project_name else {}
     )
-
-    if project_name:
-        _warn_undiscovered_project_agents(project_name, all_agents)
 
     filtered_agents: dict[str, SubAgentListItem] = {}
     for name, agent in all_agents.items():

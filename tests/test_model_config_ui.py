@@ -38,6 +38,17 @@ def test_model_preset_rows_keep_stable_identity_after_middle_delete() -> None:
     assert "presets.splice" not in preset_store
 
 
+def test_model_preset_editor_select_shows_selected_preset_on_open() -> None:
+    preset_modal = read("plugins", "_model_config", "webui", "main.html")
+
+    # x-model syncs the select value before the x-for template renders the
+    # <option> elements, so the browser falls back to the first option
+    # ("Default") while Alpine's selectedKey still points at the real preset.
+    # Selecting that same first option then fires no change event. The :selected
+    # binding keeps the DOM selection in sync with the model.
+    assert ':selected="preset._key === selectedKey"' in preset_modal
+
+
 def test_model_preset_editor_can_reset_to_bundled_defaults() -> None:
     preset_modal = read("plugins", "_model_config", "webui", "main.html")
     preset_store = read("plugins", "_model_config", "webui", "model-config-store.js")
@@ -117,8 +128,11 @@ def test_preset_editor_nests_one_conditional_vision_selector_in_main() -> None:
     assert "When disabled, vision_load uses this model's native vision." in model_field
     assert "When enabled, vision_load uses the preset's Vision Model" not in model_field
     assert 'x-model="visionModel.override_main"' in model_field
-    assert '<div class="advanced-section" x-data="{ advOpen: false }">' in model_field
+    assert '<div class="advanced-section" x-data="{ advOpen: false }"' in model_field
     assert advanced_start < vision_advanced_start
+    advanced_section = model_field[advanced_start:vision_advanced_start]
+    assert 'x-show="modelType !== \'vision\' || model.provider"' in advanced_section
+    assert "'Vision Advanced Settings'" in advanced_section
     assert model_field.count('<div class="field-title">Timeout (seconds)</div>') == 1
     assert model_field.count('<div class="field-title">Max tokens</div>') == 1
     assert 'x-model.number="model.timeout"' in vision_advanced

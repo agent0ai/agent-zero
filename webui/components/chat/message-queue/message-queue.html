@@ -21,7 +21,7 @@
             </button>
           </div>
         </div>
-        <div class="queue-items no-scrollbar">
+        <div class="queue-items">
           <template x-for="(item, index) in $store.messageQueue.allItems" :key="item.id">
             <div class="queue-item" :class="{ 'queue-item-pending': item.pending }">
               <div class="queue-item-content">
@@ -36,7 +36,7 @@
                   <div class="queue-attachments">
                     <template x-for="att in item.attachments" :key="att">
                       <img 
-                        :src="$store.messageQueue.getAttachmentUrl(att)" 
+                        :src="$store.messageQueue.getAttachmentUrl(item, att)" 
                         :alt="att"
                         class="queue-attachment-thumb"
                         :title="att"

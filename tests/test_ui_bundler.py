@@ -182,6 +182,54 @@ def test_bundle_excludes_symlink_escapes_and_serializes_json(
     assert "</script>&" in payload
 
 
+def test_asset_inventory_preserves_order_and_containment_without_resolving_regular_files(
+    tmp_path: Path, monkeypatch
+) -> None:
+    root = (tmp_path / "webui").resolve()
+    nested = root / "nested"
+    nested.mkdir(parents=True)
+    regular = root / "a.js"
+    regular.write_text("export default true;", encoding="utf-8")
+    child = nested / "child.html"
+    child.write_text("<main></main>", encoding="utf-8")
+    (root / "image.png").write_bytes(b"image")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.js").write_text("private", encoding="utf-8")
+    (root / "escape.js").symlink_to(outside / "secret.js")
+    (root / "escape-dir").symlink_to(outside, target_is_directory=True)
+    (root / "inside.js").symlink_to(regular)
+    (root / "broken.js").symlink_to(root / "missing.js")
+    (root / "loop.js").symlink_to(root / "loop.js")
+    (root / "loop").symlink_to(root, target_is_directory=True)
+    resolved_paths = []
+    resolve = Path.resolve
+
+    def track_resolution(path, *args, **kwargs):
+        resolved_paths.append(path)
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", track_resolution)
+    assert list(ui_bundler._iter_root_files(root, {".js", ".html"})) == [
+        regular, regular, child,
+    ]
+    assert regular not in resolved_paths
+    assert child not in resolved_paths
+    assert list(ui_bundler._iter_root_files(root, {".js", ".html"}, recursive=False)) == [
+        regular, regular,
+    ]
+
+    scandir = ui_bundler.os.scandir
+
+    def deny_nested(directory):
+        if Path(directory) == nested:
+            raise PermissionError("unreadable directory")
+        return scandir(directory)
+
+    monkeypatch.setattr(ui_bundler.os, "scandir", deny_nested)
+    assert list(ui_bundler._iter_root_files(root, {".js", ".html"})) == [regular, regular]
+
+
 def test_bundle_recursively_scans_a_caller_supplied_entry(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -228,48 +276,3 @@ def test_bundle_recursively_scans_a_caller_supplied_entry(
     index_bundle = ui_bundler.get_ui_asset_bundle(["/index.html"], agent=None)
     assert set(index_bundle["files"]) == {"/index.html"}
     assert index_bundle["version"] != bundle["version"]
-
-
-def test_bundle_cache_invalidates_when_plugin_asset_changes(
-    tmp_path: Path, monkeypatch
-) -> None:
-    webui = tmp_path / "webui"
-    extension_root = tmp_path / "extensions" / "webui"
-    plugin_root = tmp_path / "plugins" / "example" / "webui"
-    assets = {
-        webui / "index.html": (
-            '<script type="module" src="/plugins/example/webui/store.js"></script>'
-        ).encode(),
-        plugin_root / "store.js": b"export const slot = 'none';",
-    }
-    for path, content in assets.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-
-    configure_roots(tmp_path, monkeypatch, extension_root, plugin_root)
-    bundle = ui_bundler.get_ui_asset_bundle(["/index.html"], agent=None)
-    assert (
-        bundle["files"]["/plugins/example/webui/store.js"][2]
-        == "export const slot = 'none';"
-    )
-
-    # Unchanged assets keep serving the cached bundle without a rebuild.
-    cached_bundle = ui_bundler.get_ui_asset_bundle(["/index.html"], agent=None)
-    assert cached_bundle is bundle
-
-    # Patching a plugin webui asset must invalidate the in-memory bundle on
-    # the next call without cache.clear() or a process restart, so the served
-    # version advances and clients re-register the service worker
-    # (dev-ticket-2026-08-24). Different content length guarantees the
-    # signature changes even when mtime granularity is coarse.
-    (plugin_root / "store.js").write_bytes(b"export const slot = 'vision';")
-    rebuilt = ui_bundler.get_ui_asset_bundle(["/index.html"], agent=None)
-    assert rebuilt is not bundle
-    assert rebuilt["version"] != bundle["version"]
-    assert (
-        rebuilt["files"]["/plugins/example/webui/store.js"][2]
-        == "export const slot = 'vision';"
-    )
-
-    # The rebuilt bundle is cached again under the new signature.
-    assert ui_bundler.get_ui_asset_bundle(["/index.html"], agent=None) is rebuilt

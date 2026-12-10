@@ -1,8 +1,9 @@
+import json
 import os
 from copy import deepcopy
 
 import models
-from helpers import defer, plugins, files
+from helpers import cache, defer, plugins, files
 from helpers.extension import call_extensions_async
 from helpers import yaml as yaml_helper
 from helpers.providers import get_provider_config, get_providers
@@ -10,6 +11,7 @@ from helpers.providers import get_provider_config, get_providers
 PRESETS_FILE = "presets.yaml"
 FALLBACK_PRESETS_FILE = "mode_presets_fallback.yaml"
 PROVIDER_METADATA_FILE = "provider_metadata.yaml"
+PRESETS_CACHE_AREA = "model_presets(plugins)"
 DEFAULT_PRESET_NAME = "Default"
 DEFAULT_VISION_TIMEOUT_SECONDS = 300
 DEFAULT_VISION_MAX_TOKENS = 2000
@@ -50,6 +52,9 @@ IMPLICIT_PRESET_SLOT_DEFAULTS = {
     },
 }
 LOCAL_PROVIDERS = {"ollama", "lm_studio", "llama_cpp", "omlx", "vllm"}
+# Sent instead of a missing key to self-hosted endpoints whose LiteLLM transport
+# refuses keyless requests; servers that do not check keys ignore it.
+KEYLESS_API_KEY_PLACEHOLDER = "sk-no-key-required"
 LOCAL_EMBEDDING = {"huggingface"}
 _PROVIDER_METADATA_CACHE: dict | None = None
 
@@ -81,14 +86,23 @@ def _model_type_for_label(label: str) -> str:
     return "embedding" if label == "Embedding Model" else "chat"
 
 
-def provider_requires_api_key(provider: str, model_type: str = "chat") -> bool:
+def _provider_api_key_mode(provider: str, model_type: str = "chat") -> str:
     provider_id = str(provider or "").strip().lower()
     if not provider_id:
-        return False
+        return ""
     cfg = get_provider_config(model_type, provider_id) or get_provider_config("chat", provider_id) or {}
     meta = get_provider_metadata(model_type, provider_id) or get_provider_metadata("chat", provider_id)
-    mode = str(meta.get("api_key_mode") or cfg.get("api_key_mode") or "required").strip().lower()
-    return mode not in {"none", "optional", "oauth"}
+    return str(meta.get("api_key_mode") or cfg.get("api_key_mode") or "required").strip().lower()
+
+
+def provider_requires_api_key(provider: str, model_type: str = "chat") -> bool:
+    mode = _provider_api_key_mode(provider, model_type)
+    return bool(mode) and mode not in {"none", "optional", "oauth"}
+
+
+def provider_allows_missing_api_key(provider: str, model_type: str = "chat") -> bool:
+    """True for self-hosted providers that may run without any key (not OAuth)."""
+    return _provider_api_key_mode(provider, model_type) in {"none", "optional"}
 
 
 def _get_presets_path(project_name: str | None = None) -> str:
@@ -228,11 +242,13 @@ def save_project_llm_settings(project_name: str, llm_data: object) -> None:
             )
 
 
-def _load_presets_from_path(path: str) -> list | None:
+def _load_presets_from_path(path: str, *, raise_on_error: bool = False) -> list | None:
     if files.exists(path):
         try:
             data = yaml_helper.loads(files.read_file(path))
         except Exception:
+            if raise_on_error:
+                raise
             return None
         if isinstance(data, list):
             return data
@@ -365,7 +381,7 @@ def normalize_config_for_save(config: dict) -> dict:
     return cleaned
 
 
-def _legacy_default_preset() -> dict | None:
+def _legacy_default_preset(*, raise_on_error: bool = False) -> dict | None:
     """Build Default from a pre-v2 global config when startup migration has not run."""
     path = plugins.determine_plugin_asset_path(
         "_model_config", "", "", plugins.CONFIG_FILE_NAME
@@ -375,6 +391,8 @@ def _legacy_default_preset() -> dict | None:
     try:
         raw = files.read_file_json(path)
     except Exception:
+        if raise_on_error:
+            raise
         return None
     if not isinstance(raw, dict) or not any(
         section in raw for section in PRESET_SLOT_CONFIG_SECTIONS.values()
@@ -388,23 +406,25 @@ def parse_preset_collection(text: str) -> list:
     return validate_presets(yaml_helper.loads(text))
 
 
-def _fallback_presets() -> list:
+def _fallback_presets(*, raise_on_error: bool = False) -> list:
     path = _get_fallback_presets_path()
     if not files.exists(path):
         return []
     try:
         return parse_preset_collection(files.read_file(path))
     except Exception:
+        if raise_on_error:
+            raise
         return []
 
 
-def _ensure_default_preset(presets: list) -> list:
+def _ensure_default_preset(presets: list, *, raise_on_error: bool = False) -> list:
     result = [deepcopy(preset) for preset in presets if isinstance(preset, dict)]
-    legacy_default = _legacy_default_preset()
+    legacy_default = _legacy_default_preset(raise_on_error=raise_on_error)
     bundled_default = next(
         (
             deepcopy(preset)
-            for preset in _fallback_presets()
+            for preset in _fallback_presets(raise_on_error=raise_on_error)
             if isinstance(preset, dict)
             and str(preset.get("name") or "").strip().casefold()
             == DEFAULT_PRESET_NAME.casefold()
@@ -446,13 +466,46 @@ def get_presets(project_name: str | None = None) -> list:
     if project_name:
         return get_project_presets(project_name)
 
-    path = _get_presets_path()
-    presets = _load_presets_from_path(path)
+    # config resolution reads presets many times per model call, parse once per file version
+    signature = _presets_signature()
+    presets = cache.get(PRESETS_CACHE_AREA, signature)
+    if presets is None:
+        try:
+            presets = _load_global_presets(raise_on_error=True)
+        except Exception:
+            # Preserve fallback behavior without caching a failed read.
+            return _load_global_presets()
+        cache.add(PRESETS_CACHE_AREA, signature, presets)
+    return deepcopy(presets)
+
+
+def _load_global_presets(*, raise_on_error: bool = False) -> list:
+    presets = _load_presets_from_path(_get_presets_path(), raise_on_error=raise_on_error)
     if presets is not None:
-        return _ensure_default_preset(presets)
+        return _ensure_default_preset(presets, raise_on_error=raise_on_error)
 
     # Fall back to the repository-shipped offline collection.
-    return _ensure_default_preset(_fallback_presets())
+    return _ensure_default_preset(
+        _fallback_presets(raise_on_error=raise_on_error), raise_on_error=raise_on_error
+    )
+
+
+def _presets_signature() -> tuple:
+    paths = (
+        _get_presets_path(),
+        _get_fallback_presets_path(),
+        plugins.determine_plugin_asset_path(
+            "_model_config", "", "", plugins.CONFIG_FILE_NAME
+        ),
+    )
+    signature = []
+    for path in paths:
+        try:
+            stat = os.stat(path)
+            signature.append((path, stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            signature.append((path, None, None))
+    return tuple(signature)
 
 
 def get_project_presets(project_name: str) -> list:
@@ -484,6 +537,7 @@ def save_presets(presets: list, project_name: str | None = None) -> None:
     cleaned = validate_presets(presets)
     path = _get_presets_path(project_name)
     files.write_file(path, yaml_helper.dumps(cleaned))
+    cache.clear(PRESETS_CACHE_AREA)
 
 
 def update_preset_from_config(name: str, config: dict) -> dict:
@@ -519,6 +573,7 @@ def reset_presets(project_name: str | None = None) -> list:
     path = _get_presets_path(project_name)
     if os.path.exists(path):
         os.remove(path)
+    cache.clear(PRESETS_CACHE_AREA)
     return get_presets()
 
 
@@ -782,8 +837,11 @@ def get_utility_model_config(agent=None) -> dict:
 
 def get_embedding_model_config(agent=None) -> dict:
     """Get embedding model config from the effective preset."""
-    cfg = get_effective_config(agent)
-    model_cfg = deepcopy(cfg.get("embedding_model", {}))
+    return _normalize_embedding_model_config(get_effective_config(agent).get("embedding_model", {}))
+
+
+def _normalize_embedding_model_config(config: dict) -> dict:
+    model_cfg = deepcopy(config)
     provider = str(model_cfg.get("provider") or "").strip().lower()
     name = str(model_cfg.get("name") or "").strip().strip('"').strip("'")
 
@@ -878,14 +936,15 @@ def build_vision_model(agent=None):
     mc = build_model_config(cfg, models.ModelType.CHAT)
     mc.vision = True
     kwargs = mc.build_kwargs()
+    # Presets may carry max_completion_tokens (OpenAI-style models);
+    # defaulting max_tokens alongside it makes providers reject the call.
+    token_key = (
+        "max_completion_tokens" if "max_completion_tokens" in kwargs else "max_tokens"
+    )
     for key, default in (
         ("timeout", DEFAULT_VISION_TIMEOUT_SECONDS),
-        ("max_tokens", DEFAULT_VISION_MAX_TOKENS),
+        (token_key, DEFAULT_VISION_MAX_TOKENS),
     ):
-        if key == "max_tokens" and "max_completion_tokens" in kwargs:
-            # OpenAI rejects requests that set both max_tokens and
-            # max_completion_tokens; preset kwargs already set the limit.
-            continue
         value = cfg.get(key)
         if value not in (None, ""):
             kwargs[key] = _normalize_kwargs({key: value})[key]
@@ -909,6 +968,50 @@ def get_embedding_model_config_object(agent=None) -> models.ModelConfig:
     """Get a ModelConfig object for embeddings (needed by memory plugin)."""
     cfg = get_embedding_model_config(agent)
     return build_model_config(cfg, models.ModelType.EMBEDDING)
+
+
+def get_saved_embedding_model_configs() -> list[models.ModelConfig]:
+    """Resolve saved presets and raw chat overrides without restoring agents."""
+    from helpers import projects, settings
+
+    configs = [get_embedding_model_config_object()]
+    for preset in get_presets():
+        config = resolve_config_settings({MODEL_PRESET_CONFIG_KEY: preset["name"]})
+        configs.append(build_model_config(
+            _normalize_embedding_model_config(config.get("embedding_model", {})),
+            models.ModelType.EMBEDDING,
+        ))
+    for path in files.find_existing_paths_by_pattern(
+        files.get_abs_path("usr", "chats", "*", "chat.json")
+    ):
+        try:
+            chat = json.loads(files.read_file(path))
+        except (OSError, ValueError):
+            # Chat restoration reports unreadable files; leave them untouched.
+            continue
+        data = chat.get("data") if isinstance(chat, dict) else None
+        override = data.get("chat_model_override") if isinstance(data, dict) else None
+        if not isinstance(override, dict) or "preset_name" in override:
+            continue
+        profile = str(chat.get("agent_profile") or settings.get_settings()["agent_profile"] or "")
+        profiles = {profile}
+        agents = chat.get("agents")
+        for agent in agents if isinstance(agents, list) else []:
+            if isinstance(agent, dict):
+                profiles.add(str(agent.get("agent_profile") or profile).strip())
+        for profile in profiles:
+            config = build_config_from_preset(
+                override,
+                get_config(project_name=data.get(projects.CONTEXT_DATA_KEY_PROJECT),
+                           agent_profile=profile),
+                strip_api_key=False,
+                slots=("embedding",),
+            )
+            configs.append(build_model_config(
+                _normalize_embedding_model_config(config.get("embedding_model", {})),
+                models.ModelType.EMBEDDING,
+            ))
+    return configs
 
 
 def get_chat_providers():

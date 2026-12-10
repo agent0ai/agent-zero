@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
 import hashlib
@@ -8,6 +9,7 @@ import json
 from typing import Any, AsyncIterator, Iterator, Optional
 
 from litellm import (
+    ContentPolicyViolationError,
     acompletion,
     adelete_responses,
     aresponses,
@@ -180,9 +182,11 @@ class LiteLLMTransport:
     stop: Optional[list[str]] = None
     policy: TransportPolicy = field(init=False)
     last_result: LLMResult | None = field(init=False, default=None)
+    last_finish_reason: str = field(init=False, default="")
     last_request_state: str = field(init=False, default=RESPONSES_STATE_PROVIDER)
     explicit_prompt_caching: bool = field(init=False, default=False)
     history_prefix_hash: str = field(init=False, default="")
+    history_extras: str = field(init=False, default="")
     stream_usage_retried: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
@@ -208,6 +212,7 @@ class LiteLLMTransport:
                 if self.policy.mode is TransportMode.CHAT_COMPLETIONS:
                     raw_response = completion(**self._chat_request(stream=False))
                     parsed = ChatCompletionsTransport.parse(raw_response)
+                    self.last_finish_reason = _finish_reason(raw_response)
                     self.last_result = self._llm_result_from_chat(
                         parsed, raw_response
                     )
@@ -232,6 +237,7 @@ class LiteLLMTransport:
                         **self._chat_request(stream=False)
                     )
                     parsed = ChatCompletionsTransport.parse(raw_response)
+                    self.last_finish_reason = _finish_reason(raw_response)
                     self.last_result = self._llm_result_from_chat(
                         parsed, raw_response
                     )
@@ -259,14 +265,18 @@ class LiteLLMTransport:
                     parser = ChatCompletionsStreamParser()
                     for chunk in iterator:
                         parsed = parser.parse(chunk)
+                        if parser.finish_reason:
+                            self.last_finish_reason = parser.finish_reason
+                            self.last_result = self._stream_result_from_chat_parser(parser)
                         if _has_chunk_delta(parsed):
                             got_any_chunk = True
                             yield parsed
                     parsed = parser.flush()
+                    self.last_finish_reason = parser.finish_reason
+                    self.last_result = self._stream_result_from_chat_parser(parser)
                     if _has_chunk_delta(parsed):
                         got_any_chunk = True
                         yield parsed
-                    self.last_result = self._stream_result_from_chat_parser(parser)
                 else:
                     request = self._responses_request(stream=True)
                     iterator = responses(**request)
@@ -297,17 +307,26 @@ class LiteLLMTransport:
             try:
                 if self.policy.mode is TransportMode.CHAT_COMPLETIONS:
                     iterator = await acompletion(**self._chat_request(stream=True))
+                    if iterator is None:
+                        raise RuntimeError(
+                            "LiteLLM returned no response stream. Check whether the gateway "
+                            "rejected the request or the API key budget was exceeded."
+                        )
                     parser = ChatCompletionsStreamParser()
                     async for chunk in iterator:  # type: ignore[union-attr]
                         parsed = parser.parse(chunk)
+                        if parser.finish_reason:
+                            self.last_finish_reason = parser.finish_reason
+                            self.last_result = self._stream_result_from_chat_parser(parser)
                         if _has_chunk_delta(parsed):
                             got_any_chunk = True
                             yield parsed
                     parsed = parser.flush()
+                    self.last_finish_reason = parser.finish_reason
+                    self.last_result = self._stream_result_from_chat_parser(parser)
                     if _has_chunk_delta(parsed):
                         got_any_chunk = True
                         yield parsed
-                    self.last_result = self._stream_result_from_chat_parser(parser)
                 else:
                     request = self._responses_request(stream=True)
                     iterator = await aresponses(**request)
@@ -381,7 +400,7 @@ class LiteLLMTransport:
             "messages": ChatCompletionsTransport.prepare_messages(
                 self.messages,
                 model=self.model,
-                kwargs=chat_kwargs,
+                kwargs=self.kwargs,
             ),
             "stream": stream,
             **chat_kwargs,
@@ -410,6 +429,7 @@ class LiteLLMTransport:
             self.kwargs.get("responses_state")
         )
         self.history_prefix_hash = ""
+        self.history_extras = ""
         context = self.kwargs.get("responses_history_context")
         if (
             self.last_request_state == RESPONSES_STATE_LOCAL
@@ -423,6 +443,11 @@ class LiteLLMTransport:
                 prefix = project_system_prompt(context.get("prefix", []), replacements)
                 scope = {"affinity": self.policy.cache_key, "tools": response_kwargs.get("tools")}
                 self.history_prefix_hash = responses_history.prefix_hashes(prefix, scope)[-1]
+                self.history_extras = responses_history.prompt_extras(prompt, prefix)
+                if self.history_extras and isinstance(context.get("extras"), str):
+                    self.history_extras = context["extras"]
+                    prompt = deepcopy(prefix)
+                    responses_history.append_extras(prompt, self.history_extras)
                 response_kwargs["input"] = responses_history.project_history(
                     prompt, context.get("groups", []), scope,
                 )
@@ -443,6 +468,7 @@ class LiteLLMTransport:
             output_items=parsed.get("_output_items"),
             provider_model_key=self.model,
             capability=self._capability_metadata(),
+            finish_reason=self.last_finish_reason,
         )
 
     def _llm_result_from_response(
@@ -458,6 +484,7 @@ class LiteLLMTransport:
             capability=self._capability_metadata(),
         )
         result.usage = _reported_usage(response)
+        result.history_extras = self.history_extras
         return result
 
     def _stream_result_from_parser(
@@ -479,6 +506,7 @@ class LiteLLMTransport:
             output_items=output_items,
             provider_model_key=self.model,
             capability=self._capability_metadata(),
+            finish_reason=self.last_finish_reason,
         )
 
     def _capability_metadata(self) -> dict[str, Any]:
@@ -533,7 +561,7 @@ class ChatCompletionsTransport:
         model: str = "",
         kwargs: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        if _is_openai_prompt_cache_provider(model, kwargs or {}):
+        if _prompt_cache_mode(model, kwargs or {}) == "prompt_cache_key":
             stripped = _without_cache_control(messages)
             return stripped if isinstance(stripped, list) else messages
         return messages
@@ -548,18 +576,19 @@ class ChatCompletionsTransport:
         explicit_prompt_caching: bool = False,
     ) -> dict[str, Any]:
         chat_kwargs = dict(kwargs)
+        cache_mode = _prompt_cache_mode(model, chat_kwargs)
         _drop_internal_transport_kwargs(chat_kwargs)
         if not _has_tools(chat_kwargs.get("tools")):
             chat_kwargs.pop("tools", None)
             chat_kwargs.pop("tool_choice", None)
             chat_kwargs.pop("parallel_tool_calls", None)
-        if _is_openai_prompt_cache_provider(model, chat_kwargs):
+        if cache_mode == "prompt_cache_key":
             _prepare_openai_prompt_cache_params(
                 chat_kwargs,
                 messages or [],
                 model=model,
             )
-        elif _supports_cache_control_markers(model, chat_kwargs) and (
+        elif cache_mode == "cache_control" and (
             explicit_prompt_caching or _has_cache_control(messages or [])
         ):
             _apply_tool_cache_control(chat_kwargs)
@@ -572,6 +601,14 @@ class ChatCompletionsTransport:
         chunk: Any, *, reasoning_filter: _ChatReasoningFilter | None = None
     ) -> ChatChunk:
         choice = _first_choice(chunk)
+        finish_reason = _get_value(choice, "finish_reason")
+        if finish_reason in {"content_filter", "refusal"}:
+            raise ContentPolicyViolationError(
+                message=f"Model provider refused the response (finish_reason={finish_reason}). "
+                "Review the request and provider restrictions before retrying.",
+                model=str(_get_value(chunk, "model") or ""),
+                llm_provider="",
+            )
         delta = _get_value(choice, "delta") or {}
         message = _get_value(choice, "message") or _get_value(
             _get_value(choice, "model_extra") or {}, "message"
@@ -579,21 +616,27 @@ class ChatCompletionsTransport:
         response_delta = _get_value(delta, "content") or _get_value(
             message, "content"
         ) or ""
-        reasoning_delta = _get_value(delta, "reasoning_content") or _get_value(
-            message, "reasoning_content"
-        ) or ""
+        reasoning_delta = (
+            _get_value(delta, "reasoning_content")
+            or _get_value(message, "reasoning_content")
+            or _get_value(delta, "reasoning")
+            or _get_value(message, "reasoning")
+            or ""
+        )
         reasoning_delta = (reasoning_filter or _ChatReasoningFilter()).feed(
             reasoning_delta, final=reasoning_filter is None
         )
         parsed = {"reasoning_delta": reasoning_delta, "response_delta": response_delta}
-        if not response_delta:
-            tool_calls = _as_list(_get_value(message, "tool_calls"))
-            response_delta = ChatCompletionsTransport.tool_calls_text(tool_calls)
+        tool_calls = _as_list(_get_value(message, "tool_calls"))
+        call_text = ChatCompletionsTransport.tool_calls_text(tool_calls)
+        if call_text:
+            parsed["response_delta"] = call_text
+            parsed["_output_items"] = ChatCompletionsTransport.output_items(tool_calls)
             if response_delta:
-                parsed["response_delta"] = response_delta
-                parsed["_output_items"] = ChatCompletionsTransport.output_items(
-                    tool_calls
-                )
+                parsed["_output_items"].insert(0, {
+                    "type": "message", "role": "assistant",
+                    "content": [{"type": "output_text", "text": response_delta}],
+                })
         return parsed
 
     @classmethod
@@ -655,6 +698,7 @@ class ChatCompletionsStreamParser:
         self.order: list[str] = []
         self.emitted = False
         self.usage: dict[str, Any] = {}
+        self.finish_reason = ""
 
     def parse(self, chunk: Any) -> ChatChunk:
         if usage := _reported_usage(chunk):
@@ -665,7 +709,9 @@ class ChatCompletionsStreamParser:
         self._append_tool_calls(_get_value(delta, "tool_calls"))
         self._append_legacy_function_call(_get_value(delta, "function_call"))
 
-        if _get_value(choice, "finish_reason") in {"tool_calls", "function_call"}:
+        if finish_reason := _finish_reason(chunk):
+            self.finish_reason = finish_reason
+        if finish_reason in {"tool_calls", "function_call"}:
             text = self._emit()
             if text and not parsed["response_delta"]:
                 parsed["response_delta"] = text
@@ -848,6 +894,7 @@ class ResponsesTransport:
             request.pop("parallel_tool_calls", None)
 
         cls.prepare_prompt_caching(request, messages or [], model=model)
+        request.pop("a0_prompt_cache_mode", None)
 
         _ = stop
         return {key: value for key, value in request.items() if value is not None}
@@ -930,10 +977,10 @@ class ResponsesTransport:
         messages: list[dict[str, Any]],
         model: str = "",
     ) -> None:
-        if not _is_openai_prompt_cache_provider(model, request):
+        if _prompt_cache_mode(model, request) == "prompt_cache_key":
+            _prepare_openai_prompt_cache_params(request, messages, model=model)
+        elif not _is_openai_prompt_cache_provider(model, request):
             return
-
-        _prepare_openai_prompt_cache_params(request, messages, model=model)
 
         for key in OPENAI_RESPONSES_EXTRA_BODY_PARAMS:
             if key not in request:
@@ -1236,6 +1283,7 @@ class ResponsesEventParser:
         self.emitted_function_calls: set[str] = set()
         self.streamed_function_calls: dict[str, str] = {}
         self.pending_function_calls: dict[str, Any] = {}
+        self.commentary: dict[str, str] = {}
         self.seen_response_delta = False
         self.seen_reasoning_delta = False
         self.completed_response: Any = None
@@ -1281,6 +1329,7 @@ class ResponsesEventParser:
         event_type = _get_value(event, "type") or ""
         response_delta = ""
         reasoning_delta = ""
+        is_commentary = False
 
         if event_type in {
             "response.output_text.delta",
@@ -1288,6 +1337,11 @@ class ResponsesEventParser:
             "response.text.delta",
         }:
             response_delta = str(_get_value(event, "delta") or "")
+            key = self._event_key(event)
+            item = self.output_items.get(key, {})
+            if event_type != "response.refusal.delta" and item.get("phase") == "commentary":
+                self.commentary[key] = self.commentary.get(key, "") + response_delta
+                is_commentary = True
         elif event_type in {
             "response.reasoning_summary_text.delta",
             "response.reasoning_text.delta",
@@ -1317,7 +1371,30 @@ class ResponsesEventParser:
         if reasoning_delta:
             self.seen_reasoning_delta = True
 
-        return {"reasoning_delta": reasoning_delta, "response_delta": response_delta}
+        parsed = {"reasoning_delta": reasoning_delta, "response_delta": response_delta}
+        is_call = event_type in {
+            "response.function_call_arguments.delta", "response.function_call_arguments.done",
+        } or event_type == "response.output_item.done"
+        if self.commentary and response_delta and (is_commentary or is_call):
+            parsed["response_preview"] = self._commentary_preview()
+        return parsed
+
+    def _commentary_preview(self) -> str:
+        preview = {"thoughts": list(self.commentary.values())}
+        calls = [(key, item) for key, item in self.function_calls.items()
+                 if key in self.emitted_function_calls or key in self.streamed_function_calls]
+        if len(calls) == 1:
+            key, item = calls[0]
+            if key in self.streamed_function_calls:
+                return (json.dumps(preview, ensure_ascii=False)[:-1]
+                        + ',"tool_name":' + json.dumps(item["name"], ensure_ascii=False)
+                        + ',"tool_args":' + item["arguments"])
+            preview.update(ResponsesTransport.function_call_object(item))
+        elif calls:
+            preview.update(tool_name="parallel_tool_calls", tool_args={
+                "calls": [ResponsesTransport.function_call_object(item) for _, item in calls],
+            })
+        return json.dumps(preview, ensure_ascii=False)
 
     def _remember_output_item(self, item: Any, event: Any) -> str:
         item_type = _get_value(item, "type")
@@ -1504,6 +1581,7 @@ def _drop_responses_only_kwargs(kwargs: dict[str, Any]) -> None:
 
 def _drop_internal_transport_kwargs(kwargs: dict[str, Any]) -> None:
     _drop_legacy_transport_kwargs(kwargs)
+    kwargs.pop("a0_prompt_cache_mode", None)
     kwargs.pop("a0_explicit_prompt_caching", None)
     kwargs.pop("a0_responses_function_tools", None)
     kwargs.pop("responses_builtin_tools", None)
@@ -1574,7 +1652,7 @@ def apply_chat_prompt_cache_markers(
     model: str = "",
     kwargs: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    if not _supports_cache_control_markers(model, kwargs or {}):
+    if _prompt_cache_mode(model, kwargs or {}) != "cache_control":
         return [dict(message) for message in messages]
 
     prepared = [_strip_message_cache_control(message) for message in messages]
@@ -1596,18 +1674,13 @@ def _prompt_cache_message_indexes(messages: list[dict[str, Any]]) -> list[int]:
     if leading_context:
         indexes.append(leading_context[-1])
 
-    user_indexes = [
+    # The trailing user/tool result includes extras rebuilt on every turn.
+    assistant_indexes = [
         index
         for index, message in enumerate(messages)
-        if str(message.get("role") or "") == "user"
+        if str(message.get("role") or "") == "assistant" and message.get("content")
     ]
-    indexes.extend(user_indexes[-2:])
-
-    deduplicated: list[int] = []
-    for index in indexes:
-        if index not in deduplicated:
-            deduplicated.append(index)
-    return deduplicated[:3]
+    return indexes + assistant_indexes[-2:]
 
 
 def _strip_message_cache_control(message: dict[str, Any]) -> dict[str, Any]:
@@ -1631,6 +1704,8 @@ def _content_with_cache_control(content: Any) -> Any:
         for index in range(len(blocks) - 1, -1, -1):
             block = blocks[index]
             if isinstance(block, dict):
+                if block.get("type") in {"thinking", "redacted_thinking"}:
+                    continue
                 block["cache_control"] = marker
                 return blocks
             if isinstance(block, str):
@@ -1699,7 +1774,26 @@ def _should_preserve_cache_control_on_chat(
 ) -> bool:
     if not (_has_cache_control(messages) or _has_cache_control(kwargs.get("tools"))):
         return False
-    return not _is_native_responses_provider(model, kwargs)
+    return (
+        _prompt_cache_mode(model, kwargs) == "cache_control"
+        or not _is_native_responses_provider(model, kwargs)
+    )
+
+
+def _prompt_cache_mode(model: str, kwargs: dict[str, Any]) -> str:
+    value = kwargs.get("a0_prompt_cache_mode")
+    mode = "auto" if value is None else str(value).strip().lower()
+    if mode not in {"auto", "prompt_cache_key", "cache_control", "off"}:
+        raise ValueError(
+            "a0_prompt_cache_mode must be auto, prompt_cache_key, cache_control, or off"
+        )
+    if mode != "auto":
+        return mode
+    if _is_openai_prompt_cache_provider(model, kwargs):
+        return "prompt_cache_key"
+    if _supports_cache_control_markers(model, kwargs):
+        return "cache_control"
+    return "off"
 
 
 def _is_native_responses_provider(model: str, kwargs: dict[str, Any]) -> bool:
@@ -1760,7 +1854,10 @@ def _prepare_openai_prompt_cache_params(
     *,
     model: str = "",
 ) -> None:
-    if "prompt_cache_key" in request:
+    extra_body = request.get("extra_body")
+    if "prompt_cache_key" in request or (
+        isinstance(extra_body, dict) and "prompt_cache_key" in extra_body
+    ):
         return
 
     sanitized_messages = _without_cache_control(messages)
@@ -2144,6 +2241,10 @@ def _without_stream_kwarg(kwargs: dict[str, Any]) -> dict[str, Any]:
 def _first_choice(chunk: Any) -> Any:
     choices = _get_value(chunk, "choices") or []
     return choices[0] if choices else {}
+
+
+def _finish_reason(chunk: Any) -> str:
+    return str(_get_value(_first_choice(chunk), "finish_reason") or "")
 
 
 def _get_value(obj: Any, key: str) -> Any:

@@ -194,7 +194,6 @@ def _resolve_conflict(dest: Path, policy: ConflictPolicy) -> Tuple[Path, bool]:
         return dest, False
 
     if policy == "overwrite":
-        shutil.rmtree(dest)
         return dest, True
 
     # rename
@@ -225,6 +224,11 @@ def resolve_skills_destination_root(
     project_name: Optional[str],
     agent_profile: Optional[str],
 ) -> Path:
+    # Both name one folder under the skills roots; a path here would write outside them.
+    if project_name:
+        project_name = files.validate_dir_name(project_name, "project name")
+    if agent_profile:
+        agent_profile = files.validate_dir_name(agent_profile, "agent profile")
     if project_name and agent_profile:
         return get_project_agent_profile_skills_folder(project_name, agent_profile)
     if project_name:
@@ -257,8 +261,8 @@ def import_skills(
     if not src.exists():
         raise FileNotFoundError(f"Source not found: {src}")
 
+    ns = files.validate_dir_name((namespace or _derive_namespace(src)).strip() or "import", "namespace")
     dest_root = resolve_skills_destination_root(project_name, agent_profile)
-    dest_root.mkdir(parents=True, exist_ok=True)
 
     extracted_root: Optional[Path] = None
     source_dir: Path
@@ -269,10 +273,6 @@ def import_skills(
         source_dir = src
     else:
         raise ValueError("Source must be a directory or a .zip file")
-
-    ns = (namespace or _derive_namespace(src)).strip()
-    if not ns:
-        ns = "import"
 
     plan, root_used = build_import_plan(source_dir, dest_root, namespace=ns)
     imported: List[Path] = []
@@ -287,7 +287,13 @@ def import_skills(
             imported.append(final_dest)
             continue
         final_dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(item.src_skill_dir, final_dest)
+        # Stage in a hidden sibling so a failed copy never costs the existing skill.
+        with tempfile.TemporaryDirectory(prefix=".a0-import-", dir=final_dest.parent) as tmp:
+            staged = Path(tmp, final_dest.name)
+            shutil.copytree(item.src_skill_dir, staged)
+            if final_dest.exists():
+                shutil.rmtree(final_dest)
+            staged.rename(final_dest)
         imported.append(final_dest)
 
     return ImportResult(

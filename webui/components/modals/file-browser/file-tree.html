@@ -1,17 +1,16 @@
 <html>
 <body>
-  <aside class="file-tree" x-data="{ tree: $store[xAttrs($el).owner].fileTree }" aria-label="File tree">
+  <aside class="file-tree" x-data="{ owner: xAttrs($el).owner, get tree() { return $store[this.owner].fileTree; } }" aria-label="File tree"
+    x-effect="tree.selectedPath; tree.shown; $nextTick(() => tree.scrollToSelected($el))">
     <div class="file-tree-filter">
       <x-icon name="search"></x-icon>
       <input type="search" x-model="tree.query" placeholder="Filter files..." aria-label="Filter loaded tree files" title="Filter files in loaded folders" @keydown.escape.stop="tree.query = ''">
     </div>
     <div class="file-tree-list" :aria-busy="!!tree.root?.loading">
-      <p class="file-tree-status" x-show="tree.root?.loading">Loading files…</p>
-      <button type="button" class="file-tree-status file-tree-retry" x-show="tree.root?.error" @click="tree.load(tree.root)">Could not load folder. Retry</button>
-      <p class="file-tree-status" x-show="!tree.root?.loading && !tree.root?.error && !tree.rows.length" x-text="tree.query ? 'No matching files' : 'Empty folder'"></p>
+      <p class="file-tree-status" x-show="tree.query && !tree.rows.length">No matching files</p>
       <template x-for="row in tree.rows" :key="row.node.path">
-        <div>
-          <div class="file-tree-row" :class="{ 'is-selected': tree.selectedPath === row.node.path }" :style="{ paddingLeft: (8 + row.depth * 16) + 'px' }">
+        <div x-create="if (tree.selectedPath === row.node.path) $nextTick(() => tree.scrollToSelected($el.closest('.file-tree')))">
+          <div class="file-tree-row" :data-file-drop="row.node.is_dir ? row.node.path : null" :class="{ 'is-selected': tree.selectedPath === row.node.path }" :style="{ paddingLeft: (8 + row.depth * 16) + 'px' }">
             <button type="button" class="file-tree-chevron" :style="{ visibility: row.node.is_dir ? 'visible' : 'hidden' }" :tabindex="row.node.is_dir ? 0 : -1" :aria-label="(row.node.expanded ? 'Collapse ' : 'Expand ') + row.node.name" :aria-expanded="row.node.is_dir ? String(row.node.expanded) : null" @click="tree.expand(row.node)">
               <x-icon :name="row.node.loading ? 'progress_activity' : (row.node.expanded ? 'expand_more' : 'chevron_right')"></x-icon>
             </button>
@@ -20,6 +19,7 @@
               <span x-text="row.node.name"></span>
             </button>
           </div>
+          <p class="file-tree-status" :style="{ marginLeft: (71 + row.depth * 16) + 'px' }" x-show="row.node.expanded && row.node.loading">Loading files…</p>
           <button type="button" class="file-tree-status file-tree-retry" :style="{ marginLeft: (71 + row.depth * 16) + 'px' }" x-show="row.node.expanded && row.node.error" @click="tree.load(row.node)">Could not load folder. Retry</button>
           <p class="file-tree-status" :style="{ marginLeft: (71 + row.depth * 16) + 'px' }" x-show="row.node.expanded && row.node.children?.length === 0">Empty folder</p>
         </div>
@@ -38,7 +38,7 @@
       -webkit-appearance: none;
       width: 12px;
       height: 12px;
-      background-color: var(--color-primary);
+      background-color: var(--color-text-secondary);
       mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 4 8 8m0-8-8 8' stroke='black' stroke-width='2'/%3E%3C/svg%3E") center / contain no-repeat;
       cursor: pointer;
     }
@@ -53,7 +53,7 @@
     .file-tree-status { margin: 8px 12px; font-size: 12px; color: var(--color-text-secondary); }
     .file-tree-retry { background: transparent; border: 0; text-align: left; cursor: pointer; text-decoration: underline; }
     .file-tree :is(button, input):focus-visible { outline: 1px solid var(--color-text-secondary); outline-offset: -1px; }
-    @container (max-width: 640px) {
+    @container file-browser-workspace (max-width: 640px) {
       .file-tree-host { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: min(280px, 85%); box-shadow: -8px 0 20px #0002; }
     }
   </style>

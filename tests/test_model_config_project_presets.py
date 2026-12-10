@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import types
@@ -43,7 +44,8 @@ class _DummyObserver:
 
 watchdog = types.ModuleType("watchdog")
 watchdog.observers = types.SimpleNamespace(Observer=_DummyObserver)
-watchdog.events = types.SimpleNamespace(FileSystemEventHandler=object)
+watchdog.events = types.ModuleType("watchdog.events")
+watchdog.events.__getattr__ = lambda name: object
 sys.modules.setdefault("watchdog", watchdog)
 sys.modules.setdefault("watchdog.observers", watchdog.observers)
 sys.modules.setdefault("watchdog.events", watchdog.events)
@@ -62,6 +64,13 @@ def _clear_runtime_caches():
     cache.clear("*(extensions)*")
     cache.clear("*(plugins)*")
     modules.purge_namespace("usr.plugins")
+
+
+@pytest.fixture(autouse=True)
+def _reset_runtime_caches():
+    _clear_runtime_caches()
+    yield
+    _clear_runtime_caches()
 
 
 def _prepare_a0_tree(monkeypatch, tmp_path: Path):
@@ -275,6 +284,82 @@ def test_global_presets_require_immutable_default_and_save_behavior(monkeypatch,
         model_config.save_presets([])
 
     assert model_config.reset_presets()[0]["name"] == "Default"
+
+
+def test_global_presets_parse_once_until_a_source_file_changes(monkeypatch, tmp_path):
+    _prepare_a0_tree(monkeypatch, tmp_path)
+
+    from plugins._model_config.helpers import model_config
+
+    calls = []
+    load = model_config._load_global_presets
+    monkeypatch.setattr(
+        model_config, "_load_global_presets", lambda **kwargs: calls.append(1) or load(**kwargs)
+    )
+
+    model_config.get_presets()[0]["name"] = "mutated"
+    assert model_config.get_presets()[0]["name"] == "Default"
+    assert len(calls) == 1
+
+    model_config.save_presets(
+        [
+            model_config.get_presets()[0],
+            {"name": "Added", "chat": {"provider": "openai", "name": "gpt-test"}},
+        ]
+    )
+    assert [p["name"] for p in model_config.get_presets()] == ["Default", "Added"]
+    assert len(calls) == 2
+
+    # out-of-band edits invalidate through the file signature
+    path = tmp_path / "usr" / "plugins" / "_model_config" / "presets.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("Added", "Edited"), encoding="utf-8")
+    os.utime(path, ns=(1, 1))
+    assert [p["name"] for p in model_config.get_presets()] == ["Default", "Edited"]
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize("source", ["presets", "fallback", "legacy"])
+def test_global_presets_recover_after_source_read_failure(monkeypatch, tmp_path, source):
+    _prepare_a0_tree(monkeypatch, tmp_path)
+
+    from helpers import cache, files
+    from plugins._model_config.helpers import model_config
+
+    user_dir = tmp_path / "usr" / "plugins" / "_model_config"
+    user_dir.mkdir()
+    paths = {
+        "presets": user_dir / "presets.yaml",
+        "fallback": tmp_path / "plugins" / "_model_config" / "mode_presets_fallback.yaml",
+        "legacy": user_dir / "config.json",
+    }
+    paths["presets"].write_text(
+        "- name: Default\n- name: Custom\n  chat: {provider: openai, name: custom-chat}\n",
+        encoding="utf-8",
+    )
+    paths["legacy"].write_text(
+        json.dumps({"utility_model": {"provider": "openai", "name": "legacy-utility"}}),
+        encoding="utf-8",
+    )
+    expected = model_config.get_presets()
+    assert expected[0]["chat"]["name"] == "default-chat"
+    assert expected[0]["utility"]["name"] == "legacy-utility"
+    assert expected[1]["name"] == "Custom"
+    cache.clear(model_config.PRESETS_CACHE_AREA)
+
+    reader_name = "read_file_json" if source == "legacy" else "read_file"
+    read = getattr(files, reader_name)
+
+    def fail_read(path, *args, **kwargs):
+        if Path(path) == paths[source]:
+            raise PermissionError("temporary read failure")
+        return read(path, *args, **kwargs)
+
+    with monkeypatch.context() as failing:
+        failing.setattr(files, reader_name, fail_read)
+        assert model_config.get_presets() != expected
+
+    # Recovery must not require editing the files or clearing the cache.
+    assert model_config.get_presets() == expected
 
 
 def test_project_scope_selects_global_presets_only(monkeypatch, tmp_path):
@@ -1226,6 +1311,33 @@ def test_vision_model_build_applies_only_its_preset_call_limits(monkeypatch):
     main = model_config.build_chat_model()
     assert "timeout" not in main
     assert "max_tokens" not in main
+
+
+def test_vision_model_does_not_duplicate_token_params(monkeypatch):
+    from plugins._model_config.helpers import model_config
+
+    calls = []
+
+    def fake_get_chat_model(provider, name, **kwargs):
+        calls.append((provider, name, kwargs))
+        return kwargs
+
+    monkeypatch.setattr(model_config.models, "get_chat_model", fake_get_chat_model)
+    monkeypatch.setattr(
+        model_config,
+        "get_vision_model_config",
+        lambda _agent=None: {
+            "provider": "openai",
+            "name": "gpt-4o-mini",
+            "kwargs": {"max_completion_tokens": 32768},
+        },
+    )
+
+    built = model_config.build_vision_model()
+    assert built["max_completion_tokens"] == 32768
+    assert "max_tokens" not in built
+    assert built["timeout"] == model_config.DEFAULT_VISION_TIMEOUT_SECONDS
+    assert calls[-1][0] == "openai"
 
 
 def test_legacy_utility_preset_defaults_preserve_tuning_but_clear_kwargs(

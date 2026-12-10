@@ -50,10 +50,12 @@ export function showButtonFeedback(button, success, originalIcon) {
   const icon = button.querySelector(ICON_SELECTOR);
   if (!icon) return;
   
+  clearTimeout(button.__feedbackTimer);
+  button.classList.remove("success", "error");
   setIconName(icon, success ? "check" : "error");
   button.classList.add(success ? "success" : "error");
   
-  setTimeout(() => {
+  button.__feedbackTimer = setTimeout(() => {
     setIconName(icon, originalIcon);
     button.classList.remove("success", "error");
   }, 1000);
@@ -75,11 +77,18 @@ export function syncActionButtons(container, actionButtons = []) {
   });
   const anchor = [...container.children].find(
     (child) =>
-      !previous.includes(child) && !child.classList.contains("expand-btn"),
+      !previous.includes(child) &&
+      !next.includes(child) &&
+      !child.classList.contains("expand-btn"),
   );
-
+  // Re-inserting a mounted button kills hover and clicks mid-stream.
+  next.forEach((button, index) => {
+    const current = previous[index];
+    if (current === button && current.isConnected) return;
+    const nextMounted = next.slice(index + 1).find((child) => child.parentNode === container);
+    container.insertBefore(button, nextMounted || anchor || null);
+  });
   previous.slice(next.length).forEach((button) => button.remove());
-  next.forEach((button) => container.insertBefore(button, anchor || null));
   container.__managedActionButtons = next;
 }
 
@@ -116,15 +125,15 @@ export function createActionButton(icon, text = "", handler = null) {
   button.addEventListener("click", async (event) => {
     event.stopPropagation();
     if (typeof button.__actionHandler !== "function") return;
-    const shouldShowFeedback = Boolean(iconName); // icon === "copy" || icon === "speak";
+    if (icon === "speak") showButtonFeedback(button, true, iconName);
     try {
       await button.__actionHandler();
-      if (shouldShowFeedback) {
+      if (iconName && icon !== "speak") {
         showButtonFeedback(button, true, iconName);
       }
     } catch (err) {
       console.error("Action button failed:", err);
-      if (shouldShowFeedback) {
+      if (iconName) {
         showButtonFeedback(button, false, iconName);
       }
     }

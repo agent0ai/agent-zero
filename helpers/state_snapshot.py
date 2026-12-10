@@ -151,6 +151,8 @@ def _prune_missing_saved_contexts() -> None:
         if (
             ctx.data.get(persist_chat.SAVED_CHAT_CONTEXT_DATA_KEY)
             and ctx.id not in saved_ids
+            # Re-check disk: saved_ids may be stale vs. a concurrent first save.
+            and not persist_chat.chat_file_exists(ctx.id)
         ):
             AgentContext.remove(ctx.id)
 
@@ -341,6 +343,7 @@ async def build_snapshot_from_request(
 
                 if task_details.get("type") == "scheduled":
                     context_data["schedule"] = task_details.get("schedule")
+                    context_data["schedule_error"] = task_details.get("schedule_error")
                 elif task_details.get("type") == "planned":
                     context_data["plan"] = task_details.get("plan")
                 else:
@@ -378,7 +381,6 @@ def _notify_timezone_changed(previous_timezone: str, current_timezone: str) -> N
         from helpers import plugins
 
         plugins.call_plugin_hook(
-            "_office",
             "timezone_changed",
             None,
             previous_timezone=previous_timezone,

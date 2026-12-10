@@ -84,7 +84,10 @@ class FakeRequest:
     url_root = "http://localhost:50001/"
 
 
-def test_registry_exposes_initial_oauth_providers():
+def test_registry_exposes_initial_oauth_providers(monkeypatch):
+    from plugins._oauth.helpers import config
+
+    monkeypatch.setattr(config, "oauth_config", lambda: {})
     registry = provider_registry()
 
     assert list(registry) == [
@@ -764,12 +767,13 @@ def test_oauth_providers_leave_missing_result_unset_when_disconnected(monkeypatc
     "provider_id",
     [CODEX_PROVIDER_ID, GITHUB_COPILOT_PROVIDER_ID, GEMINI_API_PROVIDER_ID, XAI_GROK_PROVIDER_ID],
 )
-def test_oauth_providers_preserve_configured_api_key(provider_id):
-    data = {"args": (provider_id,), "kwargs": {}, "result": "configured"}
+def test_oauth_providers_replace_legacy_stored_key_when_connected(monkeypatch, provider_id):
+    monkeypatch.setattr(oauth_dummy_key, "oauth_provider_is_connected", lambda _provider_id: True)
+    data = {"args": (provider_id,), "kwargs": {}, "result": "legacy-stored-key"}
 
     oauth_dummy_key.OAuthAccountDummyKey(agent=None).execute(data=data)
 
-    assert data["result"] == "configured"
+    assert data["result"] == DUMMY_API_KEY
 
 
 def test_model_provider_config_contains_all_oauth_providers():
@@ -1064,6 +1068,8 @@ def test_register_oauth_routes_adds_codex_routes_and_provider_routes(monkeypatch
 
 
 def test_github_copilot_streaming_proxy_streams_successful_upstream(monkeypatch):
+    from unittest.mock import Mock
+
     fake_flask = types.ModuleType("flask")
 
     class Response:
@@ -1071,11 +1077,14 @@ def test_github_copilot_streaming_proxy_streams_successful_upstream(monkeypatch)
             self.args = args
             self.kwargs = kwargs
 
+        def call_on_close(self, callback):
+            self.close = callback
+
     fake_request = types.SimpleNamespace(
         method="POST",
         host="localhost",
         remote_addr="127.0.0.1",
-        headers={},
+        headers={"Authorization": f"Bearer {DUMMY_API_KEY}"},
         args={},
         get_json=lambda silent=True: {"stream": True, "model": "gpt-5.2"},
     )
@@ -1099,6 +1108,7 @@ def test_github_copilot_streaming_proxy_streams_successful_upstream(monkeypatch)
         status_code = 200
         headers = {}
         content = b"not-streamed"
+        close = Mock()
 
         def iter_content(self, chunk_size):
             yield b"data: {}\n\n"
@@ -1134,6 +1144,8 @@ def test_github_copilot_streaming_proxy_streams_successful_upstream(monkeypatch)
         assert response.kwargs["headers"]["Content-Type"] == "text/event-stream"
         assert response.kwargs["status"] == 200
         assert response.args[0] != b"not-streamed"
+        response.close()
+        FakeUpstream.close.assert_called_once()
     finally:
         sys.modules.pop(module_name, None)
         if previous_routes_module is not None:
@@ -1154,7 +1166,7 @@ def test_github_copilot_proxy_does_not_send_bearer_token_to_malicious_base_url(m
         method="POST",
         host="localhost",
         remote_addr="127.0.0.1",
-        headers={},
+        headers={"Authorization": f"Bearer {DUMMY_API_KEY}"},
         args={},
         get_json=lambda silent=True: {"stream": False, "model": "gpt-5.2"},
     )
@@ -1270,7 +1282,7 @@ def test_xai_proxy_does_not_send_bearer_token_to_malicious_base_url(monkeypatch)
         method="POST",
         host="localhost",
         remote_addr="127.0.0.1",
-        headers={},
+        headers={"Authorization": f"Bearer {DUMMY_API_KEY}"},
         args={},
         get_json=lambda silent=True: {"stream": False, "model": "grok-4.3"},
     )

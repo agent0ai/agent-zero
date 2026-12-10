@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Iterable
@@ -97,6 +98,9 @@ def get_ui_asset_bundle(
     """Build a versioned recursive text-asset bundle from the supplied entries."""
     entries = list(dict.fromkeys(entry_urls))
     cache_key = _cache_key(entries)
+    cached = cache.get(_CACHE_AREA, cache_key)
+    if cached is not None:
+        return cached["bundle"]
 
     roots, extension_roots = _get_asset_roots(agent)
 
@@ -115,15 +119,7 @@ def get_ui_asset_bundle(
             if url:
                 entries.append(url)
 
-    # Recompute the signature on every call: patched core or plugin webui
-    # assets must invalidate the cached bundle without a process restart.
-    # The filesystem stat cost is acceptable for a once-per-page-load
-    # endpoint; the cached bundle is reused only while it still matches.
     signature = _bundle_signature(roots, entries)
-    cached = cache.get(_CACHE_AREA, cache_key)
-    if cached is not None and cached["signature"] == signature:
-        return cached["bundle"]
-
     result = _build_asset_bundle(entries, roots, signature)
     cache.add(
         _CACHE_AREA,
@@ -231,15 +227,34 @@ def _iter_root_files(
 ) -> Iterable[Path]:
     if not root.is_dir():
         return
-    candidates = root.rglob("*") if recursive else root.glob("*")
-    for path in sorted(candidates, key=lambda item: item.as_posix()):
-        if not path.is_file() or (suffixes and path.suffix.lower() not in suffixes):
-            continue
-        resolved = path.resolve()
+    root = root.resolve()
+    pending = [root]
+    candidates: list[tuple[Path, Path]] = []
+    while pending:
+        directory = pending.pop()
         try:
-            resolved.relative_to(root)
-        except ValueError:
+            with os.scandir(directory) as iterator:
+                entries = list(iterator)
+        except OSError:
             continue
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                if recursive:
+                    pending.append(Path(entry.path))
+                continue
+            path = Path(entry.path)
+            if suffixes and path.suffix.lower() not in suffixes:
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+                # Parents were traversed without following links; only file links need resolution.
+                resolved = path.resolve() if entry.is_symlink() else path
+            except (OSError, RuntimeError):
+                continue
+            if resolved.is_relative_to(root):
+                candidates.append((path, resolved))
+    for _, resolved in sorted(candidates, key=lambda item: item[0].as_posix()):
         yield resolved
 
 
@@ -269,10 +284,10 @@ def _bundle_signature(roots: list[_AssetRoot], entry_urls: Iterable[str]) -> str
 
 
 def _url_for_path(path: Path, roots: list[_AssetRoot]) -> str | None:
-    resolved = path.resolve()
+    # The caller supplies a contained, resolved path from _iter_root_files.
     for root in roots:
         try:
-            relative = resolved.relative_to(root.path).as_posix()
+            relative = path.relative_to(root.path).as_posix()
         except ValueError:
             continue
         prefix = "" if root.url_prefix == "/" else root.url_prefix

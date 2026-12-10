@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from helpers.ws_limits import peer_ws_max_payload_bytes
 from helpers.ws_manager import WsPayloadTooLargeError, get_shared_ws_manager
@@ -79,6 +79,7 @@ class PendingExecOperation:
     loop: asyncio.AbstractEventLoop
     future: asyncio.Future[dict[str, Any]]
     context_id: str | None = None
+    on_output: Callable[[str, bool], Awaitable[None]] | None = None
 
 
 @dataclass
@@ -162,6 +163,7 @@ class RemoteFileMetadata:
 class RemoteExecMetadata:
     enabled: bool
     updated_at: float
+    processes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -796,9 +798,13 @@ def select_remote_file_target_sid(context_id: str, *, require_writes: bool = Fal
 
 
 def store_sid_remote_exec_metadata(sid: str, payload: dict[str, Any]) -> RemoteExecMetadata:
+    processes = payload.get("processes")
     metadata = RemoteExecMetadata(
         enabled=bool(payload.get("enabled")),
         updated_at=time.time(),
+        processes=tuple(str(name) for name in processes if str(name).strip())
+        if isinstance(processes, list)
+        else (),
     )
     with _state_lock:
         _sid_remote_exec_metadata[sid] = metadata
@@ -819,6 +825,18 @@ def remote_exec_metadata_for_sid(sid: str) -> dict[str, Any] | None:
         "enabled": metadata.enabled,
         "updated_at": metadata.updated_at,
     }
+
+
+def context_process_sids(context_id: str) -> dict[str, str]:
+    """Map process names that clients subscribed to context_id can relay to their sid."""
+    with _state_lock:
+        sids = sorted(_context_subscriptions.get(context_id, set()))
+        return {
+            name: sid
+            for sid in sids
+            if (metadata := _sid_remote_exec_metadata.get(sid)) is not None and metadata.enabled
+            for name in metadata.processes
+        }
 
 
 def select_remote_exec_target_sid(context_id: str, *, require_writes: bool = False) -> str | None:
@@ -908,7 +926,7 @@ def store_sid_host_browser_metadata(sid: str, payload: dict[str, Any]) -> HostBr
     support_reason = str(payload.get("support_reason", "") or "").strip()
     metadata = HostBrowserMetadata(
         supported=bool(payload.get("supported")),
-        can_prepare=_host_browser_can_prepare(payload, features=features, support_reason=support_reason),
+        can_prepare=bool(payload.get("can_prepare")),
         enabled=bool(payload.get("supported")) and bool(payload.get("enabled")),
         status=str(payload.get("status", "") or "").strip(),
         browser_family=str(payload.get("browser_family", "") or "").strip(),
@@ -926,25 +944,6 @@ def store_sid_host_browser_metadata(sid: str, payload: dict[str, Any]) -> HostBr
     with _state_lock:
         _sid_host_browser_metadata[sid] = metadata
     return metadata
-
-
-def _host_browser_can_prepare(
-    payload: dict[str, Any],
-    *,
-    features: tuple[str, ...],
-    support_reason: str,
-) -> bool:
-    if "can_prepare" in payload:
-        return bool(payload.get("can_prepare"))
-    if "ensure" not in features:
-        return False
-    reason = support_reason.lower()
-    return (
-        "python playwright" in reason
-        or "a0-controlled local profile" in reason
-        or "chrome-a0" in reason
-        or "remote debugging" in reason
-    )
 
 
 def _normalize_available_host_browsers(value: Any) -> tuple[dict[str, Any], ...]:
@@ -1491,10 +1490,7 @@ def resolve_pending_file_op(
             _pending_file_ops,
             op_id,
             sid=sid,
-            error=(
-                "Legacy chunked file results are not supported. Upgrade the CLI so it "
-                "can negotiate transfer_protocol=1."
-            ),
+            error="Invalid file result. Chunked transfers require transfer_protocol=1.",
         )
     return _resolve_pending(_pending_file_ops, op_id, sid=sid, payload=payload)
 
@@ -1519,6 +1515,7 @@ def store_pending_exec_op(
     future: asyncio.Future[dict[str, Any]],
     loop: asyncio.AbstractEventLoop,
     context_id: str | None = None,
+    on_output: Callable[[str, bool], Awaitable[None]] | None = None,
 ) -> None:
     with _state_lock:
         _pending_exec_ops[op_id] = PendingExecOperation(
@@ -1526,12 +1523,21 @@ def store_pending_exec_op(
             loop=loop,
             future=future,
             context_id=context_id,
+            on_output=on_output,
         )
 
 
 def clear_pending_exec_op(op_id: str) -> None:
     with _state_lock:
         _pending_exec_ops.pop(op_id, None)
+
+
+def notify_pending_exec_output(op_id: str, *, sid: str, output: str, append: bool) -> None:
+    """Hand output streamed by the host to the operation that asked for it."""
+    with _state_lock:
+        pending = _pending_exec_ops.get(op_id)
+    if pending and pending.sid == sid and pending.on_output:
+        asyncio.run_coroutine_threadsafe(pending.on_output(output, append), pending.loop)
 
 
 def resolve_pending_exec_op(

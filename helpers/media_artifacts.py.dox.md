@@ -32,6 +32,7 @@
 
 ## Runtime Contracts
 
+- `max_bytes` limits decoded bytes. The pre-decode estimate subtracts trailing `=` padding so a payload exactly at the limit is accepted; strict validation and the post-decode size check still apply.
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem reads, filesystem writes, network calls.
@@ -54,6 +55,7 @@
 - Related tests observed by source search:
   - `tests/test_mcp_handler_multimodal.py`
   - `tests/test_media_artifacts.py`
+  - `tests/test_media_artifact_size_limits.py`
 
 ## Child DOX Index
 

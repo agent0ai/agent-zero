@@ -63,7 +63,7 @@
                   aria-label="Proxy server"
                   autocomplete="off"
                 />
-                <span class="browser-config-field-help">Optional. Routes the internal browser through this HTTP or SOCKS proxy.</span>
+                <span class="browser-config-field-help">Routes the internal browser through an HTTP or SOCKS proxy. Chromium supports credentials for HTTP proxies.</span>
               </label>
 
               <label class="browser-config-field">
@@ -238,19 +238,6 @@
             </span>
           </div>
 
-          <label
-            class="browser-config-field"
-            x-show="$store.browserConfig.config.runtime_backend === 'host_required'"
-          >
-            <span class="browser-config-field-label">Page content access</span>
-            <select x-model="$store.browserConfig.config.host_browser_privacy_policy">
-              <option value="enforce_local">Local models only</option>
-              <option value="warn">Warn when using cloud</option>
-              <option value="allow">Allow</option>
-            </select>
-            <span class="browser-config-field-help">Controls page text and screenshots from the host browser.</span>
-          </label>
-
           <div class="browser-config-note">
             <x-icon :class="{ spinning: $store.browserConfig.hostBrowserStatusLoading }" :name="$store.browserConfig.hostBrowserStatusLoading ? 'progress_activity' : 'captive_portal'"></x-icon>
             <span x-text="$store.browserConfig.browserRuntimeStatusLabel()"></span>
@@ -264,40 +251,7 @@
           </div>
 
           <label class="browser-config-field">
-            <span class="browser-config-field-label">Starting page</span>
-            <input
-              type="text"
-              x-model="$store.browserConfig.config.default_homepage"
-              placeholder="about:blank or https://example.com"
-              autocomplete="off"
-            />
-          </label>
-
-          <label class="browser-config-field">
-            <span class="browser-config-field-label">Browser tabs</span>
-            <select
-              x-model="$store.browserConfig.config.browser_tab_scope"
-              @change="$store.browserConfig.setBrowserTabScope($event.target.value)"
-            >
-              <option value="per_context">Separate per chat</option>
-              <option value="shared">Shared across chats</option>
-            </select>
-            <span
-              class="browser-config-field-help"
-              x-show="$store.browserConfig.config.browser_tab_scope !== 'shared'"
-            >
-              Each chat shows only its own tabs. Browser sign-ins are shared across chats.
-            </span>
-            <span
-              class="browser-config-field-help"
-              x-show="$store.browserConfig.config.browser_tab_scope === 'shared'"
-            >
-              The tab strip shows tabs from every active chat. Browser sign-ins are shared across chats.
-            </span>
-          </label>
-
-          <label class="browser-config-field">
-            <span class="browser-config-field-label">Maximum tabs per chat</span>
+            <span class="browser-config-field-label">Agent tab limit</span>
             <input
               type="number"
               min="1"
@@ -307,7 +261,21 @@
               @change="$store.browserConfig.normalizeMaxOpenTabs()"
             />
             <span class="browser-config-field-help">
-              New Browser tabs stop opening in a chat after this limit.
+              Maximum number of open tabs before the agent must reuse an existing tab.
+            </span>
+          </label>
+
+          <label class="browser-config-field">
+            <span class="browser-config-field-label">Evaluate timeout (seconds)</span>
+            <input
+              type="number"
+              min="0.1"
+              max="60"
+              step="0.1"
+              x-model.number="$store.browserConfig.config.evaluate_timeout_seconds"
+            />
+            <span class="browser-config-field-help">
+              JavaScript deadline, from 0.1 to 60 seconds. Recovery may reload the tab and lose unsaved page edits.
             </span>
           </label>
 
@@ -361,12 +329,49 @@
           </label>
         </div>
 
-        <div class="browser-config-card">
+        <div class="browser-config-card browser-config-management">
+          <div class="section-title">Annotations</div>
+          <label class="browser-config-management-row">
+            <span class="browser-config-switch-copy">
+              <span class="browser-config-field-label">Annotation screenshots</span>
+              <span class="browser-config-field-help">Include a page screenshot with each annotation. Images help explain visual changes and use more model context.</span>
+            </span>
+            <select class="browser-config-choice" x-model.boolean="config.annotation_screenshots" aria-label="Annotation screenshots">
+              <option value="false">Do not include</option>
+              <option value="true">Always include</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="browser-config-card browser-config-management">
           <div class="section-title">Extensions</div>
           <div class="section-description">
             Choose which installed Chrome extensions Browser loads.
           </div>
 
+          <div class="browser-config-extension-install">
+            <label class="browser-config-field">
+              <span class="browser-config-field-label">Chrome Web Store URL</span>
+              <input type="text" x-model="$store.browserConfig.extensionInstallUrl"
+                @keydown.enter.prevent="$store.browserConfig.installExtensionFromUrl()"
+                placeholder="https://chromewebstore.google.com/detail/..." autocomplete="off" />
+            </label>
+            <div class="browser-config-install-actions">
+              <button type="button" class="button" @click="$store.browserConfig.installExtensionFromUrl()"
+                :disabled="$store.browserConfig.extensionActionLoading"
+                :aria-busy="$store.browserConfig.extensionActionLoading.toString()">
+                <x-icon :class="{ spinning: $store.browserConfig.extensionActionLoading }"
+                  :name="$store.browserConfig.extensionActionLoading ? 'progress_activity' : 'download'"></x-icon>
+                <span x-text="$store.browserConfig.extensionActionLoading ? 'Installing…' : 'Install URL'">Install URL</span>
+              </button>
+              <button type="button" class="button" @click="$store.browserConfig.askAgentInstallExtension(context)">
+                <x-icon name="psychology_alt"></x-icon><span>Scan with A0</span>
+              </button>
+              <button type="button" class="button" @click="$store.browserConfig.createExtensionWithAgent(context)">
+                <x-icon name="add_circle"></x-icon><span>Create New Extension with A0</span>
+              </button>
+            </div>
+          </div>
           <div class="browser-config-warning">
             <x-icon name="warning"></x-icon>
             <span>
@@ -394,6 +399,7 @@
                     <input
                       type="checkbox"
                       :checked="$store.browserConfig.extensionEnabled(extension)"
+                      :aria-label="'Enable ' + (extension.name || 'extension')"
                       :disabled="$store.browserConfig.extensionDeleteLoadingPath === extension.path"
                       @change="$store.browserConfig.setExtensionEnabled(extension, $event.target.checked)"
                     />
@@ -415,14 +421,6 @@
                 </span>
               </div>
             </template>
-            <div class="browser-config-note browser-config-success" x-show="$store.browserConfig.extensionsMessage">
-              <x-icon name="check_circle"></x-icon>
-              <span x-text="$store.browserConfig.extensionsMessage"></span>
-            </div>
-            <div class="browser-config-note" x-show="$store.browserConfig.extensionsError">
-              <x-icon name="error"></x-icon>
-              <span x-text="$store.browserConfig.extensionsError"></span>
-            </div>
           </div>
 
           <div class="browser-config-pill-row">
@@ -450,6 +448,44 @@
       padding: 16px;
       border: 1px solid var(--color-border);
       border-radius: 8px;
+    }
+
+    .browser-config-management { gap: 0; }
+    .browser-config-management > .section-title { margin-bottom: 8px; }
+    .browser-config-management > .section-description { margin-bottom: 6px; }
+    .browser-config-management-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 14px 0;
+    }
+    .browser-config-management-row + .browser-config-management-row {
+      border-top: 1px solid var(--color-border);
+    }
+    .browser-config-management-row:last-child { padding-bottom: 0; }
+    .browser-config-management-row > .button { flex-shrink: 0; }
+    .browser-config-management-row > .browser-config-switch-copy { flex: 1; min-width: 0; }
+    .browser-config-choice {
+      flex-shrink: 0;
+      width: 190px;
+      max-width: 100%;
+      min-height: 36px;
+      padding: 7px 10px;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      background: var(--color-input);
+      color: var(--color-text);
+      font: inherit;
+      font-size: 0.84rem;
+    }
+    .browser-config-install-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .browser-config-install-actions .button { display: inline-flex; align-items: center; gap: 6px; }
+    .browser-config-management-row button:focus-visible,
+    .browser-config-choice:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    @media (max-width: 540px) {
+      .browser-config-management-row { flex-wrap: wrap; gap: 10px; }
+      .browser-config-management-row > .browser-config-switch-copy { flex-basis: 100%; }
     }
 
     .browser-config-field {

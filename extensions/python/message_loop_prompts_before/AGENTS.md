@@ -12,6 +12,7 @@
 
 - Preserve history consistency before prompts are assembled.
 - Avoid blocking indefinitely on background organization tasks.
+- A finished background compression describes older history: drain it, then re-check. Only synchronous passes decide that compression stalled.
 
 ## Work Guidance
 

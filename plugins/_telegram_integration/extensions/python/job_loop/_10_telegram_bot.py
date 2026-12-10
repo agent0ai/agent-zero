@@ -4,28 +4,34 @@ from typing import Any
 from helpers.extension import Extension
 from helpers.errors import format_error
 from helpers.print_style import PrintStyle
-from helpers import plugins
-from plugins._telegram_integration.helpers.dependencies import ensure_dependencies, has_aiogram
-
-
-PLUGIN_NAME: str = "_telegram_integration"
+from helpers.notification import NotificationManager, NotificationPriority, NotificationType
+from plugins._telegram_integration.helpers.sandbox import worker
+from plugins._telegram_integration.helpers import scopes
 
 
 class TelegramBotManager(Extension):
 
     async def execute(self, **kwargs: Any) -> None:
-        config = plugins.get_plugin_config(PLUGIN_NAME) or {}
-        bots_cfg = config.get("bots", [])
-        enabled_names = {
-            b["name"] for b in bots_cfg if b.get("enabled") and b.get("name") and b.get("token")
-        }
-
-        # Avoid installing aiogram on idle ticks when Telegram is not configured.
-        if not enabled_names and not has_aiogram():
-            return
-
-        if enabled_names:
-            ensure_dependencies()
+        try:
+            from plugins._telegram_integration.helpers.migration import prepare_upgrade
+            prepare_upgrade()
+            configured, conflicts = scopes.available_bots()
+        except Exception:
+            configured, conflicts = {}, ["Unreadable Telegram configuration"]
+        if conflicts:
+            NotificationManager.send_notification(
+                type=NotificationType.ERROR,
+                priority=NotificationPriority.HIGH,
+                title="Telegram settings need review",
+                message=(
+                    "Conflicting or unreadable Telegram settings were found. Each configured scope "
+                    "needs a separate bot token from @BotFather. Affected bots are paused; "
+                    "existing settings are retained. Review the saved configurations and the "
+                    "upgrade backup under usr/plugins/_telegram_integration/backups/config-scopes-v1."
+                ),
+                id="telegram-scope-conflicts",
+            )
+        enabled_names = set(configured)
 
         from plugins._telegram_integration.helpers.bot_manager import (
             get_all_bots,
@@ -44,7 +50,8 @@ class TelegramBotManager(Extension):
             cleanup_old_attachments,
         )
 
-        cleanup_old_attachments()
+        if configured:
+            cleanup_old_attachments({key: bot.config for key, bot in configured.items()})
 
         running = get_all_bots()
 
@@ -54,18 +61,25 @@ class TelegramBotManager(Extension):
                 await stop_bot(name)
 
         # Start new bots
-        for bot_cfg in bots_cfg:
-            name = bot_cfg.get("name", "")
-            if not name or not bot_cfg.get("enabled") or not bot_cfg.get("token"):
-                continue
+        for name, scoped_bot in configured.items():
+            bot_cfg = scoped_bot.config
             if name in running:
                 inst = running[name]
                 current_mode = bot_cfg.get("mode", "polling")
                 running_mode = "webhook" if inst.webhook_active else "polling"
                 current_group_mode = bot_cfg.get("group_mode", "mention")
-                if current_mode == running_mode and current_group_mode == inst.group_mode:
+                same_connection = (
+                    bot_cfg["token"] == inst.bot.token
+                    and (current_mode != "webhook" or (
+                        bot_cfg.get("webhook_url", "").rstrip("/") == inst.webhook_url
+                        and bot_cfg.get("webhook_secret", "") == inst.webhook_secret
+                    ))
+                )
+                if current_mode == running_mode and current_group_mode == inst.group_mode and same_connection:
                     # Same mode and still alive → skip
-                    if (inst.task and not inst.task.done()) or inst.webhook_active:
+                    if worker.ready and inst.generation == worker.generation and (
+                        (inst.task and not inst.task.done()) or inst.webhook_active
+                    ):
                         continue
                 # Mode changed or instance died — stop and recreate
                 await stop_bot(name)
@@ -112,19 +126,73 @@ class TelegramBotManager(Extension):
                     f"Telegram ({name}): failed to start: {format_error(e)}"
                 )
 
-# Wrapper functions for aiogram handlers
+# Authorization for events forwarded by the Telegram worker
 
-def _get_current_bot_cfg(bot_name: str) -> dict:
-    """Fetch the latest bot config by name, so handlers always use fresh settings."""
-    config = plugins.get_plugin_config(PLUGIN_NAME) or {}
-    for b in config.get("bots", []):
-        if b.get("name") == bot_name:
-            return b
-    return {}
+def _get_current_bot_cfg(bot_name: str, event, captured: dict) -> dict:
+    from plugins._telegram_integration.helpers import handler
+    bots, _ = scopes.available_bots()
+    bot = bots.get(bot_name)
+    if not bot:
+        return {}
+    mode = bot.config.get("mode", "polling")
+    if bot.config["token"] != captured.get("token") or mode != captured.get("mode", "polling"):
+        return {}
+    if mode == "webhook" and (
+        bot.config.get("webhook_url", "").rstrip("/") != captured.get("webhook_url", "").rstrip("/")
+        or bot.config.get("webhook_secret", "") != captured.get("webhook_secret", "")
+    ):
+        return {}
+    user = event.from_user
+    message = getattr(event, "message", None) or event
+    if not user or not getattr(message, "chat", None):
+        return {}
+    context = handler.get_bound_context(bot_name, user.id, message.chat.id)
+    if context:
+        project = handler.projects.get_context_project_name(context) or ""
+        profile = context.config.profile
+    else:
+        project, profile = scopes.initial_scope(bot, user.id)
+    config = scopes.resolve(bot, project, profile)
+    if not config or not handler._is_allowed(config, user.id, user.username):
+        return {}
+    if config.get("group_mode") == "off" and message.chat.type != "private":
+        return {}
+    return {**config, "_initial_scope": (project, profile)}
 
 
 def _make_handler(handler_fn):
     """Create a wrapper that resolves fresh bot config on every call."""
     async def _wrapped(event, bot_name: str, bot_cfg: dict):
-        await handler_fn(event, bot_name, _get_current_bot_cfg(bot_name) or bot_cfg)
+        try:
+            current = _get_current_bot_cfg(bot_name, event, bot_cfg)
+        except Exception:
+            PrintStyle.error("Telegram: could not resolve current access rules; update rejected")
+            return
+        if current:
+            message = getattr(event, "message", None) or event
+            # A live policy change can narrow the guest's filter before it restarts.
+            if (
+                current.get("group_mode", "mention") == "mention"
+                and bot_cfg.get("group_mode", "mention") == "all"
+                and message.chat.type != "private"
+                and getattr(handler_fn, "__name__", "") == "handle_message"
+                and not (message.text or message.caption or "").startswith("/")
+                and not _mentions_bot(message, bot_name)
+            ):
+                return
+            await handler_fn(event, bot_name, current)
     return _wrapped
+
+
+def _mentions_bot(message, bot_name: str) -> bool:
+    from plugins._telegram_integration.helpers.bot_manager import get_bot
+
+    instance = get_bot(bot_name)
+    info = instance.bot_info if instance else None
+    if not info:
+        return False
+    reply = message.reply_to_message
+    if reply and reply.from_user and reply.from_user.id == info.id:
+        return True
+    text = message.text or message.caption or ""
+    return bool(info.username and f"@{info.username.lower()}" in text.lower())
