@@ -1,5 +1,7 @@
+import contextlib
 import os
 import re
+import tempfile
 import threading
 from typing import Any
 
@@ -25,26 +27,43 @@ def get_dotenv_value(key: str, default: Any = None):
     # load_dotenv()       
     return os.getenv(key, default)
 
+def _replace_file(path: str, text: str):
+    """Swap in the whole new file, so a crash mid-write cannot leave it cut short."""
+    fd, tmp_path = tempfile.mkstemp(prefix=".env.", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        # Keep the owner and mode, so a host user can still edit a bind-mounted file.
+        info = os.stat(path)
+        os.chmod(tmp_path, info.st_mode & 0o7777)
+        with contextlib.suppress(PermissionError):
+            os.chown(tmp_path, info.st_uid, info.st_gid)
+        os.replace(tmp_path, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp_path)
+        raise
+
+
 def save_dotenv_value(key: str, value: str, reload_env: bool = True):
     if value is None:
         value = ""
-    dotenv_path = get_dotenv_file_path()
+    # A symlinked usr/.env is updated at its target, and stays a link.
+    dotenv_path = os.path.realpath(get_dotenv_file_path())
     with _write_lock:
-        if not os.path.isfile(dotenv_path):
-            with open(dotenv_path, "w", encoding="utf-8") as f:
-                f.write("")
-        with open(dotenv_path, "r+", encoding="utf-8") as f:
+        open(dotenv_path, "a", encoding="utf-8").close()
+        with open(dotenv_path, encoding="utf-8") as f:
             lines = f.readlines()
-            found = False
-            for i, line in enumerate(lines):
-                if re.match(rf"^\s*{key}\s*=", line):
-                    lines[i] = f"{key}={value}\n"
-                    found = True
-            if not found:
-                lines.append(f"\n{key}={value}\n")
-            f.seek(0)
-            f.writelines(lines)
-            f.truncate()
+        found = False
+        for i, line in enumerate(lines):
+            if re.match(rf"^\s*{key}\s*=", line):
+                lines[i] = f"{key}={value}\n"
+                found = True
+        if not found:
+            lines.append(f"\n{key}={value}\n")
+        _replace_file(dotenv_path, "".join(lines))
     # Import here because the secrets manager also reads dotenv configuration.
     from helpers.secrets import SecretsManager
     SecretsManager._invalidate_all_caches()
