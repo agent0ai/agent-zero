@@ -38,6 +38,7 @@
 - `chats.resetChat(ctxid)` resets backend history and clears that context's model setup gate after success; log-GUID synchronization replaces the transcript and message cache in all observing tabs.
 - Bottom version information shows its commit timestamp in UTC without a timezone suffix and remains on one line.
 - Avoid text or controls overflowing fixed sidebar widths.
+- The sidebar closes when the viewport crosses into the 768px mobile layout, not on every resize: mobile keyboards resize the viewport while the user opens it.
 - Instance-level interface visibility preferences own independent mobile and desktop states for the chat-top controls and right canvas rail; mobile uses the shared 768px breakpoint.
 - Process-detail preference changes must use the message renderer's async expansion hooks and honor an explicit chat-history render target so staged pages are ready before an atomic swap.
 - The utility-message preference controls both individual utility steps and utility-only process-group chrome so hidden utility runs cannot leave empty headers in the transcript.
