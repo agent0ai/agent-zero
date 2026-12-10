@@ -39,6 +39,7 @@
 ## Key Concepts
 
 - Zip extraction rejects absolute paths, backslash paths, path traversal, and symlink entries before extraction.
+- `namespace`, `project_name`, and `agent_profile` each name one folder: `import_skills` validates the namespace and `resolve_skills_destination_root` the scope names with `files.validate_dir_name` before anything is extracted, created, replaced, or previewed. The WebUI's namespace sanitizing is a convenience, not the boundary.
 - `dry_run` never touches destinations, not even to create folders: `_resolve_conflict` only decides.
 - A real import copies each skill into a hidden sibling first, then replaces the destination; a failed copy leaves the existing skill intact and removes the staging folder. Skill discovery ignores hidden folders.
 - Important called helpers/classes observed in the source: `dataclass`, `strip`, `plugins.is_dir`, `Path`, `base_tmp.mkdir`, `time.strftime`, `target.mkdir`, `_candidate_skill_roots`, `Path.expanduser`, `resolve_skills_destination_root`, `tempfile.TemporaryDirectory`, `build_import_plan`, `ImportResult`, `child.resolve.relative_to`, `direct.is_dir`, `discover_skill_md_files`, `plugins.iterdir`, `files.get_abs_path`, `zipfile.ZipFile`, `archive.extractall`, `shutil.rmtree`.
@@ -53,7 +54,7 @@
 ## Verification
 
 - Run targeted tests for changed helper behavior; run security regressions for auth, filesystem, WebSocket, tunnel, upload, or secret-handling helpers.
-- No direct test reference was found by name search; choose the nearest behavioral test or perform a focused smoke check.
+- Run `pytest tests/test_skills_import_paths.py tests/test_skills_scan.py`. Import tests must keep project folders under `tmp_path` (see the autouse fixture), because `helpers.projects` is imported at call time and would otherwise resolve into the real `usr/`.
 
 ## Child DOX Index
 

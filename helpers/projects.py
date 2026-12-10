@@ -91,14 +91,7 @@ def get_project_meta(name: str, *sub_dirs: str):
 
 
 def validate_project_name(name: str | None) -> str:
-    candidate = str(name or "").strip()
-    if (
-        not candidate
-        or candidate in {".", ".."}
-        or os.path.basename(candidate) != candidate
-    ):
-        raise ValueError("Invalid project name")
-    return candidate
+    return files.validate_dir_name(name, "project name")
 
 
 def delete_project(name: str):

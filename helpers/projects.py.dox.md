@@ -20,7 +20,7 @@
 - `get_projects_parent_folder()`
 - `get_project_folder(name: str)`
 - `get_project_meta(name: str, *sub_dirs)`
-- `validate_project_name(name: str | None) -> str`
+- `validate_project_name(name: str | None) -> str`: `files.validate_dir_name` with the "project name" label.
 - `delete_project(name: str)`
 - `create_project(name: str, data: BasicProjectData)`
 - `clone_git_project(name: str, git_url: str, git_token: str, data: BasicProjectData)`: Clone a git repository as a new A0 project. Token is used only for cloning via http header.

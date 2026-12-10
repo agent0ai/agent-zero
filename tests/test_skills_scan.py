@@ -12,6 +12,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from helpers.files import validate_dir_name  # noqa: E402
+
 
 def _load_skills_import_module(tmp_path):
     module_name = "test_skills_import_module"
@@ -24,6 +26,7 @@ def _load_skills_import_module(tmp_path):
 
     files = types.ModuleType("helpers.files")
     files.get_abs_path = lambda *parts: str(tmp_path.joinpath(*parts))
+    files.validate_dir_name = validate_dir_name
 
     skills = types.ModuleType("helpers.skills")
     skills.discover_skill_md_files = lambda root: sorted(Path(root).rglob("SKILL.md"))

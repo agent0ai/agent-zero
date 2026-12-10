@@ -224,6 +224,11 @@ def resolve_skills_destination_root(
     project_name: Optional[str],
     agent_profile: Optional[str],
 ) -> Path:
+    # Both name one folder under the skills roots; a path here would write outside them.
+    if project_name:
+        project_name = files.validate_dir_name(project_name, "project name")
+    if agent_profile:
+        agent_profile = files.validate_dir_name(agent_profile, "agent profile")
     if project_name and agent_profile:
         return get_project_agent_profile_skills_folder(project_name, agent_profile)
     if project_name:
@@ -256,6 +261,7 @@ def import_skills(
     if not src.exists():
         raise FileNotFoundError(f"Source not found: {src}")
 
+    ns = files.validate_dir_name((namespace or _derive_namespace(src)).strip() or "import", "namespace")
     dest_root = resolve_skills_destination_root(project_name, agent_profile)
 
     extracted_root: Optional[Path] = None
@@ -267,10 +273,6 @@ def import_skills(
         source_dir = src
     else:
         raise ValueError("Source must be a directory or a .zip file")
-
-    ns = (namespace or _derive_namespace(src)).strip()
-    if not ns:
-        ns = "import"
 
     plan, root_used = build_import_plan(source_dir, dest_root, namespace=ns)
     imported: List[Path] = []

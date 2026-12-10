@@ -718,6 +718,14 @@ def move_file(relative_path: str, new_path: str):
             pass
 
 
+def validate_dir_name(name: str | None, label: str = "name") -> str:
+    """Return the stripped name if it is one folder name, never a path such as `..` or `a/b`."""
+    candidate = str(name or "").strip()
+    if not candidate or candidate in {".", ".."} or os.path.basename(candidate) != candidate:
+        raise ValueError(f"Invalid {label}")
+    return candidate
+
+
 def safe_file_name(filename: str) -> str:
     # Replace unsafe characters with underscore, but keep unicode letters and digits
     # so that distinct names (e.g. non-latin prompt names) stay distinct.
