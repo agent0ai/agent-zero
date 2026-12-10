@@ -583,6 +583,9 @@ class MCPTool(Tool):
                 font_color="#1B4F72", padding=True, background_color="white", bold=True
             ).print(f"{self.agent.agent_name}: Using tool '{self.name}'")
         )
+        # MCPConfig.get_tool builds the tool without arguments; adopt this copy,
+        # taken before tool_execute_before hooks unmask secrets.
+        self.args = kwargs
         self.log = self.get_log_object()
 
         for key, value in self.args.items():
