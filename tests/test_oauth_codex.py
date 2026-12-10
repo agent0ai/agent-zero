@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from plugins._oauth.helpers import codex
 from plugins._oauth.helpers import routes
 from plugins._oauth.helpers.providers import codex as codex_provider
+from plugins._oauth.helpers.providers.base import DUMMY_API_KEY
 from plugins._oauth.extensions.python._functions.models.get_api_key.end import (
     _20_oauth_account_dummy_key as oauth_dummy_key,
 )
@@ -112,7 +113,7 @@ def test_chat_messages_to_response_body_uses_current_codex_default_model():
     assert body["model"] == "gpt-5.5"
 
 
-def test_codex_provider_metadata_uses_upstream_models_only_by_default(monkeypatch):
+def test_codex_provider_metadata_recommends_main_and_utility_without_restricting_catalog(monkeypatch):
     monkeypatch.setattr(
         codex_provider,
         "_codex_config",
@@ -125,8 +126,28 @@ def test_codex_provider_metadata_uses_upstream_models_only_by_default(monkeypatc
 
     metadata = codex_provider.CodexOAuthProvider().metadata()
 
-    assert metadata.default_model == "gpt-5.5"
-    assert metadata.default_models == []
+    assert metadata.default_model == "gpt-6.1-terra"
+    assert metadata.default_models == ["gpt-6.1-terra", "gpt-6-luna"]
+
+    monkeypatch.setattr(codex, "fetch_models", lambda: ["another-account-model"])
+    assert codex_provider.CodexOAuthProvider().models() == ["another-account-model"]
+
+
+def test_codex_provider_metadata_preserves_configured_model_order(monkeypatch):
+    monkeypatch.setattr(
+        codex_provider,
+        "_codex_config",
+        lambda: {
+            "models": ["custom-main", "custom-utility"],
+            "proxy_base_path": "/oauth/codex",
+            "callback_path": "/auth/callback",
+        },
+    )
+
+    metadata = codex_provider.CodexOAuthProvider().metadata()
+
+    assert metadata.default_model == "custom-main"
+    assert metadata.default_models == ["custom-main", "custom-utility"]
 
 
 def test_codex_fetch_models_omits_fake_client_version(monkeypatch):
@@ -1102,20 +1123,30 @@ def test_load_auth_serializes_refresh_across_processes(tmp_path):
     release_refresh = context.Event()
     calls = context.Queue()
     results = context.Queue()
+    first_ready = context.Event()
+    second_ready = context.Event()
     process_args = (str(auth_path), refresh_started, release_refresh, calls, results)
-    first = context.Process(target=_load_auth_in_process, args=process_args)
-    second = context.Process(target=_load_auth_in_process, args=process_args)
+    first = context.Process(target=_load_auth_in_process, args=(*process_args, first_ready))
+    second = context.Process(target=_load_auth_in_process, args=(*process_args, second_ready))
 
     first.start()
-    assert refresh_started.wait(timeout=2)
-    assert calls.get(timeout=2) == "refresh-0"
-    second.start()
-    with pytest.raises(queue.Empty):
-        calls.get(timeout=0.2)
-
-    release_refresh.set()
-    first.join(timeout=3)
-    second.join(timeout=3)
+    try:
+        # Child imports can be cold; measure contention only after both processes are ready.
+        assert first_ready.wait(timeout=20)
+        assert refresh_started.wait(timeout=2)
+        assert calls.get(timeout=2) == "refresh-0"
+        second.start()
+        assert second_ready.wait(timeout=20)
+        with pytest.raises(queue.Empty):
+            calls.get(timeout=0.2)
+    finally:
+        release_refresh.set()
+        for child in (first, second):
+            if child.pid is not None:
+                child.join(timeout=5)
+                if child.is_alive():
+                    child.terminate()
+                    child.join(timeout=5)
 
     assert first.exitcode == 0
     assert second.exitcode == 0
@@ -1194,17 +1225,18 @@ def _rotated_tokens() -> dict[str, str]:
     }
 
 
-def _load_auth_in_process(auth_path: str, refresh_started, release_refresh, calls, results) -> None:
+def _load_auth_in_process(auth_path: str, refresh_started, release_refresh, calls, results, ready) -> None:
     codex.resolve_auth_write_path = lambda: Path(auth_path)
     codex._auth_lock_path = lambda _path: Path(auth_path).parent / ".auth.lock"
 
     def refresh_tokens(refresh_token: str) -> dict[str, str]:
         calls.put(refresh_token)
         refresh_started.set()
-        assert release_refresh.wait(timeout=5)
+        assert release_refresh.wait(timeout=30)
         return _rotated_tokens()
 
     codex.refresh_tokens = refresh_tokens
+    ready.set()
     results.put(codex.load_auth().refresh_token)
 
 
@@ -1235,15 +1267,35 @@ def test_codex_provider_reports_dummy_api_key_when_connected(monkeypatch):
 
     oauth_dummy_key.OAuthAccountDummyKey(agent=None).execute(data=data)
 
-    assert data["result"] == "oauth"
+    assert data["result"] == DUMMY_API_KEY
 
 
-def test_codex_provider_preserves_configured_api_key():
-    data = {"args": ("codex_oauth",), "kwargs": {}, "result": "configured"}
+def test_codex_model_key_lookup_uses_local_auth_without_fetching_usage(tmp_path, monkeypatch):
+    path = tmp_path / "auth.json"
+    monkeypatch.setattr(codex, "resolve_auth_write_path", lambda: path)
+    monkeypatch.setattr(codex, "fetch_usage", lambda: pytest.fail("model key lookup fetched usage"))
+    monkeypatch.setattr(codex, "refresh_tokens", lambda _: pytest.fail("model key lookup refreshed credentials"))
+    hook = oauth_dummy_key.OAuthAccountDummyKey(agent=None)
+    data = {"args": ("codex_oauth",), "kwargs": {}, "result": "original"}
+
+    hook.execute(data=data)
+    assert data["result"] == "original"
+
+    path.write_text(json.dumps({
+        "tokens": {"access_token": "access", "refresh_token": "refresh", "account_id": "account"},
+        "last_refresh": "2000-01-01T00:00:00Z",
+    }), encoding="utf-8")
+    hook.execute(data=data)
+    assert data["result"] == DUMMY_API_KEY
+
+
+def test_codex_provider_replaces_legacy_stored_key_when_connected(monkeypatch):
+    monkeypatch.setattr(oauth_dummy_key, "oauth_provider_is_connected", lambda _provider_id: True)
+    data = {"args": ("codex_oauth",), "kwargs": {}, "result": "legacy-stored-key"}
 
     oauth_dummy_key.OAuthAccountDummyKey(agent=None).execute(data=data)
 
-    assert data["result"] == "configured"
+    assert data["result"] == DUMMY_API_KEY
 
 
 @pytest.mark.parametrize('mode,options,expected', [

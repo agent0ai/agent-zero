@@ -259,6 +259,7 @@ async def _spawn_posix_pty(cmd, cwd, env, echo):
     import pty, asyncio, os, termios
 
     master, slave = pty.openpty()
+    termios.tcsetwinsize(slave, (25, 80))  # match winpty; a 0x0 pty makes spinner CLIs loop
     os.set_blocking(master, False)
 
     # ── Disable ECHO on the slave side if requested ──

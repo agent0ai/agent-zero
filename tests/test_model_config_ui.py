@@ -128,8 +128,11 @@ def test_preset_editor_nests_one_conditional_vision_selector_in_main() -> None:
     assert "When disabled, vision_load uses this model's native vision." in model_field
     assert "When enabled, vision_load uses the preset's Vision Model" not in model_field
     assert 'x-model="visionModel.override_main"' in model_field
-    assert '<div class="advanced-section" x-data="{ advOpen: false }">' in model_field
+    assert '<div class="advanced-section" x-data="{ advOpen: false }"' in model_field
     assert advanced_start < vision_advanced_start
+    advanced_section = model_field[advanced_start:vision_advanced_start]
+    assert 'x-show="modelType !== \'vision\' || model.provider"' in advanced_section
+    assert "'Vision Advanced Settings'" in advanced_section
     assert model_field.count('<div class="field-title">Timeout (seconds)</div>') == 1
     assert model_field.count('<div class="field-title">Max tokens</div>') == 1
     assert 'x-model.number="model.timeout"' in vision_advanced

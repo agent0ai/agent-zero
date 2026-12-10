@@ -24,6 +24,7 @@
 - Independent calls should share one batch even when they use different tools; split only for dependencies, ordering, shared mutable state, or parent-context state/tool-availability changes.
 - `document_query` is intentionally excluded from wrapped calls because it is too heavy for parallel workers and must be called sequentially.
 - `response` is excluded because a wrapped response cannot end the parent message loop; final responses must be top-level calls.
+- `skills_tool` load and callables from skills not yet loaded are excluded because a worker cannot change the parent chat's loaded skills.
 - `action="start"` starts calls and optionally waits according to `wait`.
 - `action="await"` waits for requested job IDs until completion or `timeout`; timeout returns running job handles without canceling them.
 - `action="collect"` returns completed job results without waiting.
@@ -39,7 +40,8 @@
 - `tool_calls`, `calls`, and `items` are accepted aliases for the wrapped call list; a valid JSON string encoding of the list is tolerated for provider/model recovery.
 - Wrapped call items can use the same `tool_name`/`tool_args` shape as top-level agent replies; extra planning fields are ignored by normalization.
 - `job_ids` can be supplied as a string or list when awaiting, collecting, or canceling existing jobs.
-- The response is compact JSON intended for the model to read and continue with.
+- The response is compact JSON intended for the model to read and continue with. History stores it as an object, not as JSON text, so job results are escaped once when history is rendered; plain error replies stay strings.
+- Images a wrapped tool returned follow the wrapper result as their own messages, in job order.
 - Visible child rows are emitted by `helpers/parallel_tools.py` before each background job starts.
 
 ## Work Guidance

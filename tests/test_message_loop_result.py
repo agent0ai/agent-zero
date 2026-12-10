@@ -2,8 +2,11 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from helpers.llm_result import LLMResult
+from helpers.log import Log
 
 from extensions.python.message_loop_result import _20_empty_response as empty_response
+from extensions.python.message_loop_result._05_truncated_response import TruncatedResponse
 from extensions.python.message_loop_result._20_empty_response import EmptyResponse
 from extensions.python.message_loop_result._30_repeat_response import RepeatResponse
 from extensions.python._functions.agent.Agent.hist_add_warning.end import (
@@ -37,8 +40,11 @@ class FakeAgent:
             "fw.msg_empty_response.md": "empty",
             "fw.msg_repeat.md": "repeat",
             "fw.msg_repeat_response.md": "Repeated response detected. Retrying.",
+            "fw.msg_misformat_response.md": "Plain-text response detected. Kept as thoughts. Retrying.",
             "fw.msg_reasoning_only.md": "reasoning only",
             "fw.msg_reasoning_only_response.md": "Reasoning-only response detected. Retrying.",
+            "fw.msg_output_limit.md": "output limit",
+            "fw.msg_output_limit_response.md": f"truncated ({kwargs.get('finish_reason')})",
         }[name]
 
     def hist_add_ai_response(self, response, **kwargs):
@@ -53,10 +59,13 @@ class FakeAgent:
         return SimpleNamespace(id="warning")
 
 
-def _run(agent):
+def _run(agent, **llm_result):
     result_data = {
-        "llm_result": SimpleNamespace(response=agent.response, reasoning=agent.reasoning)
+        "llm_result": SimpleNamespace(
+            response=agent.response, reasoning=agent.reasoning, **llm_result
+        )
     }
+    TruncatedResponse(agent).execute(result_data)
     EmptyResponse(agent).execute(result_data)
     RepeatResponse(agent).execute(result_data)
     return result_data
@@ -68,7 +77,7 @@ def test_empty_result_skips_default_processing():
     assert _run(agent)["skip_default_processing"] is True
     assert agent.history == []
     assert agent.warnings == []
-    assert agent.logs == [{"type": "warning", "content": "A0: empty"}]
+    assert agent.logs == [{"type": "warning", "content": "empty"}]
 
 
 def test_empty_result_counts_toward_unusable_response_limit(monkeypatch):
@@ -115,7 +124,7 @@ def test_repeat_skips_default_processing():
     assert agent.logs == [
         {
             "type": "warning",
-            "content": "A0: Repeated response detected. Retrying.",
+            "content": "Repeated response detected. Retrying.",
             "id": "warning",
         }
     ]
@@ -129,20 +138,74 @@ def test_repeat_ignores_reasoning():
     assert agent.warnings == ["repeat"]
 
 
-def test_reasoning_only_retries_with_agent_warning():
+@pytest.mark.parametrize("truncated", [False, True])
+def test_reasoning_only_retries_with_util_notice_and_preserves_thoughts(truncated):
     agent = FakeAgent("", reasoning="thinking", last_response="previous")
+    item = Log().log(type="agent", id="generation", reasoning="thinking")
+    agent.loop_data.params_temporary["log_item_generating"] = item
 
-    result = _run(agent)
+    result = _run(agent, truncated=truncated)
 
     assert result["skip_default_processing"] is True
     assert agent.warnings == ["reasoning only"]
+    assert agent.history == ['{"thoughts":["thinking"]}']
     assert agent.logs == [
         {
-            "type": "warning",
-            "content": "A0: Reasoning-only response detected. Retrying.",
+            "type": "util",
+            "content": "Reasoning-only response detected. Retrying.",
             "id": "warning",
         }
     ]
+    assert item.type == "agent"
+    assert item.kvps["thoughts"] == ["thinking"]
+    assert item.kvps["reasoning"] == "thinking"
+    assert item.content == "thinking"
+    assert result["llm_result"].response == ""
+    assert result["llm_result"].reasoning == "thinking"
+
+
+@pytest.mark.parametrize("item", [
+    {"type": "function_call", "name": "lookup", "call_id": "call_1", "arguments": "{}"},
+    {"type": "web_search_call", "id": "search_1"},
+])
+def test_reasoning_with_native_action_is_not_retried(item):
+    agent = FakeAgent("", reasoning="thinking")
+    result = LLMResult.from_response({"output": [item]})
+    result.response = ""
+    result.reasoning = "thinking"
+    data = {"llm_result": result}
+
+    EmptyResponse(agent).execute(data)
+
+    assert not data.get("skip_default_processing")
+    assert not agent.history and not agent.warnings and not agent.logs
+
+
+@pytest.mark.parametrize("mode", ["chat_completions", "responses"])
+@pytest.mark.parametrize("text, thoughts", [
+    ("I am checking another source.", ["I am checking another source."]),
+    ('{"thoughts":["Checking"]}', ["Checking"]),
+    ('{"status":"working"}', ['{"status":"working"}']),
+])
+def test_prose_retries_with_util_notice_without_context_doctor(mode, text, thoughts):
+    agent = FakeAgent(text)
+    item = Log().log(type="agent", id="generation")
+    agent.loop_data.params_temporary["log_item_generating"] = item
+
+    data = _run(agent, mode=mode)
+
+    assert data["skip_default_processing"] is True
+    assert agent.history == [text]
+    assert agent.warnings == ["misformatted"]
+    assert agent.logs == [
+        {
+            "type": "util",
+            "content": "Plain-text response detected. Kept as thoughts. Retrying.",
+            "id": "warning",
+        }
+    ]
+    assert item.type == "agent" and item.kvps["thoughts"] == thoughts
+    assert "log_item_response" not in agent.loop_data.params_temporary
 
 
 @pytest.mark.parametrize("old_text,new_text,old_query,new_query,old_batch,new_batch,repeated", [
@@ -224,3 +287,67 @@ def test_chat_repeat_includes_public_planning_fields(field, change):
     agent = FakeAgent(json.dumps(current), last_response=json.dumps(previous))
 
     assert bool(_run(agent).get("skip_default_processing")) is (change == "same")
+
+
+def test_truncated_result_warns_about_output_limit_instead_of_misformat():
+    agent = FakeAgent('{"thoughts":["planning"],"tool_name":"response","tool_args":{"text":"cut')
+
+    result = _run(agent, finish_reason="length", truncated=True, function_calls=[])
+
+    assert result["skip_default_processing"] is True
+    assert agent.history == []
+    assert agent.warnings == ["output limit"]
+    assert agent.logs == [
+        {"type": "warning", "content": "truncated (length)", "id": "warning"}
+    ]
+
+
+def test_truncated_result_with_complete_tool_request_is_processed_normally():
+    agent = FakeAgent('{"tool_name":"response","tool_args":{"text":"done"}}')
+
+    result = _run(agent, finish_reason="length", truncated=True, function_calls=[])
+
+    assert "skip_default_processing" not in result
+    assert agent.warnings == []
+
+
+@pytest.mark.parametrize("arguments,complete", [
+    ('{"text":"done"}', True),
+    ({"text": "done"}, True),
+    ('{}', True),
+    ('{"text":"cut', False),
+    ('', False),
+    ('[]', False),
+    (None, False),
+])
+def test_truncated_native_call_requires_complete_arguments(arguments, complete):
+    result = LLMResult.from_chat(
+        response="", finish_reason="length", output_items=[
+            {"type": "function_call", "name": "response", "call_id": "call_cut",
+             "arguments": arguments},
+        ],
+    )
+    agent = FakeAgent(result.response)
+    data = {"llm_result": result}
+
+    TruncatedResponse(agent).execute(data)
+
+    assert bool(data.get("skip_default_processing")) is not complete
+    assert agent.warnings == ([] if complete else ["output limit"])
+    assert agent.history == []
+
+
+def test_truncated_batch_retries_if_any_native_call_is_incomplete():
+    result = LLMResult.from_chat(
+        response="", finish_reason="length", output_items=[
+            {"type": "function_call", "name": "response", "arguments": arguments}
+            for arguments in ('{"text":"done"}', '{"text":"cut')
+        ],
+    )
+    agent = FakeAgent(result.response)
+    data = {"llm_result": result}
+
+    TruncatedResponse(agent).execute(data)
+
+    assert data["skip_default_processing"] is True
+    assert agent.warnings == ["output limit"]

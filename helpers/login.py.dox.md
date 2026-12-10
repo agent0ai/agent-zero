@@ -16,6 +16,8 @@
 
 ## Runtime Contracts
 
+- An empty `AUTH_LOGIN` (cleared in settings) turns sign-in off. A missing `AUTH_LOGIN` line beside a stored `AUTH_PASSWORD` means the line was lost: sign-in stays required, and no login can match until `usr/.env` is repaired. The hash of complete credentials is unchanged, so sessions survive upgrades. `is_login_required()` derives from `get_credentials_hash()`.
+
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: secret handling.

@@ -49,13 +49,19 @@
              doSearch() {
                if (this.searching) return;
                this.searching = true;
-               const provider = _prov, apiBase = _apiBase, draft = model, query = model.name;
-               $store.modelConfig.searchModelsDetailed(provider, query, searchType, apiBase).then(r => {
-                 if (provider !== _prov || apiBase !== _apiBase || draft !== model || query !== model.name) return;
+               const provider = _prov, apiBase = _apiBase, draft = model;
+               $store.modelConfig.searchModelsDetailed(provider, '', searchType, apiBase).then(r => {
+                 if (provider !== _prov || apiBase !== _apiBase || draft !== model) return;
                  this.results = r.models;
                  this.source = r.source;
                  this.open = true;
-                 if (r.error) globalThis.toastFrontendError?.('Could not load models from the provider. Check its connection and endpoint settings.', 'Model search');
+                 if (r.error) $store.notificationStore?.frontendNotification({
+                   type: 'error',
+                   message: 'Could not load models from the provider. Check its connection and endpoint settings.',
+                   title: 'Model search',
+                   displayTime: 8,
+                   copyable: false
+                 });
                }).finally(() => this.searching = false);
              },
              openSearch(trigger) { trigger?.scrollIntoView({ block: 'center' }); this.doSearch(); },
@@ -189,12 +195,16 @@
     </template>
 
     <!-- Advanced Settings (collapsed by default) -->
-    <div class="advanced-section" x-data="{ advOpen: false }">
+    <!-- The Vision sidecar sits in the Main card, so its section stays hidden
+         until a Vision provider is chosen; otherwise Main's endpoint could be
+         typed into an empty slot that saving discards. -->
+    <div class="advanced-section" x-data="{ advOpen: false }"
+         x-show="modelType !== 'vision' || model.provider">
       <div class="advanced-toggle" @click="advOpen = !advOpen">
         <x-icon class="advanced-toggle-icon"
               :style="advOpen ? 'transform:rotate(90deg)' : ''" name="chevron_right"
               ></x-icon>
-        <span>Advanced Settings</span>
+        <span x-text="modelType === 'vision' ? 'Vision Advanced Settings' : 'Advanced Settings'">Advanced Settings</span>
       </div>
 
       <div class="advanced-body" x-show="advOpen" x-transition.opacity>
@@ -329,7 +339,7 @@
             </div>
           </div>
           <div class="field-control">
-            <textarea x-model="model._kwargs_text"
+            <textarea class="resizable-textarea" x-model="model._kwargs_text"
                       @change="$store.modelConfig.updateModelKwargs(model)"></textarea>
           </div>
         </div>

@@ -44,14 +44,14 @@ a0
 4. If Agent Zero is somewhere else, enter its web address.
 5. Open or create a chat and confirm you can talk to Agent Zero from the host machine.
 
-> [!NOTE]
-> If A0 CLI says connector support is missing, update Agent Zero first.
-
 ### Connection picker
 
 On launch, A0 CLI opens a host picker. If it finds Agent Zero on this machine,
-click **Connect**. If Agent Zero is somewhere else, click **Enter URL manually**
+click **Connect**. If Agent Zero is somewhere else, click **Enter a URL**
 and paste the address.
+
+With one local instance and no conflicting saved host, the CLI can connect
+automatically. Use `a0 --no-auto-connect` to keep the picker open.
 
 ![A0 CLI host picker](../res/usage/a0-cli/a0-cli-host-picker.png)
 
@@ -74,8 +74,9 @@ If **Remember this host** is enabled, the CLI saves that address for next time.
 
 ### The connected shell
 
-After connecting, the shell shows the Agent Zero address, current project, model,
-local folder, Agent Zero workspace, and the message box.
+After connecting, the shell shows chat tabs, the Agent Zero address, current
+project, selected model and preset, host folder, Agent Zero workspace, and the
+message box. Use **+** to open a new chat, or select a tab to return to an open chat.
 
 ![A0 CLI connected shell](../res/usage/a0-cli/a0-cli-start.png)
 
@@ -84,7 +85,7 @@ Use the footer when your terminal supports function keys:
 | Key | Action |
 |---|---|
 | `F3` | Toggle host file read/write access for the active CLI session. |
-| `F4` | Toggle remote code execution through the active CLI session. |
+| `F4` | Toggle remote code execution through the active CLI session. It starts on. |
 | `F5` | Clear the visible chat log. |
 | `F6` | Open the chat list. |
 | `F7` | Nudge the active agent run. |
@@ -253,15 +254,12 @@ is ready:
 
 ![A0 CLI Browser status](../res/usage/a0-cli/a0-cli-browser-status.png)
 
-`/browser host` switches the active chat to Bring Your Own Browser mode:
+Run `/browser host`, or choose **Browser: Use Host** in the command palette,
+to switch to Bring Your Own Browser mode for the current Global or project scope:
 
-![A0 CLI Bring Your Own Browser mode](../res/usage/a0-cli/a0-cli-browser-host-mode.png)
+![A0 CLI command palette with Browser: Use Host selected](../res/usage/a0-cli/a0-cli-browser-host-mode.png)
 
-Run `/browser container` to switch that chat back to Docker browser mode.
-
-`/browser privacy` reminds users where the Browser content policy lives:
-
-![A0 CLI Browser privacy notice](../res/usage/a0-cli/a0-cli-browser-privacy.png)
+Run `/browser container` to switch that scope back to Docker browser mode.
 
 If the selected browser profile is already open in another window, close that
 window and try again. You can also run `/browser relaunch`.
@@ -269,14 +267,7 @@ window and try again. You can also run `/browser relaunch`.
 You do not need to install Chrome DevTools MCP for this. A0 CLI already includes
 what it needs to connect to the browser you approve.
 
-### Page Privacy
-
-Browser settings decide what Agent Zero may do with page text and screenshots
-from your own browser:
-
-- **Local models only:** use host-browser page content only with local models.
-- **Warn when using cloud:** allow cloud models, but show a warning.
-- **Allow:** allow without warning.
+When you enable host browsing, the model selected for Browser can receive page text and screenshots from the profile you authorize.
 
 > [!NOTE]
 > The live Browser surface shows the Docker browser. When Agent Zero uses your
@@ -288,7 +279,7 @@ from your own browser:
 If another agent is helping with setup, do not paste a whole checklist. Paste one line:
 
 ```text
-Set up the A0 CLI connector for Agent Zero on this machine using the setup-a0-cli Skill.
+Set up the A0 CLI connector on this machine. Load a0-development and read references/setup-a0-cli.md.
 ```
 
 ## Troubleshooting
@@ -296,7 +287,7 @@ Set up the A0 CLI connector for Agent Zero on this machine using the setup-a0-cl
 - **Nothing appears locally:** Enter the Agent Zero web address manually or export `AGENT_ZERO_HOST`.
 - **You tried to install from inside Docker:** A0 CLI belongs on the host machine. Agent Zero stays in Docker.
 - **Function keys do nothing:** Some terminals and IDEs capture function keys. Use `Ctrl+P`.
-- **A0 CLI says connector support is missing:** Update Agent Zero.
+- **A0 CLI says connector support is missing:** Check the instance URL and enable the builtin A0 Connector plugin.
 - **Host browser says repair is needed:** Run `/browser repair`.
 - **Host browser waits for relaunch:** Close the selected Chrome, Edge, or Chromium profile and run `/browser relaunch`.
 
@@ -306,3 +297,4 @@ Set up the A0 CLI connector for Agent Zero on this machine using the setup-a0-cl
 - [Installation Guide](../setup/installation.md)
 - [Browser Guide](browser.md)
 - [MCP Setup](mcp-setup.md)
+- [Coding Agents and Editors](coding-agents.md)

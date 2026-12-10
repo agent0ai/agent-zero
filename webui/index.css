@@ -61,6 +61,7 @@
   --color-input-focus: var(--color-input-focus-dark);
   --color-background-hover: color-mix(in srgb, var(--color-border) 50%, transparent);
   --color-chat-background: var(--color-chat-background-dark);
+  --color-surface-translucent: color-mix(in srgb, var(--color-chat-background) 85%, transparent);
   --color-error-text:var(--color-error-text-dark);
   --color-warning-text:var(--color-warning-text-dark);
   --color-table-row: var(--color-table-row-dark);
@@ -103,6 +104,7 @@
   --color-primary: var(--color-primary-light);
   --color-secondary: var(--color-secondary-light);
   --color-accent: var(--color-accent-light);
+  --color-highlight: var(--color-highlight-light);
   --color-message-bg: var(--color-message-bg-light);
   --color-message-text: var(--color-message-text-light);
   --color-panel: var(--color-panel-light);
@@ -111,6 +113,7 @@
   --color-input-focus: var(--color-input-focus-light);
   --color-background-hover: color-mix(in srgb, var(--color-border) 50%, transparent);
   --color-chat-background: var(--color-chat-background-light);
+  --color-surface-translucent: color-mix(in srgb, var(--color-chat-background) 85%, transparent);
   --color-error-text:var(--color-error-text-light);
   --color-warning-text:var(--color-warning-text-light);
   --color-table-row: var(--color-table-row-light);
@@ -426,7 +429,8 @@ div#right-panel::-webkit-scrollbar-thumb:hover {
 }
 
 #time-date-container {
-  z-index: 1000;
+  /* above the composer so the project dropdown paints over the chat input */
+  z-index: 1002;
   position: absolute;
   top: 0;
   right: var(--spacing-md);
@@ -1087,7 +1091,8 @@ input:checked + .slider:before {
     bottom: 0;
     background-color: rgba(0, 0, 0, 0);
     opacity: 0;
-    z-index: 1002;
+    /* stays above the top bar so mobile menu covers it fully */
+    z-index: 1003;
   }
 
   .sidebar-overlay.visible {
@@ -1173,6 +1178,7 @@ a:active {
   height: 100%;
   background: rgba(0, 0, 0, 0.85);
   z-index: 9999;
+  pointer-events: none;
   display: flex;
   justify-content: center;
   align-items: center;

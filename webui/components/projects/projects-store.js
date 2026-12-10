@@ -206,6 +206,30 @@ const model = {
     await modals.closeModal(editModal);
   },
 
+  async connectGitRemote(gitUrl, gitToken = "") {
+    const project = this.selectedProject;
+    const response = await api.callJsonApi("projects", {
+      action: "connect_git",
+      name: project.name,
+      git_url: gitUrl.trim(),
+      git_token: gitToken,
+    });
+    if (!response.ok) throw new Error(response.error || "Could not clone repository.");
+    project.git_status = response.data;
+    project.git_url = response.data.remote_url;
+  },
+
+  async switchGitBranch(branch) {
+    const project = this.selectedProject;
+    const response = await api.callJsonApi("projects", {
+      action: "switch_git_branch",
+      name: project.name,
+      branch,
+    });
+    if (!response.ok) throw new Error(response.error || "Could not switch branch.");
+    project.git_status = response.data;
+  },
+
   async activateProject(name) {
     try {
       const response = await api.callJsonApi("projects", {
@@ -597,6 +621,7 @@ const model = {
         displayTime: 5,
         group: "knowledge_load",
         frontendOnly: true,
+        copyable: false,
       });
     }
   },
@@ -630,6 +655,7 @@ const model = {
         priority: shortcuts.NotificationPriority.NORMAL,
         displayTime: 3,
         frontendOnly: true,
+        copyable: false,
       });
     }
   },

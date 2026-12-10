@@ -11,6 +11,7 @@
 - `strings.py` owns the runtime implementation.
 - `strings.py.dox.md` owns durable notes about responsibilities, contracts, side effects, and verification for that implementation.
 - Top-level functions:
+- `clean_string(input_string: str) -> str` strips terminal escapes, prompt prefixes and overwritten carriage-return text for local and sandbox sessions.
 - `sanitize_string(s: str, encoding: str=...) -> str`
 - `calculate_valid_match_lengths(first: bytes | str, second: bytes | str, deviation_threshold: int=..., deviation_reset: int=..., ignore_patterns: list[bytes | str]=..., debug: bool=...) -> tuple[int, int]`
 - `format_key(key: str) -> str`: Format a key string to be more readable.
@@ -28,6 +29,7 @@
 
 ## Key Concepts
 
+- `helpers.files` is imported inside `replace_file_includes`, its only consumer, because `helpers.files` imports `sanitize_string` back from this module mid-file; keeping the import deferred avoids a startup import cycle.
 - Important called helpers/classes observed in the source: `s.encode.decode`, `join`, `join.rstrip`, `re.sub`, `skip_ignored_patterns`, `match.group`, `s.encode`, `sys.stdout.write`, `sys.stdout.flush`, `time.sleep`, `c.isupper`, `result.islower`, `word.capitalize`, `files.fix_dev_path`, `files.read_file`, `re.match`, `formatted.split`, `c.isalnum`, `format_key`.
 - Keep request/response, tool, or helper semantics documented here at the same time as source changes.
 

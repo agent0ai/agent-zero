@@ -9,6 +9,7 @@ from helpers import integration_commands, plugins, projects
 from helpers.persist_chat import save_tmp_chat
 from plugins._commands.helpers import commands
 from plugins._telegram_integration.helpers import command_ui, telegram_client as tc
+from plugins._telegram_integration.helpers import scopes
 
 
 # These names retain Telegram's existing behavior and pickers for bundled commands.
@@ -36,7 +37,7 @@ async def reply(token, chat_id, message_id, text, markup=None):
         markup = None
 
 
-async def handle(context, token, chat_id, message_id, text) -> str | None:
+async def handle(context, token, chat_id, message_id, text, *, is_admin=False) -> str | None:
     """Return agent input, or None when the command was handled without an LLM."""
     invocation = commands.parse_slash_invocation(text)
     name = invocation["command_name"]
@@ -88,13 +89,15 @@ async def handle(context, token, chat_id, message_id, text) -> str | None:
             path=item["path"], slash_text=line,
             project_name=projects.get_context_project_name(context) or "", context_id=context.id,
         )
-        return await apply_result(context, token, chat_id, message_id, name, resolution["result"])
+        return await apply_result(
+            context, token, chat_id, message_id, name, resolution["result"], is_admin=is_admin,
+        )
     except Exception as exc:
         await reply(token, chat_id, message_id, f"/{name} failed: {exc}")
         return None
 
 
-async def apply_result(context, token, chat_id, message_id, name, result):
+async def apply_result(context, token, chat_id, message_id, name, result, *, is_admin=False):
     text = str(result.get("text") or "")
     notes = []
     for effect in result.get("effects") or []:
@@ -135,15 +138,14 @@ async def apply_result(context, token, chat_id, message_id, name, result):
         elif kind == "attach_files":
             notes.append("Use Telegram's attachment button to send photos or files, with an optional command in the caption.")
         elif kind == "copy_transcript":
-            from aiogram import Bot
-            from aiogram.types import BufferedInputFile
+            from plugins._telegram_integration.helpers.sandbox import Bot, buffered_file
             from helpers.history import output_text
             transcript = output_text(context.agent0.history.output(), ai_label="assistant", human_label="user")
             if not transcript:
                 notes.append("This chat has no transcript yet.")
             else:
                 async with Bot(token) as bot:
-                    await bot.send_document(chat_id, BufferedInputFile(transcript.encode("utf-8"), filename="transcript.txt"))
+                    await bot.send_document(chat_id=chat_id, document=buffered_file(transcript.encode("utf-8"), filename="transcript.txt"))
         elif kind == "computer_use":
             notes.append(str(effect.get("fallback") or "Use Host access in A0 Launcher to change computer permissions."))
         elif kind == "test_agent_profile":
@@ -162,7 +164,7 @@ async def apply_result(context, token, chat_id, message_id, name, result):
         elif kind in {"open_modal", "open_plugin_config", "open_agent_editor"}:
             if name in {"plugins", "permissions"}:
                 from plugins._telegram_integration.helpers import settings_ui
-                await settings_ui.show(context, token, chat_id, message_id, name)
+                await settings_ui.show(context, token, chat_id, message_id, name, is_admin=is_admin)
             else:
                 notes.append(f"Open /{name} in the Agent Zero WebUI to edit these settings.")
         else:
@@ -177,7 +179,10 @@ async def apply_result(context, token, chat_id, message_id, name, result):
 async def select_session(context, target):
     if context.is_running() or target.is_running():
         raise ValueError("Stop the active run before switching sessions.")
+    if not scopes.can_select_session(context, target):
+        raise PermissionError("This Telegram user cannot access that session.")
     command_ui._copy_telegram_binding(context, target)
+    scopes.remember_config(target, scopes.context_config(target))
     command_ui._set_session_mapping(target)
     save_tmp_chat(target)
 
@@ -220,13 +225,13 @@ async def compact_menu(context, token, chat_id, message_id):
         {"inline_keyboard": [[{"text": "Compact", "callback_data": f"a0:compact:{context.id}"}]]})
 
 
-async def handle_callback(context, token, chat_id, message_id, data):
+async def handle_callback(context, token, chat_id, message_id, data, *, is_admin=False):
     """Return (handled, agent text) for command menu callbacks."""
     if not data.startswith("a0:"):
         return False, None
     _, action, value = data.split(":", 2)
     from plugins._telegram_integration.helpers import settings_ui
-    if await settings_ui.handle_callback(context, token, chat_id, message_id, action, value):
+    if await settings_ui.handle_callback(context, token, chat_id, message_id, action, value, is_admin=is_admin):
         return True, None
     if action == "page":
         await send_menu(context, token, chat_id, message_id, int(value))
@@ -241,7 +246,7 @@ async def handle_callback(context, token, chat_id, message_id, data):
         await reply(token, chat_id, message_id, f"/{value}{' ' + hint if hint else ''}\nSend this command with any arguments, or run it now.",
             {"inline_keyboard": [[{"text": f"Run /{value}", "callback_data": f"a0:run:{value}"}]]})
     elif action == "run":
-        return True, await handle(context, token, chat_id, message_id, f"/{value}")
+        return True, await handle(context, token, chat_id, message_id, f"/{value}", is_admin=is_admin)
     elif action == "compact":
         if value != context.id or context.is_running():
             raise ValueError("This confirmation is no longer current. Send /compact again.")
