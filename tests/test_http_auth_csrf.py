@@ -199,3 +199,25 @@ def test_is_safe_next_url_rejects_backslash_open_redirects() -> None:
 
     # Sanity: a legitimate relative path still passes
     assert is_safe_next_url("/plugins/a0_voqualizer/webui/voqualizer.html") is True
+
+
+@pytest.mark.parametrize(("headers", "body", "status"), [
+    ({"X-API-KEY": "secret-key"}, None, 200),
+    ({}, {"api_key": "secret-key"}, 200),
+    ({"X-API-KEY": "wrong-key"}, None, 401),
+    ({"X-API-KEY": "sécret-key"}, None, 401),
+    ({}, {"api_key": 12345}, 401),
+    ({}, {}, 401),
+])
+def test_api_key_check(monkeypatch, headers, body, status) -> None:
+    from helpers.api import requires_api_key
+
+    monkeypatch.setattr("helpers.settings.get_settings", lambda: {"mcp_server_token": "secret-key"})
+    app = _make_app()
+
+    @app.post("/api")
+    @requires_api_key
+    async def api():
+        return Response("ok", status=200)
+
+    assert app.test_client().post("/api", headers=headers, json=body).status_code == status

@@ -38,6 +38,7 @@
 - `ApiHandler` defines `requires_auth(...)`.
 - `ApiHandler` defines `requires_csrf(...)`.
 - `ApiHandler` defines `requires_api_key(...)`.
+- `requires_api_key` reads `X-API-KEY`, else JSON `api_key`, and compares it with the MCP token in constant time.
 - `ApiHandler` defines `requires_loopback(...)`.
 - Observed side-effect areas: filesystem reads, filesystem writes, filesystem deletion, WebSocket state, plugin state, settings/state persistence, secret handling.
 - Imported dependency areas include: `abc`, `flask`, `functools`, `helpers`, `helpers.errors`, `helpers.network`, `helpers.print_style`, `json`, `pathlib`, `threading`, `typing`, `werkzeug.wrappers.response`.
