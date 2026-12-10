@@ -23,13 +23,13 @@
 - `async send_message(message: Annotated[str, Field(description='The message to send to the remote Agent Zero Instance', title='message')], attachments: Annotated[list[str], Field(description='Optional: A list of attachments (file paths or web urls) to send to the remote Agent Zero Instance with the message. Default: Empty list', title='attachments')] | None=..., chat_id: Annotated[str, Field(description='Optional: ID of the chat. Used to continue a chat. This value is returned in response to sending previous message. Default: Empty string', title='chat_id')] | None=..., persistent_chat: Annotated[bool, Field(description='Optional: Whether to use a persistent chat. If true, the chat will be saved and can be continued later. Default: False.', title='persistent_chat')] | None=...) -> Annotated[Union[ToolResponse, ToolError], Field(description='The response from the remote Agent Zero Instance', title='response')]`
 - `async finish_chat(chat_id: Annotated[str, Field(description='ID of the chat to be finished. This value is returned in response to sending previous message.', title='chat_id')]) -> Annotated[Union[ToolResponse, ToolError], Field(description='The response from the remote Agent Zero Instance', title='response')]`
 - `async _run_chat(context: AgentContext, message: str, attachments: list[str] | None=...)`
-- Notable constants/configuration names: `_PRINTER`, `_MCP_ROUTE`, `SEND_MESSAGE_DESCRIPTION`, `FINISH_CHAT_DESCRIPTION`.
+- Notable constants/configuration names: `_PRINTER`, `_MCP_ROUTE`, `_bearer_token(scope)`, `SEND_MESSAGE_DESCRIPTION`, `FINISH_CHAT_DESCRIPTION`.
 
 ## Runtime Contracts
 
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
-- The proxy accepts only `/t-{token}[/p-{project}]/{sse|messages|http}` directly below the `/mcp` mount, compares the token in constant time, and forwards the path without the project segment.
+- The proxy accepts only `[/t-{token}][/p-{project}]/{sse|messages|http}` directly below the `/mcp` mount, compares the token in constant time, and forwards the path without the project segment. Streamable HTTP (`/http`) may take the token from `Authorization: Bearer` instead; SSE keeps it in the URL because its endpoint event tells clients where to post messages. The settings example (`webui/components/settings/mcp/server/example.html`) shows the header form.
 - Observed side-effect areas: filesystem reads, filesystem writes, filesystem deletion, network calls, settings/state persistence, secret handling, scheduler state.
 - Imported dependency areas include: `agent`, `asyncio`, `contextvars`, `fastmcp`, `fastmcp.server.http`, `helpers`, `helpers.persist_chat`, `helpers.print_style`, `initialize`, `openai`, `os`, `pydantic`, `starlette.exceptions`, `starlette.middleware`, `starlette.responses`, `starlette.types`.
 

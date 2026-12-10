@@ -28,10 +28,18 @@ _PRINTER = PrintStyle(italic=True, font_color="green", padding=False)
 # Context variable to store project name from URL (per-request)
 _mcp_project_name: contextvars.ContextVar[str | None] = contextvars.ContextVar('mcp_project_name', default=None)
 
-# /t-{token}[/p-{project}]/{sse|messages|http}[/...]
+# [/t-{token}][/p-{project}]/{sse|messages|http}[/...]
 _MCP_ROUTE = re.compile(
-    r"/t-(?P<token>[^/]+)(?:/p-(?P<project>[^/]+))?(?P<endpoint>/(?:sse|messages|http)(?:/.*)?)"
+    r"(?:/t-(?P<token>[^/]+))?(?:/p-(?P<project>[^/]+))?(?P<endpoint>/(?:sse|messages|http)(?:/.*)?)"
 )
+
+
+def _bearer_token(scope: Scope) -> str:
+    for name, value in scope.get("headers", []):
+        if name == b"authorization":
+            scheme, _, token = value.decode("latin-1").partition(" ")
+            return token.strip() if scheme.lower() == "bearer" else ""
+    return ""
 
 mcp_server: FastMCP = FastMCP(
     name="Agent Zero integrated MCP Server",
@@ -431,14 +439,23 @@ class DynamicMcpProxy:
         with self._lock:
             sse_app = self.sse_app
             http_app = self.http_app
+            token = self.token
 
         if not sse_app or not http_app:
             raise RuntimeError("MCP apps not initialized")
 
-        # Anchored below the /mcp mount, so the token must lead the path
+        # Anchored below the /mcp mount. Streamable HTTP may send the token as
+        # "Authorization: Bearer"; SSE tells clients where to post messages, so it
+        # keeps the token in the URL.
         root_path = scope.get("root_path", "")
         route = _MCP_ROUTE.fullmatch(scope.get("path", "").removeprefix(root_path))
-        if not route or not hmac.compare_digest(route["token"].encode(), self.token.encode()):
+        if route and route["token"] is not None:
+            given = route["token"]
+        elif route and route["endpoint"].startswith("/http"):
+            given = _bearer_token(scope)
+        else:
+            given = ""
+        if not given or not hmac.compare_digest(given.encode(), token.encode()):
             raise StarletteHTTPException(status_code=403, detail="MCP forbidden")
 
         project_name = route["project"]
@@ -450,7 +467,7 @@ class DynamicMcpProxy:
 
         # The underlying MCP apps were configured without project paths
         modified_scope = dict(scope)
-        modified_scope["path"] = f"{root_path}/t-{route['token']}{route['endpoint']}"
+        modified_scope["path"] = f"{root_path}/t-{token}{route['endpoint']}"
         app = http_app if route["endpoint"].startswith("/http") else sse_app
         await app(modified_scope, receive, send)
 
