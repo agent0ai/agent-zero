@@ -47,6 +47,7 @@ class BasicProjectData(TypedDict):
     mcp_servers: NotRequired[str]
     color: str
     git_url: str
+    agent_profile: NotRequired[str]
     file_structure: FileStructureInjectionSettings
 
 class GitStatusData(TypedDict, total=False):
@@ -225,6 +226,7 @@ def _normalizeBasicData(data: BasicProjectData) -> BasicProjectData:
         ),
         "color": data.get("color", ""),
         "git_url": data.get("git_url", ""),
+        "agent_profile": data.get("agent_profile", ""),
         "file_structure": data.get(
             "file_structure",
             _default_file_structure_settings(),
@@ -245,6 +247,7 @@ def _normalizeEditData(data: EditProjectData) -> EditProjectData:
         "mcp_servers": data.get("mcp_servers", DEFAULT_MCP_SERVERS_CONFIG),
         "color": data.get("color", ""),
         "git_url": data.get("git_url", ""),
+        "agent_profile": data.get("agent_profile", ""),
         "git_status": data.get("git_status", {"is_git_repo": False}),
         "instruction_files_count": data.get("instruction_files_count", 0),
         "knowledge_files_count": data.get("knowledge_files_count", 0),

@@ -20,8 +20,11 @@
 - Update this file whenever request payloads, authentication or CSRF requirements, response shapes, route side effects, or WebSocket event contracts change.
 - `CreateChat` is an `ApiHandler`.
 - `CreateChat` defines `process(...)`.
-- A newly created chat reconciles its profile after project inheritance, so it
-  never keeps a profile unavailable in the inherited scope.
+- A newly created chat in a project starts on the project header's
+  `agent_profile` when set, then reconciles its profile after project
+  inheritance, so it never keeps a profile unavailable in the inherited scope.
+  Only creation applies the project agent; existing chats keep their profile.
+  A project folder missing on disk is treated as having no project agent.
 - Optional `project_name` explicitly selects a project, with `""` meaning no project. Validate it before creating a context; an explicit choice overrides inheritance even when inheritance is disabled. Omitting it retains the existing behavior.
 - Observed side-effect areas: filesystem writes, model calls, plugin state, settings/state persistence.
 - Imported dependency areas include: `agent`, `helpers`, `helpers.api`.

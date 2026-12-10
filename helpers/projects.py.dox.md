@@ -81,6 +81,9 @@
 - Project MCP load/save paths validate project names as simple folder basenames before touching `.a0proj/mcp_servers.json`.
 - Cloning a repository as a new project adds `/.a0proj/memory/` and `/.a0proj/secrets.env` to the clone's local Git exclude, so the memory database and project secrets stay out of commits while project files a repository ships under `.a0proj/` remain trackable.
 - Connecting Git and switching branches validate the existing project folder. Connecting delegates to `helpers.git.clone_into`, then saves the URL as the header `git_url`, like cloning at creation; the token is used only for that clone. Project prompts read the saved `git_url` field from the project header.
+- The project header's optional `agent_profile` names the agent new chats in
+  that project start on (`api/chat_create.py`); normalization keeps it so WebUI
+  saves round-trip it. Empty means the global profile.
 - Activating or deactivating a project preserves the active chat profile when it
   is available in the destination scope; otherwise it replaces it with the
   configured default profile, then `agent0`, then the first available profile.

@@ -1,8 +1,11 @@
+import contextlib
+
 from helpers.api import ApiHandler, Input, Output, Request, Response
 
 
 from helpers import settings, projects, guids
 from agent import AgentContext
+from initialize import initialize_agent
 
 
 class CreateChat(ApiHandler):
@@ -41,9 +44,15 @@ class CreateChat(ApiHandler):
             if current_data_2:
                 new_context.set_output_data(projects.CONTEXT_DATA_KEY_PROJECT, current_data_2)
 
-        projects.reconcile_agent_profile(
-            new_context, projects.get_context_project_name(new_context)
-        )
+        # a new chat starts on its project's agent; reconcile falls back if unavailable
+        project = projects.get_context_project_name(new_context)
+        with contextlib.suppress(FileNotFoundError):
+            profile = project and projects.load_basic_project_data(project).get("agent_profile")
+            if profile:
+                new_context.config = new_context.agent0.config = initialize_agent(
+                    override_settings={"agent_profile": profile}
+                )
+        projects.reconcile_agent_profile(new_context, project)
 
         # copy model override from current context (only if override is allowed)
         if current_context:
