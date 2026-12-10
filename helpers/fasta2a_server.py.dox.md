@@ -29,7 +29,7 @@
 - `_jsonrpc_error(body, error) -> JSONResponse`: Map a request validation failure to a JSON-RPC error with the request id when readable.
 - `_stamp(task)`: Set the task status timestamp to the current UTC time with an explicit offset.
 - `_token_matches(given, expected) -> bool`: Constant-time token comparison for the URL, Bearer, and API-key forms.
-- `_project_receive(receive, project_name)`: Buffer the whole request body and deliver it once with the URL project in `params.message.metadata`.
+- `_request_receive(receive, project_name)`: Buffer a POST body and deliver it once, with the URL project in `params.message.metadata` and a `text/plain` default for a `configuration` that omits `acceptedOutputModes` (optional in A2A 1.0, required by fasta2a, datalayer/fasta2a#74). Unparseable bodies pass through unchanged.
 - `is_available()`: Check if FastA2A is available and properly configured.
 - `get_proxy()`: Get the FastA2A proxy instance.
 - Notable constants/configuration names: `_PRINTER`.

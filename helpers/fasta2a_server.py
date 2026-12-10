@@ -530,10 +530,6 @@ class DynamicA2AProxy:
                 })
                 return
 
-            # If project specified, inject it into the request payload
-            if project_name:
-                receive = _project_receive(receive, project_name)
-
             # Update scope with cleaned path
             scope = dict(scope)
             scope['path'] = remaining_path
@@ -568,6 +564,9 @@ class DynamicA2AProxy:
             else:
                 _PRINTER.print("[A2A] No expected token found in settings")
 
+        if scope.get('method') == 'POST':
+            receive = _request_receive(receive, project_name)
+
         # Delegate to FastA2A app with cleaned scope
         with self._lock:
             app = self.app
@@ -591,8 +590,8 @@ def _token_matches(given: str | None, expected: str) -> bool:
     return hmac.compare_digest((given or "").encode(), expected.encode())
 
 
-def _project_receive(receive, project_name: str):
-    """Deliver the whole request body once, with the project in params.message.metadata."""
+def _request_receive(receive, project_name: str | None):
+    """Deliver the whole request body once, with the URL project and A2A 1.0 defaults applied."""
     delivered = False
 
     async def receive_wrapper():
@@ -610,15 +609,16 @@ def _project_receive(receive, project_name: str):
         delivered = True
         try:
             data = json.loads(body)
-            # INJECT project into message.metadata (standard A2A pattern)
-            if 'params' in data and 'message' in data['params']:
-                msg_data = data['params']['message']
-                if msg_data.get('metadata') is None:
-                    msg_data['metadata'] = {}
-                msg_data['metadata']['project'] = project_name
+        except ValueError:
+            data = None  # The app answers it with a JSON-RPC error
+        params = data.get('params') if isinstance(data, dict) else None
+        if isinstance(params, dict):
+            if project_name and isinstance(params.get('message'), dict):
+                params['message']['metadata'] = {**(params['message'].get('metadata') or {}), 'project': project_name}
+            # A2A 1.0 makes acceptedOutputModes optional; fasta2a still requires it (datalayer/fasta2a#74).
+            if isinstance(params.get('configuration'), dict):
+                params['configuration'].setdefault('acceptedOutputModes', ['text/plain'])
             body = json.dumps(data).encode('utf-8')
-        except Exception as e:
-            _PRINTER.print(f"[A2A] Failed to inject project into payload: {e}")
         return {'type': 'http.request', 'body': body, 'more_body': False}
 
     return receive_wrapper

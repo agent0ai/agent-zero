@@ -91,7 +91,7 @@ def test_a2a_token_check_handles_missing_and_non_ascii_tokens(monkeypatch):
     assert not module._token_matches("tëst-token", "test-token")
 
 
-def test_a2a_project_receive_delivers_chunked_body_once(monkeypatch):
+def test_a2a_request_receive_delivers_chunked_body_once(monkeypatch):
     module = _load_fasta2a_server(monkeypatch)
     messages = iter([
         {"type": "http.request", "body": b'{"params": {"mess', "more_body": True},
@@ -103,10 +103,28 @@ def test_a2a_project_receive_delivers_chunked_body_once(monkeypatch):
         return next(messages)
 
     async def read_all():
-        wrapped = module._project_receive(receive, "demo")
+        wrapped = module._request_receive(receive, "demo")
         return await wrapped(), await wrapped()
 
     first, second = asyncio.run(read_all())
     assert first["more_body"] is False
     assert json.loads(first["body"])["params"]["message"] == {"text": "hi", "metadata": {"project": "demo"}}
     assert second == {"type": "http.disconnect"}
+
+
+def test_a2a_request_receive_fills_optional_output_modes(monkeypatch):
+    module = _load_fasta2a_server(monkeypatch)
+
+    async def rewrite(body):
+        messages = iter([{"type": "http.request", "body": body, "more_body": False}])
+
+        async def receive():
+            return next(messages)
+
+        return (await module._request_receive(receive, None)())["body"]
+
+    filled = json.loads(asyncio.run(rewrite(b'{"params": {"message": {}, "configuration": {}}}')))
+    kept = json.loads(asyncio.run(rewrite(b'{"params": {"configuration": {"acceptedOutputModes": ["application/json"]}}}')))
+    assert filled["params"] == {"message": {}, "configuration": {"acceptedOutputModes": ["text/plain"]}}
+    assert kept["params"]["configuration"]["acceptedOutputModes"] == ["application/json"]
+    assert asyncio.run(rewrite(b"{not json")) == b"{not json"
