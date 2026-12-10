@@ -7,7 +7,7 @@ from pydantic import Field
 import hmac
 import re
 import fastmcp
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
 import contextvars
 
 from agent import AgentContext, AgentContextType, UserMessage
@@ -141,6 +141,7 @@ async def send_message(
         ]
         | None
     ) = None,
+    ctx: Context | None = None,
 ) -> Annotated[
     Union[ToolResponse, ToolError],
     Field(
@@ -186,7 +187,7 @@ async def send_message(
         )
 
     try:
-        response = await _run_chat(context, message, attachments)
+        response = await _run_chat(context, message, attachments, ctx)
         if not persistent_chat:
             context.reset()
             AgentContext.remove(context.id)
@@ -257,8 +258,29 @@ async def finish_chat(
         return ToolResponse(response="Chat finished", chat_id=chat_id)
 
 
+_ICON = re.compile(r"icon://\w+(?:\[[^\]]*\])?\s*")
+
+
+async def _relay_progress(context: AgentContext, task, ctx: Context, heartbeat: int = 15):
+    """Send the agent's status line as MCP progress, repeating it while a step runs long."""
+    step, last, quiet = 0, None, 0
+    while not task.is_ready():
+        status = _ICON.sub("", context.log.progress) if context.log.progress_active else None
+        if status and (status != last or quiet >= heartbeat):
+            step, last, quiet = step + 1, status, 0
+            try:
+                await ctx.report_progress(step, message=status)
+            except Exception:
+                return  # The client went away; the agent run continues.
+        await asyncio.sleep(1)
+        quiet += 1
+
+
 async def _run_chat(
-    context: AgentContext, message: str, attachments: list[str] | None = None
+    context: AgentContext,
+    message: str,
+    attachments: list[str] | None = None,
+    ctx: Context | None = None,
 ):
     try:
         _PRINTER.print("MCP Chat message received")
@@ -291,7 +313,12 @@ async def _run_chat(
                 message=message, system_message=[], attachments=attachment_filenames
             )
         )
-        result = await task.result()
+        relay = asyncio.create_task(_relay_progress(context, task, ctx)) if ctx else None
+        try:
+            result = await task.result()
+        finally:
+            if relay:
+                relay.cancel()
 
         # Success
         _PRINTER.print(f"MCP Chat message completed: {result}")
@@ -379,7 +406,7 @@ class DynamicMcpProxy:
         self.http_session_manager = StreamableHTTPSessionManager(
             app=mcp_server._mcp_server,
             event_store=None,
-            json_response=True,
+            json_response=False,  # Streamed replies carry progress notifications
             stateless=False,
         )
 

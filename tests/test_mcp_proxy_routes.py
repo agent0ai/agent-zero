@@ -60,3 +60,55 @@ def test_mcp_proxy_requires_leading_token(path):
     with pytest.raises(HTTPException) as error:
         _route(path)
     assert error.value.status_code == 403
+
+
+def test_send_message_schema_hides_the_mcp_context():
+    async def schema():
+        tool = await mcp_server.mcp_server.get_tool("send_message")
+        return tool.parameters["properties"]
+
+    assert set(asyncio.run(schema())) == {"message", "attachments", "chat_id", "persistent_chat"}
+
+
+def test_relay_progress_reports_status_changes_and_heartbeats(monkeypatch):
+    statuses = iter(["Waiting for input", "Thinking", "Thinking", "icon://terminal code - output",
+                     "icon://terminal code - output", "icon://terminal code - output", None])
+    log = type("Log", (), {"progress": "", "progress_active": False})()
+    context = type("Context", (), {"log": log})()
+    reports = []
+
+    class Task:
+        def is_ready(self):
+            log.progress = next(statuses)
+            log.progress_active = log.progress != "Waiting for input"
+            return log.progress is None
+
+    class Ctx:
+        async def report_progress(self, progress, message=None):
+            reports.append((progress, message))
+
+    sleep = asyncio.sleep
+    monkeypatch.setattr(mcp_server.asyncio, "sleep", lambda _: sleep(0))
+    asyncio.run(mcp_server._relay_progress(context, Task(), Ctx(), heartbeat=2))
+
+    assert reports == [(1, "Thinking"), (2, "code - output"), (3, "code - output")]
+
+
+def test_relay_progress_stops_when_the_client_is_gone(monkeypatch):
+    context = type("Context", (), {"log": type("Log", (), {"progress": "Thinking", "progress_active": True})()})()
+    checks = []
+
+    class Task:
+        def is_ready(self):
+            checks.append(1)
+            return len(checks) > 5
+
+    class Ctx:
+        async def report_progress(self, progress, message=None):
+            raise ConnectionError("client closed")
+
+    sleep = asyncio.sleep
+    monkeypatch.setattr(mcp_server.asyncio, "sleep", lambda _: sleep(0))
+    asyncio.run(mcp_server._relay_progress(context, Task(), Ctx()))
+
+    assert len(checks) == 1
