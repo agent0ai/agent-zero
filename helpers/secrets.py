@@ -1,8 +1,9 @@
 import re
 import threading
 from io import StringIO
+from pathlib import Path
 from dataclasses import dataclass
-from typing import Dict, Iterator, Optional, List, Literal, Set, Callable, Tuple, TYPE_CHECKING
+from typing import Dict, Iterable, Iterator, Optional, List, Literal, Set, Callable, Tuple, TYPE_CHECKING
 from dotenv.parser import parse_stream
 from helpers.errors import RepairableException
 from helpers import dotenv, files
@@ -67,12 +68,11 @@ class StreamingSecretsFilter:
     - On finalize(), unresolved partials of at least min_trigger are masked with '***'.
     """
 
-    def __init__(self, key_to_value: Dict[str, str], min_trigger: int = 3):
+    def __init__(self, secrets: Dict[str, str] | Iterable[Tuple[str, str]], min_trigger: int = 3):
         self.min_trigger = max(1, int(min_trigger))
         # Map value -> key for placeholder construction
-        self.value_to_key: Dict[str, str] = {
-            v: k for k, v in _masking_values(key_to_value)
-        }
+        pairs = _masking_values(secrets) if isinstance(secrets, dict) else secrets
+        self.value_to_key: Dict[str, str] = {v: k for k, v in pairs}
         # Only keep non-empty values
         self.secret_values: List[str] = [v for v in self.value_to_key.keys() if v]
         # Precompute all prefixes for quick suffix matching
@@ -149,46 +149,59 @@ class SecretsManager:
     PLACEHOLDER_PATTERN = ALIAS_PATTERN
     MASK_VALUE = "***"
 
-    _instances: Dict[Tuple[str, ...], "SecretsManager"] = {}
+    _instances: Dict[Tuple[Tuple[str, ...], Tuple[str, ...]], "SecretsManager"] = {}
     _secrets_cache: Optional[Dict[str, str]] = None
 
     @classmethod
-    def get_instance(cls, *secrets_files: str) -> "SecretsManager":
+    def get_instance(cls, *secrets_files: str, mask_files: Tuple[str, ...] = ()) -> "SecretsManager":
         if not secrets_files:
             secrets_files = (DEFAULT_SECRETS_FILE,)
-        key = tuple(secrets_files)
+        key = (tuple(secrets_files), tuple(mask_files))
         if key not in cls._instances:
-            cls._instances[key] = cls(*secrets_files)
+            cls._instances[key] = cls(*secrets_files, mask_files=mask_files)
         return cls._instances[key]
 
-    def __init__(self, *files: str):
+    def __init__(self, *files: str, mask_files: Tuple[str, ...] = ()):
         self._lock = threading.RLock()
         # instance-level list of secrets files
         self._files: Tuple[str, ...] = tuple(files) if files else (DEFAULT_SECRETS_FILE,)
+        # Files whose values are masked in output but never resolved from placeholders.
+        self._mask_files: Tuple[str, ...] = tuple(mask_files)
         self._secrets_cache = None
+        self._mask_cache: Optional[List[Tuple[str, str]]] = None
+
+    def _read_file(self, path: str) -> str:
+        try:
+            content = files.read_file(path)
+        except FileNotFoundError:
+            return ""
+        except Exception as e:
+            raise RepairableException(f"Failed to read secrets file: {path}") from e
+
+        if path == dotenv.get_dotenv_file_path():
+            content = "\n".join(
+                line.raw
+                for line in self.parse_env_lines(content)
+                if line.type != "pair"
+                or _is_api_key(line.key or "")
+                or (line.key or "").upper() in _RUNTIME_CREDENTIAL_KEYS
+            )
+        return content
 
     def read_secrets_raw(self) -> str:
         """Read raw secrets file content from local filesystem (same system)."""
-        parts: List[str] = []
-        for path in self._files:
-            try:
-                content = files.read_file(path)
-            except FileNotFoundError:
-                content = ""
-            except Exception as e:
-                raise RepairableException(f"Failed to read secrets file: {path}") from e
+        return "\n".join(self._read_file(path) for path in self._files)
 
-            if path == dotenv.get_dotenv_file_path():
-                content = "\n".join(
-                    line.raw
-                    for line in self.parse_env_lines(content)
-                    if line.type != "pair"
-                    or _is_api_key(line.key or "")
-                    or (line.key or "").upper() in _RUNTIME_CREDENTIAL_KEYS
-                )
-            parts.append(content)
-
-        return "\n".join(parts)
+    def _masking_pairs(self) -> List[Tuple[str, str]]:
+        """Every value to hide, file by file, so a key set in several files keeps all its values."""
+        with self._lock:
+            if self._mask_cache is None:
+                self._mask_cache = [
+                    pair
+                    for path in self._files + self._mask_files
+                    for pair in _masking_values(self.parse_env_content(self._read_file(path)))
+                ]
+            return self._mask_cache
 
     def _write_secrets_raw(self, content: str):
         """Write raw secrets file content to local filesystem."""
@@ -284,7 +297,7 @@ class SecretsManager:
 
     def create_streaming_filter(self) -> "StreamingSecretsFilter":
         """Create a streaming-aware secrets filter snapshotting current secret values."""
-        return StreamingSecretsFilter(self.load_secrets())
+        return StreamingSecretsFilter(self._masking_pairs())
 
     def replace_placeholders(self, text: str) -> str:
         """Replace secret placeholders with actual values"""
@@ -330,12 +343,11 @@ class SecretsManager:
         if not text:
             return text
 
-        secrets = self.load_secrets()
         result = text
 
         # Sort by length (longest first) to avoid partial replacements
         for key, value in sorted(
-            _masking_values(secrets), key=lambda x: len(x[1]), reverse=True
+            self._masking_pairs(), key=lambda x: len(x[1]), reverse=True
         ):
             if value and len(value.strip()) >= min_length:
                 result = result.replace(value, alias_for_key(key, placeholder))
@@ -375,6 +387,7 @@ class SecretsManager:
         """Clear the secrets cache"""
         with self._lock:
             self._secrets_cache = None
+            self._mask_cache = None
 
     @classmethod
     def _invalidate_all_caches(cls):
@@ -524,7 +537,13 @@ def get_secrets_manager(context: "AgentContext|None" = None) -> SecretsManager:
         if project:
             secret_files.append(files.get_abs_path(projects.get_project_meta(project), "secrets.env"))
 
-    return SecretsManager.get_instance(*secret_files)
+    # Output hides every project's secrets, but placeholders resolve only the active project's.
+    mask_files = tuple(
+        str(path)
+        for path in sorted(Path(projects.get_projects_parent_folder()).glob(f"*/{projects.PROJECT_META_DIR}/secrets.env"))
+        if str(path) not in secret_files
+    )
+    return SecretsManager.get_instance(*secret_files, mask_files=mask_files)
 
 @extensible
 def get_project_secrets_manager(project_name: str, merge_with_global: bool = False) -> SecretsManager:
