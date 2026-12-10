@@ -8,6 +8,11 @@ from urllib.parse import unquote, urlparse
 from PIL import Image, ImageOps
 
 
+def get_image_url(content: dict) -> str:
+    value = content.get("image_url")
+    return str((value.get("url") if isinstance(value, dict) else value) or "").strip()
+
+
 def prepare_content(content: Any) -> Any:
     if isinstance(content, list):
         return [prepare_content(item) for item in content]
@@ -68,24 +73,32 @@ def downscale(data: bytes) -> bytes:
 
 def resolve_ref(url: str) -> Path:
     raw_path = unquote(urlparse(url).path) if url.lower().startswith("file://") else url
-    path = Path(raw_path).expanduser()
-    candidates = [path]
-    if raw_path.startswith("/a0/"):
-        from helpers import files
+    raw_paths = [raw_path]
+    if "§§secret(" in raw_path:
+        # Histories saved before local image refs were exempt from masking hold masked paths.
+        from helpers.secrets import get_secrets_manager
 
-        candidates.append(Path(files.fix_dev_path(raw_path)))
-    elif not path.is_absolute():
-        from helpers import files
+        try:
+            raw_paths.append(get_secrets_manager().replace_placeholders(raw_path))
+        except Exception:
+            pass
 
-        candidates.append(Path(files.get_abs_path(raw_path)))
+    from helpers import files
 
     seen: set[str] = set()
-    for candidate in candidates:
-        key = str(candidate)
-        if key in seen:
-            continue
-        seen.add(key)
-        if candidate.exists() and candidate.is_file():
-            return candidate
+    for raw in raw_paths:
+        path = Path(raw).expanduser()
+        candidates = [path]
+        if raw.startswith("/a0/"):
+            candidates.append(Path(files.fix_dev_path(raw)))
+        elif not path.is_absolute():
+            candidates.append(Path(files.get_abs_path(raw)))
+        for candidate in candidates:
+            key = str(candidate)
+            if key in seen:
+                continue
+            seen.add(key)
+            if candidate.exists() and candidate.is_file():
+                return candidate
 
     raise FileNotFoundError(f"Image attachment path does not exist: {raw_path}")

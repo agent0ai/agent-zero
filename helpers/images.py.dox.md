@@ -11,11 +11,12 @@
 - `images.py` owns the runtime implementation.
 - `images.py.dox.md` owns durable notes about responsibilities, contracts, side effects, and verification for that implementation.
 - Top-level functions:
+- `get_image_url(content: dict) -> str`: The stripped URL of an `image_url` part, whether stored as a string or a `{url}` object.
 - `prepare_content(content: Any) -> Any`
 - `is_local_ref(url: str) -> bool`
 - `to_data_url(url: str) -> str`: Serializes a local image for a model request, downscaled by `downscale`.
 - `downscale(data: bytes) -> bytes`: Fits images within `MAX_IMAGE_SIDE` (2048 px) in their own format, applying EXIF rotation; smaller images and bytes PIL cannot open or save pass through unchanged. Stored files keep full resolution.
-- `resolve_ref(url: str) -> Path`
+- `resolve_ref(url: str) -> Path`: Tries the path, its dev-path or framework-relative form, then the same forms with `§§secret(...)` placeholders restored through the active context's secrets manager, for histories that masked image paths before local refs were exempt. Errors keep the stored, masked path.
 
 ## Runtime Contracts
 

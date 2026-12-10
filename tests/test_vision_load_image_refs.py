@@ -476,3 +476,47 @@ async def test_independent_vision_model_calls_can_run_concurrently(monkeypatch, 
     assert call_count == 4
     assert max_active == 4
     assert all("done" in response.message for response in responses)
+
+
+def test_history_masking_keeps_local_image_refs(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "mask_content_ext",
+        Path(__file__).resolve().parents[1] / "extensions/python/hist_add_before/_10_mask_content.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    secrets = SimpleNamespace(mask_values=lambda text: text.replace("nico", "§§secret(AUTH_LOGIN)"))
+    path = str(tmp_path / "nico-photo.png")
+    content = [
+        {"type": "text", "text": f"Loaded {path}"},
+        {"type": "image_url", "image_url": {"url": path}},
+        {"type": "image_url", "image_url": "https://example.com/nico.png"},
+    ]
+
+    extension = module.MaskHistoryContent.__new__(module.MaskHistoryContent)
+    masked = extension._mask_content(content, secrets)
+
+    assert masked[0]["text"] == f"Loaded {path}".replace("nico", "§§secret(AUTH_LOGIN)")
+    assert masked[1] == content[1]
+    assert masked[2]["image_url"] == "https://example.com/§§secret(AUTH_LOGIN).png"
+
+
+def test_resolve_ref_reads_paths_masked_by_older_histories(monkeypatch, tmp_path):
+    image = tmp_path / "nico-photo.png"
+    image.write_bytes(b"png-data")
+    manager = SimpleNamespace(replace_placeholders=lambda text: text.replace("§§secret(AUTH_LOGIN)", "nico"))
+    monkeypatch.setattr("helpers.secrets.get_secrets_manager", lambda: manager)
+
+    assert images.resolve_ref(str(tmp_path / "§§secret(AUTH_LOGIN)-photo.png")) == image
+
+
+def test_resolve_ref_reports_unresolved_masked_paths_masked(monkeypatch):
+    def fail(_text):
+        raise RuntimeError("unknown secret")
+
+    monkeypatch.setattr("helpers.secrets.get_secrets_manager", lambda: SimpleNamespace(replace_placeholders=fail))
+
+    with pytest.raises(FileNotFoundError, match=r"§§secret\(UNKNOWN\)"):
+        images.resolve_ref("/tmp/§§secret(UNKNOWN)/image.png")
