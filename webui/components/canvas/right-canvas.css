@@ -21,10 +21,34 @@ body.right-canvas-resizing {
   user-select: none;
 }
 
-.right-canvas {
+.right-canvas-resize-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.right-canvas-resize-preview::after {
+  content: "";
+  position: absolute;
+  left: var(--resize-left);
+  top: var(--resize-top);
+  height: var(--resize-height);
+  width: 3px;
+  transform: translateX(-50%);
+  background: var(--color-text);
+  box-shadow: 0 0 0 2px var(--color-background);
+}
+
+.right-canvas,
+.right-canvas-shell {
   --right-canvas-chrome: color-mix(in srgb, var(--color-background) 94%, #000 6%);
   --right-canvas-surface: color-mix(in srgb, var(--color-panel) 88%, var(--color-background) 12%);
   --right-canvas-border: color-mix(in srgb, var(--color-border) 70%, transparent);
+}
+
+.right-canvas {
   position: relative;
   z-index: 1200;
   display: flex;
@@ -35,7 +59,7 @@ body.right-canvas-resizing {
   overflow: hidden;
   border-left: 1px solid var(--right-canvas-border);
   background: var(--right-canvas-chrome);
-  transition: width 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
 .right-canvas-rail {
@@ -57,7 +81,7 @@ body.right-canvas-resizing {
   border-right: 0;
   border-radius: 8px 0 0 8px;
   box-shadow: -10px 0 30px rgba(0, 0, 0, 0.24);
-  background: var(--color-chat-background);
+  background: var(--color-surface-translucent);
 }
 
 .right-canvas-rail-separator {
@@ -110,12 +134,20 @@ body.right-canvas-resizing {
   transition: background-color 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
 }
 
-.right-canvas-rail-button:hover,
-.right-canvas-icon-button:hover,
-.right-canvas-rail-button.is-active {
+.right-canvas-rail-button.is-active,
+.right-canvas-icon-button.is-active {
   opacity: 1;
   border-color: color-mix(in srgb, var(--color-primary) 28%, var(--right-canvas-border));
   background: color-mix(in srgb, var(--color-background-hover) 72%, transparent);
+}
+
+@media (hover: hover) {
+  .right-canvas-rail-button:hover,
+  .right-canvas-icon-button:hover {
+    opacity: 1;
+    border-color: color-mix(in srgb, var(--color-primary) 28%, var(--right-canvas-border));
+    background: color-mix(in srgb, var(--color-background-hover) 72%, transparent);
+  }
 }
 
 .right-canvas-rail-button .material-symbols-outlined,
@@ -189,9 +221,14 @@ body.right-canvas-resizing {
   transition: border-color 0.16s ease, background-color 0.16s ease, opacity 0.16s ease;
 }
 
-.right-canvas-tab:hover,
 .right-canvas-tab.is-active {
   opacity: 1;
+}
+
+@media (hover: hover) {
+  .right-canvas-tab:hover {
+    opacity: 1;
+  }
 }
 
 .right-canvas-tab .material-symbols-outlined {
@@ -248,7 +285,7 @@ body.right-canvas-resizing {
   inset: 0;
   display: flex;
   flex: 0 0 auto;
-  width: 100%;
+  width: var(--right-canvas-resize-content-width, 100%);
   height: 100%;
   min-width: 0;
   min-height: 0;
@@ -295,6 +332,7 @@ body.right-canvas-resizing {
   z-index: 3;
   width: 7px;
   cursor: col-resize;
+  touch-action: none;
 }
 
 body.right-canvas-overlay-mode .right-canvas {
@@ -347,7 +385,7 @@ body.right-canvas-mobile-mode .right-canvas-rail {
   pointer-events: auto;
 }
 
-body.right-canvas-mobile-mode .right-canvas-shell,
+body.right-canvas-mobile-mode .right-canvas > .right-canvas-shell,
 body.right-canvas-mobile-mode .right-canvas-resize-handle {
   display: none !important;
 }

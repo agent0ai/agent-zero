@@ -10,6 +10,7 @@ Preview a user-selected harness export without changing Agent Zero state.
 - Accepts multipart `source` plus one or more `files[]` values.
 - Rejects unsafe archives and uploads larger than 256 MiB.
 - Returns counts, chat titles, knowledge files, skills, exclusions, and warnings.
+- For populated Hermes Kanban snapshots, returns board titles and counts. When Welcome Kanban is installed, stages the snapshots in a private temporary directory and returns a token scoped to the browser session.
 - Never returns source message bodies or credential values.
 
 ## Verification

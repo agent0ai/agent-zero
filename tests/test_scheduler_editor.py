@@ -17,7 +17,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from helpers import task_scheduler as scheduler
-from api.scheduler_task_create import SchedulerTaskCreate
+from plugins._scheduler.api.scheduler_task_create import SchedulerTaskCreate
 
 
 def test_scheduler_json_default_and_optional_yaml():
@@ -88,7 +88,8 @@ def test_scheduler_json_default_and_optional_yaml():
 
 def test_scheduler_due_tasks_and_execution_guards_in_both_formats():
     now = datetime(2026, 9, 24, 8, 30, 30, tzinfo=timezone.utc)
-    common = dict(name="Execution check", system_prompt="", prompt="Check scheduler state")
+    common = dict(name="Execution check", system_prompt="", prompt="Check scheduler state",
+                  created_at=now-timedelta(days=1), updated_at=now-timedelta(days=1))
     templates = [
         scheduler.AdHocTask(**common),
         scheduler.ScheduledTask(**common, schedule=scheduler.TaskSchedule(
@@ -172,7 +173,7 @@ def test_scheduler_creation_applies_state_before_persistence():
 
 
 def test_scheduler_editor_preserves_drafts_until_save_succeeds():
-    source = (PROJECT_ROOT / "webui/components/modals/scheduler/scheduler-store.js").read_text()
+    source = (PROJECT_ROOT / "plugins/_scheduler/webui/scheduler/scheduler-store.js").read_text()
     source = re.sub(r"^import\b[\s\S]*?;\n", "", source, flags=re.M)
     source = source.replace("export { store };", "")
     script = r'''
@@ -181,10 +182,19 @@ const window = { localStorage: { getItem: () => null }, alert: assert.fail };
 const createStore = (_name, model) => model;
 const getUserTimezone = () => 'Europe/Rome';
 let response, sent, destroyed = 0;
-const errors = [], opened = [], closed = [];
+const errors = [], notices = [], opened = [], closed = [];
 const openModal = async path => opened.push(path);
-const closeModal = async path => closed.push(path);
-const notificationsStore = { frontendError: message => errors.push(message), frontendSuccess() {} };
+let closeModal = async path => closed.push(path);
+const notificationsStore = {
+  frontendError: message => errors.push(message),
+  frontendSuccess() {},
+  toastStack: [],
+  removeFromToastStack(id) { this.toastStack = this.toastStack.filter(toast => toast.toastId !== id); },
+};
+const toastFrontendNotice = (type, message, title, { frontendOnly, group }) => {
+  notices.push({ type, message, title, frontendOnly, group });
+  notificationsStore.toastStack = [{ group, toastId: group }];
+};
 const fetchApi = async (_endpoint, options) => {
   sent = JSON.parse(options.body);
   if (response instanceof Error) throw response;
@@ -192,6 +202,16 @@ const fetchApi = async (_endpoint, options) => {
 };
 ''' + source + r'''
 store.destroyFlatpickr = () => destroyed++;
+const legacyTask = normalizeTaskFromBackend({
+  uuid: 'legacy', name: 'Legacy', type: 'scheduled', schedule: { day: '100' },
+  schedule_error: 'Invalid cron schedule: day out of range',
+});
+assert.equal(store.formatSchedule(legacyTask), 'Invalid cron schedule: day out of range');
+assert.equal(buildPayloadFromEditingTask(legacyTask).schedule.day, '100');
+store.tasks = [legacyTask];
+store.syncTasksFromSidebar([{ ...legacyTask, schedule: { ...legacyTask.schedule, day: '*' }, schedule_error: null }]);
+assert.equal(store.formatSchedule(legacyTask), '* * * * *');
+store.tasks = [];
 for (const isCreating of [true, false]) {
   store.isCreating = isCreating;
   store.isEditing = !isCreating;
@@ -200,13 +220,16 @@ for (const isCreating of [true, false]) {
     system_prompt: 'Keep\nall instructions', prompt: 'A long prompt\nwith edits\n',
   });
   const draft = store.editingTask;
-  for (const failure of [
-    { ok: true, json: async () => ({ error: 'Invalid task' }) },
-    { ok: false, json: async () => ({ error: 'Save failed' }) },
-    new Error('Network unavailable'),
+  for (const [failure, message] of [
+    [{ ok: true, json: async () => ({ error: 'Invalid cron schedule < & >' }) }, 'Invalid cron schedule &lt; &amp; &gt;'],
+    [{ ok: false, json: async () => ({ error: 'Save failed' }) }, 'Save failed'],
+    [new Error('Network unavailable'), 'Network unavailable'],
   ]) {
     response = failure;
     await store.saveTask();
+    assert.deepEqual(notices.at(-1), {
+      type: 'error', message, title: 'Failed to save task', frontendOnly: true, group: 'scheduler-save-error',
+    });
     assert.equal(store.editingTask, draft);
     assert.equal(store.isCreating, isCreating);
     assert.equal(store.isEditing, !isCreating);
@@ -224,11 +247,21 @@ for (const isCreating of [true, false]) {
   await store.saveTask();
   assert.equal(store.isCreating, false);
   assert.equal(store.isEditing, false);
+  assert.deepEqual(notificationsStore.toastStack, []);
   assert.equal(store.editingTask.prompt, '');
   assert.equal(store.tasks.find(task => task.uuid === draft.uuid).prompt, draft.prompt);
 }
-assert.equal(errors.length, 6);
+assert.deepEqual(errors, [], 'save failures use the frontend notice');
 assert.equal(destroyed, 2, 'failed saves must leave the editor and date picker intact');
+store.isCreating = true;
+store.editingTask = defaultEditingTask({ name: 'Canceled draft', prompt: 'Draft prompt' });
+let rejectSave;
+response = new Promise((_resolve, reject) => rejectSave = reject);
+const saving = store.saveTask();
+store.cancelEdit();
+rejectSave(new Error('Delayed failure'));
+await saving;
+assert.equal(notices.length, 6, 'late save failures must not survive cancellation');
 await store.openPromptEditor('name');
 assert.equal(opened.length, 4, 'only prompt fields can be expanded');
 store.refreshProjectOptions = async () => {};
@@ -237,5 +270,22 @@ store.deriveActiveProject = () => null;
 await store.startCreateTask();
 assert.equal(store.selectedProjectSlug, '');
 assert.equal(store.editingTask.project, null, 'no active project must not select an unrelated project');
+let finishClose;
+closeModal = path => {
+  closed.push(path);
+  return new Promise(resolve => finishClose = resolve);
+};
+window.openModal = openModal;
+const edited = [];
+store.selectedTaskForDetail = { uuid: 'task-to-edit' };
+store.startEditTask = async id => edited.push(id);
+const opening = store.editFromDetail();
+await Promise.resolve();
+assert.equal(closed.at(-1), '/plugins/_scheduler/webui/scheduler/scheduler-task-detail.html');
+assert.deepEqual(edited, [], 'editing must wait for the detail modal to finish closing');
+finishClose();
+await opening;
+assert.deepEqual(edited, ['task-to-edit']);
+assert.equal(opened.at(-1), '/plugins/_scheduler/webui/scheduler/scheduler-modal.html');
 '''
     subprocess.run(["node", "--input-type=module"], input=script, text=True, check=True)

@@ -169,6 +169,7 @@ def test_litellm_global_kwargs_merge_defaults_and_config(monkeypatch):
     assert models._merge_litellm_call_kwargs({})["drop_params"] is True
     assert models._merge_litellm_call_kwargs({"temperature": 0}) == {
         "drop_params": True,
+        "timeout": 600,
         "temperature": 0,
     }
 
@@ -439,6 +440,22 @@ async def test_chat_completions_default_uses_acompletion(monkeypatch):
     assert response == "hello"
     assert reasoning == ""
     assert calls == ["chat"]
+
+
+@pytest.mark.asyncio
+async def test_missing_chat_stream_reports_possible_budget_exhaustion(monkeypatch):
+    async def fake_acompletion(**kwargs):
+        assert kwargs["stream"] is True
+        return None
+
+    monkeypatch.setattr(litellm_transport, "acompletion", fake_acompletion)
+    transport = litellm_transport.LiteLLMTransport(
+        model="openai/test", messages=[{"role": "user", "content": "Hello"}], kwargs={},
+    )
+
+    with pytest.raises(RuntimeError, match="API key budget was exceeded"):
+        async for _ in transport.astream():
+            pass
 
 
 @pytest.mark.asyncio

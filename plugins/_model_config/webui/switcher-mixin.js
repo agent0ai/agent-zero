@@ -119,6 +119,7 @@ export const switcherMethods = {
         body: JSON.stringify({ action: "set_preset", context_id: contextId, preset_name: presetName }),
       });
       const data = await res.json();
+      if (data?.ok) document.dispatchEvent(new Event("model-setup-changed"));
       return data?.ok ? data : null;
     } catch (e) {
       console.error("Failed to set preset override:", e);
@@ -134,6 +135,7 @@ export const switcherMethods = {
         body: JSON.stringify({ action: "clear", context_id: contextId }),
       });
       const data = await res.json();
+      if (data?.ok) document.dispatchEvent(new Event("model-setup-changed"));
       return data?.ok ? data : null;
     } catch (e) {
       console.error("Failed to clear override:", e);
@@ -169,11 +171,6 @@ export const switcherMethods = {
     if (this.agentProfileSaving) return false;
     const chatsStore = window.Alpine?.store("chats");
     const selectedContext = chatsStore?.selectedContext;
-    if (selectedContext?.running) {
-      window.justToast?.("Agent profile can be changed after the current run finishes.", "warning", 2500, "agent-profile-switch");
-      return false;
-    }
-
     const activeProfile = selectedContext?.agent_profile || "";
     if (activeProfile === agentProfile) return true;
 
@@ -221,7 +218,7 @@ export const switcherMethods = {
   async refreshSwitcher(contextId) {
     if (contextId !== (window.Alpine?.store("chats")?.selected || "")) return;
     const requestSeq = ++this.switcherLoadSeq;
-    this.switcherLoading = true;
+    if (!this.switcherPresets.length) this.switcherLoading = true;
     try {
       const state = await this.loadSwitcherState(contextId);
       if (requestSeq !== this.switcherLoadSeq || contextId !== (window.Alpine?.store("chats")?.selected || "")) return;

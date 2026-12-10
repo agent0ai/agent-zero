@@ -1,11 +1,8 @@
-import base64
 import os
 from pathlib import Path
 from urllib.parse import quote
 from helpers.api import ApiHandler, Request, Response, send_file
 from helpers import files, runtime
-import io
-from mimetypes import guess_type
 
 
 IMAGE_EXTENSIONS = (
@@ -49,43 +46,20 @@ class ImageGet(ApiHandler):
             except ValueError as exc:
                 return Response(str(exc), status=403, mimetype="text/plain")
 
-            # in development environment, try to serve the image from local file system if exists, otherwise from docker
-            if runtime.is_development():
-                if files.exists(local_path):
-                    response = send_file(local_path)
-                else:
-                    # Try fetching from Docker via RFC as fallback
-                    try:
-                        remote_path = await runtime.call_development_function(
-                            _resolve_allowed_image_path, path
-                        )
-                        if await runtime.call_development_function(
-                            files.exists, remote_path
-                        ):
-                            b64_content = await runtime.call_development_function(
-                                files.read_file_base64, remote_path
-                            )
-                            file_content = base64.b64decode(b64_content)
-                            mime_type, _ = guess_type(filename)
-                            if not mime_type:
-                                mime_type = "application/octet-stream"
-                            response = send_file(
-                                io.BytesIO(file_content),
-                                mimetype=mime_type,
-                                as_attachment=False,
-                                download_name=filename,
-                            )
-                        else:
-                            response = _send_fallback_icon("image")
-                    except Exception:
-                        response = _send_fallback_icon("image")
+            served_existing_file = files.exists(local_path)
+            if served_existing_file:
+                response = send_file(local_path)
             else:
-                if files.exists(local_path):
-                    response = send_file(local_path)
-                else:
-                    response = _send_fallback_icon("image")
+                response = _send_fallback_icon("image")
 
-            _set_image_headers(response, filename, file_ext)
+            _set_image_headers(
+                response,
+                filename,
+                file_ext,
+                cache_control=_cache_control_for_image(
+                    local_path, exists=served_existing_file
+                ),
+            )
             return response
         else:
             # Handle non-image files with fallback icons
@@ -114,9 +88,30 @@ def _resolve_allowed_image_path(path: str) -> str:
     return str(resolved)
 
 
-def _set_image_headers(response: Response, filename: str, file_ext: str) -> None:
+def _cache_control_for_image(path: str, *, exists: bool) -> str:
+    """Choose cache policy for a served image URL.
+
+    Chat markdown historically points at live workdir files. Caching a missing-file
+    fallback icon under that same URL hides later writes for an hour. Unique chat
+    artifacts are immutable and can be cached; mutable workdir files must revalidate.
+    """
+    if not exists:
+        return "no-store"
+    normalized = str(path or "").replace("\\", "/").lower()
+    if "/usr/chats/" in normalized:
+        return "public, max-age=3600"
+    return "no-cache"
+
+
+def _set_image_headers(
+    response: Response,
+    filename: str,
+    file_ext: str,
+    *,
+    cache_control: str = "no-cache",
+) -> None:
     # Add cache headers for better device sync performance.
-    response.headers["Cache-Control"] = "public, max-age=3600"
+    response.headers["Cache-Control"] = cache_control
     response.headers["X-File-Type"] = "image"
     response.headers["X-File-Name"] = quote(filename)
     response.headers["X-Content-Type-Options"] = "nosniff"

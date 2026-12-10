@@ -149,6 +149,20 @@ store.dragOver(event, "chat", "beta");
 await store.drop(event, "chat", "beta");
 assert.equal(contexts[1].project.name, "beta");
 assert.deepEqual(store.groups("chat").find((group) => group.id === "beta").rows.map((row) => row.id), ["b", "a"], "dropping on a folder inserts before its existing chats");
+store.config.sort_by = "created";
+const orderBeforeHeaderDrop = [...store.order.chat];
+const callsBeforeHeaderDrop = apiCalls.length;
+store.drag = { kind: "chat", id: "b", project: "beta" };
+store.dragOver(event, "chat", "alpha");
+await store.drop(event, "chat", "alpha");
+assert.equal(contexts[1].project.name, "alpha");
+assert.equal(store.config.sort_by, "created", "moving a chat to a folder keeps the chosen sorting");
+assert.deepEqual(store.order.chat, orderBeforeHeaderDrop, "a folder move outside manual sorting saves no order");
+assert.deepEqual(apiCalls.slice(callsBeforeHeaderDrop).map(([url]) => url.split("/").pop()), ["move_chat"]);
+store.config.sort_by = "manual";
+store.drag = { kind: "chat", id: "b", project: "alpha" };
+store.dragOver(event, "chat", "beta");
+await store.drop(event, "chat", "beta");
 for (const [id, targetId, clientY, side, expected] of [
   ["b", "a", 10, "after", ["a", "b"]],
   ["a", "b", 20, "after", ["b", "a"]],
@@ -342,6 +356,11 @@ document.querySelector = (selector) => {
 };
 const leave = { type: "pointerout", pointerType: "mouse", relatedTarget: outside };
 const settleMenu = () => new Promise((resolve) => setTimeout(resolve, 220));
+store.menu = "search";
+store.menuTrigger = trigger;
+store.menuPointer(leave);
+await settleMenu();
+assert.equal(store.menu, "search", "moving the pointer away must not close a search being typed");
 store.menu = "options";
 store.menuTrigger = trigger;
 store.menuPointer(leave);

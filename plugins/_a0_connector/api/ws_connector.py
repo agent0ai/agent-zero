@@ -11,6 +11,7 @@ from helpers.ws_limits import A0_WS_MAX_PAYLOAD_BYTES
 from helpers.ws_manager import WsPayloadTooLargeError, WsResult
 
 from plugins._a0_connector.helpers.exec_config import build_exec_config
+from plugins._a0_connector.helpers.remote_tree import build_remote_tree_config
 from plugins._a0_connector.helpers.event_bridge import (
     get_context_log_entries,
     get_context_log_entry_count,
@@ -41,6 +42,7 @@ from plugins._a0_connector.helpers.ws_runtime import (
     resolve_pending_gateway_control,
     resolve_pending_browser_op,
     resolve_pending_computer_use_op,
+    notify_pending_exec_output,
     resolve_pending_exec_op,
     resolve_pending_file_op,
     store_remote_tree_snapshot,
@@ -117,6 +119,9 @@ def _attachment_log_metadata(attachments: list[str]) -> dict[str, list[str]]:
 
 class WsConnector(WsHandler):
     _streaming_tasks: ClassVar[dict[tuple[str, str], asyncio.Task[None]]] = {}
+    # Completions wait for the sid's stream loop so they follow the run's last log events.
+    _pending_completions: ClassVar[dict[tuple[str, str], dict[str, Any]]] = {}
+    _connector_runs: ClassVar[set[str]] = set()
 
     @classmethod
     def requires_auth(cls) -> bool:
@@ -228,6 +233,7 @@ class WsConnector(WsHandler):
                     "transfer_protocol": TRANSFER_PROTOCOL_VERSION,
                 },
                 "exec_config": build_exec_config(),
+                "remote_tree_config": build_remote_tree_config(),
                 "remote_tools": self._remote_tool_state(sid),
             }
 
@@ -265,6 +271,15 @@ class WsConnector(WsHandler):
 
         if event == "connector_exec_op_result":
             return self._handle_exec_op_result(data, sid)
+
+        if event == "connector_exec_op_output":
+            notify_pending_exec_output(
+                str(data.get("op_id", "")),
+                sid=sid,
+                output=str(data.get("output") or ""),
+                append=bool(data.get("append")),
+            )
+            return None
 
         if event == "connector_computer_use_op_result":
             return self._handle_computer_use_op_result(data, sid)
@@ -356,7 +371,8 @@ class WsConnector(WsHandler):
             store_sid_computer_use_metadata(sid, computer_use)
         else:
             clear_sid_computer_use_metadata(sid)
-        if isinstance(host_browser, dict):
+        # Admit the scoped Browser protocol once, before any path or script can be sent.
+        if isinstance(host_browser, dict) and host_browser.get("contract_version") == 3:
             store_sid_host_browser_metadata(sid, host_browser)
         else:
             clear_sid_host_browser_metadata(sid)
@@ -952,6 +968,7 @@ class WsConnector(WsHandler):
             "sid": sid,
             "tree_hash": tree_hash,
             "updated_at": snapshot.updated_at,
+            "remote_tree_config": build_remote_tree_config(),
         }
 
     def _handle_exec_op_result(
@@ -1080,6 +1097,7 @@ class WsConnector(WsHandler):
     ) -> None:
         from agent import AgentContext, UserMessage
 
+        self._connector_runs.add(context_id)
         try:
             AgentContext.use(context_id)
             task = context.communicate(
@@ -1087,6 +1105,7 @@ class WsConnector(WsHandler):
             )
             result = await task.result()
         except Exception as exc:
+            self._connector_runs.discard(context_id)
             PrintStyle.error(f"[a0-connector] connector_send_message error: {exc}")
             await self._emit_context_error(
                 context_id=context_id,
@@ -1099,6 +1118,7 @@ class WsConnector(WsHandler):
             )
             return
 
+        self._connector_runs.discard(context_id)
         await self._emit_context_complete(
             context_id=context_id,
             payload={"status": "completed", "response": result},
@@ -1132,6 +1152,10 @@ class WsConnector(WsHandler):
     ) -> None:
         event_payload = {"context_id": context_id, **payload}
         for target_sid in subscribed_sids_for_context(context_id):
+            stream = self._streaming_tasks.get((target_sid, context_id))
+            if stream is not None and not stream.done():
+                self._pending_completions[(target_sid, context_id)] = event_payload
+                continue
             try:
                 await self.emit_to(
                     target_sid,
@@ -1221,6 +1245,8 @@ class WsConnector(WsHandler):
                 )
 
             while context_id in subscribed_contexts_for_sid(sid):
+                completion = self._pending_completions.pop((sid, context_id), None)
+                is_running = self._context_is_running(context_id)
                 events, next_cursor = get_context_log_entries(
                     context_id,
                     after=cursor,
@@ -1240,8 +1266,11 @@ class WsConnector(WsHandler):
                             "message_queue": queue_items,
                         },
                     )
-                is_running = self._context_is_running(context_id)
-                if was_running and not is_running:
+                if completion is not None and len(events) >= _LIVE_STREAM_PAGE_SIZE:
+                    self._pending_completions.setdefault((sid, context_id), completion)
+                elif completion is not None:
+                    await self.emit_to(sid, "connector_context_complete", completion)
+                elif was_running and not is_running and context_id not in self._connector_runs:
                     await self.emit_to(
                         sid,
                         "connector_context_complete",
@@ -1260,6 +1289,7 @@ class WsConnector(WsHandler):
             )
         finally:
             self._streaming_tasks.pop((sid, context_id), None)
+            self._pending_completions.pop((sid, context_id), None)
 
     async def _replay_history_snapshots(
         self,

@@ -1,5 +1,6 @@
+import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -214,34 +215,62 @@ async def test_extension_leaves_native_calls_and_accompanying_text_intact(monkey
     assert agent._execute_tool_request.call_args.kwargs["tool_name"] == "code_execution_tool"
 
 
-@pytest.mark.asyncio
+def test_leaves_results_handled_by_earlier_extensions_untouched():
+    response = '{"thoughts":["planning"],"tool_name":"response","tool_args":{"text":"cut'
+    result = LLMResult.from_chat(response=response, finish_reason="length")
+    agent = SimpleNamespace(hist_add_ai_response=AsyncMock(), hist_add_warning=AsyncMock())
+    data = {"llm_result": result, "skip_default_processing": True}
+
+    ContextDoctor(agent).execute(data)
+
+    assert result.response == response
+    agent.hist_add_ai_response.assert_not_called()
+    agent.hist_add_warning.assert_not_called()
+
+
 @pytest.mark.parametrize("text", ["Done.", "First paragraph.\n\nSecond paragraph.", "<p>Done.</p>"])
-async def test_responses_text_reaches_core_response_dispatch(monkeypatch, text):
+def test_responses_text_is_preserved_as_thoughts_without_final_dispatch(monkeypatch, text):
     monkeypatch.setattr(
         "plugins._context_doctor.extensions.python.message_loop_result._10_context_doctor.get_plugin_config",
-        lambda *args, **kwargs: {},
+        lambda *args, **kwargs: {"suppress_xml": False},
     )
-    result = LLMResult.from_response({"id": "resp_text", "output_text": text})
-    before = result.to_dict()
+    result = LLMResult.from_response({"id": "resp_text", "output": [{
+        "type": "message", "role": "assistant", "phase": "commentary",
+        "content": [{"type": "output_text", "text": text}],
+    }]})
+    metadata = result.metadata()
+    logs = []
     agent = SimpleNamespace(
-        _log_response_builtin_items=AsyncMock(),
-        _execute_tool_request=AsyncMock(return_value="finished"),
+        loop_data=SimpleNamespace(params_temporary={}),
+        context=SimpleNamespace(log=SimpleNamespace(log=lambda **kwargs: logs.append(kwargs))),
+        hist_add_ai_response=Mock(),
+        hist_add_warning=Mock(return_value=SimpleNamespace(id="warning")),
+        read_prompt=lambda name: name,
     )
     data = {"llm_result": result}
     ContextDoctor(agent).execute(data)
-    assert result.to_dict() == before
-    assert not data.get("skip_default_processing")
-    assert await Agent.process_llm_result_tools(agent, result) == "finished"
-    agent._execute_tool_request.assert_awaited_once_with(
-        tool_name="response", tool_args={"text": text}, message=text,
+    assert result.metadata() == metadata
+    assert data["skip_default_processing"] is True
+    assert json.loads(result.response) == {"thoughts": text.split("\n\n")}
+    agent.hist_add_ai_response.assert_called_once_with(
+        result.response, id="", llm_result=result,
     )
+    assert logs == [
+        {
+            "type": "util",
+            "content": "fw.msg_thoughts_fallback_response.md",
+            "id": "warning",
+        }
+    ]
+    assert "log_item_response" not in agent.loop_data.params_temporary
 
 
 @pytest.mark.parametrize("mode", ["responses", "chat_completions"])
-def test_extension_replaces_result_refreshes_log_and_response_item(monkeypatch, mode):
+@pytest.mark.parametrize("update_log", [False, True])
+def test_extension_replaces_result_refreshes_log_and_response_item(monkeypatch, mode, update_log):
     monkeypatch.setattr(
         "plugins._context_doctor.extensions.python.message_loop_result._10_context_doctor.get_plugin_config",
-        lambda *args, **kwargs: {"suppress_xml": True, "update_log": False},
+        lambda *args, **kwargs: {"suppress_xml": True, "update_log": update_log},
     )
     llm_result = SimpleNamespace(
         mode=mode,
@@ -260,10 +289,13 @@ def test_extension_replaces_result_refreshes_log_and_response_item(monkeypatch, 
         loop_data=SimpleNamespace(params_temporary={"log_item_generating": log_item}),
     )
 
-    ContextDoctor(agent).execute({"llm_result": llm_result})
+    raw_response = llm_result.response
+    result_data = {"llm_result": llm_result}
+    ContextDoctor(agent).execute(result_data)
+    ContextDoctor(agent).execute(result_data)
 
     assert llm_result.response == '{"tool_name":"response","tool_args":{"text":"ok"}}'
-    assert log_item.data["content"] != llm_result.response
+    assert log_item.data["content"] == (llm_result.response if update_log else raw_response)
     assert log_item.data["kvps"]["tool_name"] == "response"
     assert response_item.data == {"content": "ok"}
 
@@ -308,7 +340,13 @@ def test_extension_does_not_use_legacy_response_message_key(monkeypatch):
     assert "log_item_response" not in agent.loop_data.params_temporary
 
 
-def test_extension_handles_raw_text_fallback_with_warning_and_skip(monkeypatch):
+@pytest.mark.parametrize("response, mode, expected", [
+    ("Hello there…", "chat_completions", {"thoughts": ["Hello there…"]}),
+    ('{"thoughts":["Continue checking"]}', "chat_completions", {"thoughts": ["Continue checking"]}),
+    ('{"thoughts":["Continue checking"]}', "responses", {"thoughts": ["Continue checking"]}),
+    ('{"headline":"Checking"}', "chat_completions", {"headline": "Checking"}),
+])
+def test_extension_retries_missing_action_with_util_notice(monkeypatch, response, mode, expected):
     monkeypatch.setattr(
         "plugins._context_doctor.extensions.python.message_loop_result._10_context_doctor.get_plugin_config",
         lambda *args, **kwargs: {"suppress_xml": True, "update_log": False},
@@ -331,16 +369,26 @@ def test_extension_handles_raw_text_fallback_with_warning_and_skip(monkeypatch):
         hist_add_ai_response=lambda message, **kwargs: ai_responses.append(message) or SimpleNamespace(id="ai"),
         hist_add_warning=lambda message: warnings.append(message) or SimpleNamespace(id="warning"),
     )
-    llm_result = LLMResult.from_chat(response="Hello there…")
+    llm_result = LLMResult(response=response, mode=mode)
     result_data = {"llm_result": llm_result}
 
     ContextDoctor(agent).execute(result_data)
 
     assert result_data["skip_default_processing"] is True
-    assert llm_result.response == '{"thoughts":["Hello there…"]}'
-    assert ai_responses == ['{"thoughts":["Hello there…"]}']
+    assert json.loads(llm_result.response) == expected
+    assert ai_responses == [llm_result.response]
     assert warnings == ["fallback warning"]
-    assert logs[0]["content"] == "A0: fallback notice"
-    assert logs[0]["id"] == "warning"
+    assert logs == [
+        {"type": "util", "content": "fallback notice", "id": "warning"}
+    ]
     assert log_item.data["kvps"]["reasoning"] == "thinking"
-    assert log_item.data["content"] == "Hello there…"
+    assert log_item.data["content"] == response
+
+
+def test_extension_respects_already_handled_turn():
+    result = {
+        "llm_result": SimpleNamespace(response="<function=response>"),
+        "skip_default_processing": True,
+    }
+    ContextDoctor(SimpleNamespace()).execute(result)
+    assert result["llm_result"].response == "<function=response>"

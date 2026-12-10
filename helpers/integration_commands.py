@@ -367,9 +367,11 @@ def _handle_project(context: "AgentContext", args: str) -> str:
         )
 
     desired = _strip_quotes(args)
-    if _normalize_lookup(desired) in _CLEAR_VALUES:
+    normalized = _normalize_lookup(desired)
+    if not desired or (normalized and normalized in _CLEAR_VALUES):
         if not current_name:
             return "No project is active."
+        _authorize_scope(context, "", context.config.profile)
         projects.deactivate_project(context.id)
         return "Cleared the active project."
 
@@ -384,6 +386,7 @@ def _handle_project(context: "AgentContext", args: str) -> str:
     if match.get("name") == current_name:
         return f"Already using project {match.get('title') or match.get('name')}."
 
+    _authorize_scope(context, match["name"], context.config.profile)
     projects.activate_project(context.id, match["name"])
     return f"Switched project to {match.get('title') or match['name']}."
 
@@ -409,7 +412,8 @@ def _handle_model(context: "AgentContext", args: str) -> str:
         return "Config switching is disabled in Model Configuration."
 
     desired = _strip_quotes(args)
-    if _normalize_lookup(desired) in _MODEL_INHERIT_VALUES:
+    normalized = _normalize_lookup(desired)
+    if not desired or (normalized and normalized in _MODEL_INHERIT_VALUES):
         if not current_override:
             return "Already using the scoped model preset."
         context.set_data("chat_model_override", None)
@@ -466,12 +470,19 @@ def _handle_agent(context: "AgentContext", args: str) -> str:
     if profile == current:
         return f"Already using agent {match.get('label') or profile}."
 
+    _authorize_scope(context, projects.get_context_project_name(context) or "", profile)
     config = initialize_agent(override_settings={"agent_profile": profile})
     context.config = config
     context.agent0.config = config
     save_tmp_chat(context)
     mark_dirty_for_context(context.id, reason="integration_commands.agent_set")
     return f"Switched agent to {match.get('label') or profile}."
+
+
+def _authorize_scope(context, project: str, profile: str) -> None:
+    if getattr(context, "data", {}).get("telegram_bot"):
+        from plugins._telegram_integration.helpers.scopes import require_scope
+        require_scope(context, project, profile)
 
 
 def _format_project_entry(item: dict) -> str:
@@ -514,7 +525,7 @@ def _strip_quotes(value: str) -> str:
 def _normalize_lookup(value: str) -> str:
     lowered = value.lower().strip()
     lowered = re.sub(r"[\s_\-]+", " ", lowered)
-    lowered = re.sub(r"[^a-z0-9 ]+", "", lowered)
+    lowered = re.sub(r"[^\w ]+", "", lowered)
     return lowered.strip()
 
 
@@ -539,6 +550,8 @@ def _match_named_item(
     keys: tuple[str, ...],
 ) -> tuple[dict | None, list[dict]]:
     normalized = _normalize_lookup(desired)
+    if not normalized:
+        return None, []
     exact_matches: list[dict] = []
 
     for item in items:

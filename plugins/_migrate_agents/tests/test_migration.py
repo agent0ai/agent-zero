@@ -5,6 +5,7 @@ import io
 import json
 import sqlite3
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -60,6 +61,46 @@ class MigrationTests(unittest.TestCase):
         self.assertNotIn("private", text)
         self.assertNotIn("branch", text)
 
+    def test_claude_preserves_title_and_tool_results_without_extra_user_turns(self):
+        rows = [
+            {"type": "custom-title", "sessionId": "c1", "customTitle": "Original title"},
+            {"type": "user", "sessionId": "c1", "cwd": "/demo", "message": {"role": "user", "content": "Read the plan"}},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/demo/plan.md"}}]}},
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Plan contents"}]}},
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "missing", "is_error": True, "content": [{"type": "text", "text": "Not found"}]}, {"type": "text", "text": "Try the other file"}]}},
+            {"type": "custom-title", "sessionId": "c1", "customTitle": "Cafe plan"},
+            {"type": "custom-title", "sessionId": "another", "customTitle": "Unrelated"},
+            {"type": "custom-title", "sessionId": "c1", "customTitle": ""},
+        ]
+        bundle = migration.parse_bundle("claude", [migration.Upload("session.jsonl", jsonl(*rows))])
+        chat = bundle.conversations[0]
+        self.assertEqual(chat.title, "Cafe plan")
+        self.assertEqual([event.kind for event in chat.events], ["user", "tool", "tool", "user"])
+        self.assertEqual(chat.events[1].tool_result, "Plan contents")
+        self.assertEqual(chat.events[2].tool_name, "unmatched tool result")
+        self.assertEqual(chat.events[2].tool_result, "[Tool error]\nNot found")
+        self.assertEqual(chat.events[3].text, "Try the other file")
+
+    def test_claude_title_without_session_id_in_renamed_export(self):
+        rows = [
+            {"type": "custom-title", "customTitle": "Cafe plan"},
+            {"type": "user", "sessionId": "c1", "message": {"role": "user", "content": "Read the plan"}},
+        ]
+        bundle = migration.parse_bundle("claude", [migration.Upload("renamed.jsonl", jsonl(*rows))])
+        self.assertEqual(bundle.conversations[0].title, "Cafe plan")
+
+    def test_openclaw_matched_tool_error_is_not_a_user_turn(self):
+        rows = [
+            {"type": "session", "id": "o1"},
+            {"type": "message", "message": {"role": "user", "content": "Read the plan"}},
+            {"type": "message", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/demo/plan.md"}}]}},
+            {"type": "message", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Not found"}]}},
+        ]
+        bundle = migration.parse_bundle("openclaw", [migration.Upload("trace.jsonl", jsonl(*rows))])
+        events = bundle.conversations[0].events
+        self.assertEqual([event.kind for event in events], ["user", "tool"])
+        self.assertEqual(events[1].tool_result, "[Tool error]\nNot found")
+
     def test_opencode_export_keeps_text_and_completed_tool(self):
         data = {
             "info": {"id": "ses_1", "title": "Ship it", "directory": "/repo"},
@@ -99,6 +140,61 @@ class MigrationTests(unittest.TestCase):
             db.close()
         bundle = migration.parse_bundle("hermes", [migration.Upload("state.db", data)])
         self.assertEqual(bundle.conversations[0].title, "SQLite chat")
+        self.assertIsNone(migration.preview(bundle)["kanban"])
+
+    def test_detects_populated_hermes_boards_without_importing_their_artifacts(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, created_at INTEGER)")
+            empty = db.serialize()
+            db.execute("INSERT INTO tasks VALUES ('t_1', 'Private card title', 'todo', 1)")
+            populated = db.serialize()
+        snapshot = migration.Upload("kanban.db", populated)
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as board_archive:
+            for name, data in {
+                "work/kanban.db": populated,
+                "work/board.json": b'{"name":"Release planning"}',
+                "work/attachments/t_1/AGENTS.md": b"Attachment content",
+                "work/attachments/t_1/session.jsonl": jsonl({
+                    "id": "attached-session", "messages": [{"role": "user", "content": "Attachment transcript"}],
+                }),
+            }.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                board_archive.addfile(member, io.BytesIO(data))
+        other_archive = io.BytesIO()
+        with zipfile.ZipFile(other_archive, "w") as board_archive:
+            board_archive.writestr("work/kanban.db", populated)
+            board_archive.writestr("work/board.json", '{"name":"Documentation backlog"}')
+        result = migration.preview(migration.parse_bundle("hermes", [
+            snapshot,
+            migration.Upload("work.tar.gz", archive.getvalue()),
+            migration.Upload("docs.zip", other_archive.getvalue()),
+            migration.Upload("kanban/boards/empty/kanban.db", empty),
+            migration.Upload("kanban/attachments/t_1/SKILL.md", b"Attachment skill"),
+        ]))
+        self.assertEqual(result["kanban"], {
+            "boards": 3, "cards": 3, "titles": ["Hermes Kanban", "Release planning", "Documentation backlog"],
+        })
+        self.assertFalse(result["warnings"])
+        self.assertFalse(result["chats"] or result["instructions"] or result["skills"])
+        self.assertNotIn("Private card title", json.dumps(result))
+        self.assertIsNone(migration.preview(migration.parse_bundle("codex", [snapshot]))["kanban"])
+        empty_board = migration.Upload("kanban.db", empty)
+        self.assertIsNone(migration.preview(migration.parse_bundle("hermes", [empty_board]))["kanban"])
+
+    def test_hermes_kanban_requires_a_task_table_with_kanban_columns(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE tasks (unrelated TEXT)")
+            db.execute("INSERT INTO tasks VALUES ('example')")
+            unrelated = db.serialize()
+            db.execute("DROP TABLE tasks")
+            db.execute("CREATE VIEW tasks AS SELECT 'id' AS id, 'title' AS title, 'todo' AS status, 1 AS created_at")
+            view = db.serialize()
+        for data in (unrelated, view):
+            with self.subTest(data=data[:16]):
+                result = migration.preview(migration.parse_bundle("hermes", [migration.Upload("kanban.db", data)]))
+                self.assertIsNone(result["kanban"])
 
     def test_openclaw_sqlite(self):
         with tempfile.NamedTemporaryFile(suffix=".sqlite") as handle:

@@ -10,8 +10,16 @@ from extensions.python.response_stream._10_log_from_stream import (
     LogFromStream as StreamLog,
 )
 from extensions.python.response_stream._20_live_response import LiveResponse
+from helpers import cache, extension
 from helpers.dirty_json import DirtyJson
 from helpers.log import Log
+
+
+@pytest.fixture(autouse=True)
+def restore_extension_caches():
+    yield
+    cache.clear(extension._CLASSES_CACHE_AREA)
+    cache.clear(extension._EXTENSIONS_CACHE_AREA)
 
 
 def _agent_with_generating_log():
@@ -64,7 +72,7 @@ def test_live_log_updates_omit_unchanged_collections(monkeypatch):
     ]
 
 
-def test_responses_plain_text_completion_finishes_generating_log_as_response():
+def test_responses_plain_text_stays_in_the_generating_log_as_thoughts():
     agent, item = _agent_with_generating_log()
     data = {
         "args": (agent, "Plain final answer."),
@@ -73,12 +81,12 @@ def test_responses_plain_text_completion_finishes_generating_log_as_response():
 
     LogPlainResponses(agent=agent).execute(data=data)
 
-    assert item.type == "response"
-    assert item.heading == ""
+    assert item.type == "agent"
+    assert item.heading == "A0: Calling LLM..."
     assert item.content == "Plain final answer."
-    assert item.update_progress == "none"
-    assert item.kvps["finished"] is True
-    assert agent.loop_data.params_temporary["log_item_response"] is item
+    assert item.kvps["thoughts"] == ["Plain final answer."]
+    assert "finished" not in item.kvps
+    assert "log_item_response" not in agent.loop_data.params_temporary
 
 
 def test_responses_tool_json_keeps_generating_log_as_agent_step():
@@ -99,7 +107,9 @@ def test_responses_tool_json_keeps_generating_log_as_agent_step():
     assert "log_item_response" not in agent.loop_data.params_temporary
 
 
-def test_responses_plain_json_completion_finishes_generating_log_as_response():
+
+
+def test_responses_plain_json_stays_in_the_generating_log_as_thoughts():
     agent, item = _agent_with_generating_log()
     data = {
         "args": (agent, '{"status":"ok"}'),
@@ -108,9 +118,10 @@ def test_responses_plain_json_completion_finishes_generating_log_as_response():
 
     LogPlainResponses(agent=agent).execute(data=data)
 
-    assert item.type == "response"
+    assert item.type == "agent"
     assert item.content == '{"status":"ok"}'
-    assert agent.loop_data.params_temporary["log_item_response"] is item
+    assert item.kvps["thoughts"] == ['{"status":"ok"}']
+    assert "log_item_response" not in agent.loop_data.params_temporary
 
 
 def test_responses_plain_text_completion_does_not_replace_live_response_log():
@@ -180,17 +191,17 @@ async def test_live_response_renders_legacy_message_argument():
     [
         (
             '{"tool_name":"code_execution_tool","tool_args":',
-            "Using code_execution_tool...",
+            "Using code execution tool...",
         ),
         (
             '{"tool_name":"code_execution_tool","tool_args":'
             '{"runtime":"python","code":',
-            "Writing Python code... ",
+            "Writing Python code... (32)",
         ),
         (
             '{"tool_name":"code_execution_tool","tool_args":'
             '{"runtime":"python","code":"pri',
-            "Writing Python code... (3)",
+            "Writing Python code... (33)",
         ),
     ],
 )
@@ -201,7 +212,8 @@ async def test_stream_log_tolerates_partial_tool_arguments(
     log = Log()
     loop_data = LoopData()
     agent = SimpleNamespace(
-        context=SimpleNamespace(log=log),
+        context=SimpleNamespace(log=log, get_data=lambda *args, **kwargs: None),
+        config=SimpleNamespace(profile=None),
         agent_name="A0",
     )
 
@@ -225,16 +237,24 @@ async def test_stream_aliases_reach_all_consumers_canonically(monkeypatch, tool_
     import json
     from agent import Agent
     from helpers import extension
+    from test_tool_step_description import pin_bundled_plugins
+
+    pin_bundled_plugins(monkeypatch)
 
     agent = object.__new__(Agent)
     agent.loop_data = LoopData()
     agent.agent_name = "A0"
-    agent.context = SimpleNamespace(log=Log())
+    agent.config = SimpleNamespace(profile=None)
+    agent.context = SimpleNamespace(log=Log(), get_data=lambda *args, **kwargs: None)
 
     async def no_intervention():
         pass
 
+    real_call_extensions_async = extension.call_extensions_async
+
     async def consume(name, _agent, **kwargs):
+        if name == "tool_step_description":
+            return await real_call_extensions_async(name, _agent, **kwargs)
         assert name == "response_stream"
         assert kwargs["parsed"]["tool_name"] == "code_execution_tool"
         assert kwargs["parsed"]["tool_args"] == {"runtime": "python", "code": "print(1)"}
@@ -243,7 +263,7 @@ async def test_stream_aliases_reach_all_consumers_canonically(monkeypatch, tool_
     agent.handle_intervention = no_intervention
     monkeypatch.setattr(extension, "call_extensions_async", consume)
     await agent.handle_response_stream(json.dumps(tool_request))
-    assert agent.loop_data.params_temporary["log_item_generating"].kvps["step"] == "Writing Python code... (8)"
+    assert agent.loop_data.params_temporary["log_item_generating"].kvps["step"] == "Writing Python code... (38)"
 
 
 def test_native_tool_commentary_keeps_generating_step():
@@ -256,5 +276,20 @@ def test_native_tool_commentary_keeps_generating_step():
     LogPlainResponses(agent=agent).execute(data={
         "args": (agent, result.response), "kwargs": {"llm_result": result},
     })
+    assert item.type == "agent"
+    assert "log_item_response" not in agent.loop_data.params_temporary
+
+
+@pytest.mark.parametrize("response", ["", '{"thoughts":["thinking"]}', '{"headline":"Checking"}'])
+def test_recovered_thoughts_do_not_become_a_final_response(response):
+    from helpers.llm_result import LLMResult
+
+    agent, item = _agent_with_generating_log()
+    result = LLMResult(response=response, reasoning="thinking")
+    LogPlainResponses(agent=agent).execute(data={
+        "args": (agent, response or '{"thoughts":["thinking"]}'),
+        "kwargs": {"llm_result": result},
+    })
+
     assert item.type == "agent"
     assert "log_item_response" not in agent.loop_data.params_temporary

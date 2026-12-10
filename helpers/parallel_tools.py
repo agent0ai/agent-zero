@@ -7,7 +7,9 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, TYPE_CHECKING
 
-from helpers import extract_tools
+from helpers import extract_tools, skill_tools, skills
+from helpers.tool import coerce_bool
+from helpers.tool_actions import requested_actions
 from helpers.defer import DeferredTask, THREAD_BACKGROUND
 from helpers.extension import call_extensions_async
 from helpers.print_style import PrintStyle
@@ -114,7 +116,9 @@ def normalize_parallel_tool_calls(raw_calls: Any) -> list[NormalizedToolCall]:
     return calls
 
 
-def _ensure_parallel_tool_allowed(tool_name: str, tool_args: dict[str, Any]) -> None:
+def _ensure_parallel_tool_allowed(
+    tool_name: str, tool_args: dict[str, Any], agent: "Agent | None" = None
+) -> None:
     if tool_name == "parallel":
         raise ValueError("`parallel` cannot be nested inside another `parallel` call.")
     if (
@@ -129,6 +133,17 @@ def _ensure_parallel_tool_allowed(tool_name: str, tool_args: dict[str, Any]) -> 
         raise ValueError(
             f"`{tool_name}` cannot be used inside `parallel`; call it sequentially."
         )
+    # A skill loads into the calling chat; a worker only inherits what is loaded there.
+    if tool_name == "skills_tool" and "load" in requested_actions("local:skills_tool", tool_args):
+        raise ValueError(
+            "`skills_tool` cannot load a skill inside `parallel`; call it sequentially."
+        )
+    binding = skill_tools.registered(agent).get(tool_name)
+    if binding and binding.skill_name not in skills.get_loaded_skill_names(agent):
+        raise ValueError(
+            f'`{tool_name}` comes from skill "{binding.skill_name}", which is not loaded; '
+            "load the skill sequentially first."
+        )
 
 
 def normalize_job_ids(raw_job_ids: Any) -> list[str]:
@@ -139,20 +154,6 @@ def normalize_job_ids(raw_job_ids: Any) -> list[str]:
     if isinstance(raw_job_ids, list):
         return [str(item) for item in raw_job_ids if str(item).strip()]
     raise ValueError("`job_ids` must be a string or an array of strings.")
-
-
-def coerce_bool(value: Any, default: bool) -> bool:
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in {"1", "true", "yes", "on"}:
-            return True
-        if normalized in {"0", "false", "no", "off"}:
-            return False
-    return bool(value)
 
 
 def coerce_timeout(value: Any) -> int:
@@ -234,7 +235,7 @@ async def start_parallel_jobs(
     calls: list[NormalizedToolCall],
 ) -> list[ParallelJob]:
     for call in calls:
-        _ensure_parallel_tool_allowed(call.tool_name, call.tool_args)
+        _ensure_parallel_tool_allowed(call.tool_name, call.tool_args, agent)
     jobs: list[ParallelJob] = []
     context = agent.context
     job_store = _jobs_for_context(context)
@@ -537,6 +538,9 @@ async def _run_direct_tool_job(parent_context_id: str, job: ParallelJob) -> str:
 
         worker_agent = worker_context.agent0
         worker_agent.last_user_message = parent_context.agent0.last_user_message
+        skills.set_loaded_skill_names(
+            worker_agent, skills.get_loaded_skill_names(parent_context.agent0)
+        )
         worker_agent.loop_data = LoopData()
         return await execute_tool_call(
             worker_agent,
@@ -556,7 +560,7 @@ async def execute_tool_call(
     *,
     log_item: "LogItem | None" = None,
 ) -> str:
-    _ensure_parallel_tool_allowed(tool_name, tool_args)
+    _ensure_parallel_tool_allowed(tool_name, tool_args, agent)
 
     tool = _resolve_parallel_tool(agent, tool_name, tool_args, strict=True)
     if not tool:
@@ -587,12 +591,27 @@ async def execute_tool_call(
             tool_name=tool_name,
         )
         await tool.after_execution(response)
+        _queue_result_media(agent, response)
         await agent.handle_intervention()
         return response.message
     finally:
         if original_get_log_object is not None:
             tool.get_log_object = original_get_log_object
         agent.loop_data.current_tool = None
+
+
+def _queue_result_media(agent: "Agent", response: Any) -> None:
+    """Hand the parent the images a sequential result adds to history after its text."""
+    extras = getattr(response, "additional", None) or {}
+    if extras.get("raw_content"):
+        queue_parallel_parent_history(
+            agent,
+            content={
+                "raw_content": extras["raw_content"],
+                "preview": extras.get("preview") or response.message,
+            },
+            tokens=extras.get("_tokens") or 0,
+        )
 
 
 def _resolve_parallel_tool(
@@ -696,7 +715,7 @@ def _log_parallel_child_started(agent: "Agent", job: ParallelJob) -> None:
     if job.kind == "subordinate":
         job.log_item = agent.context.log.log(
             type="subagent",
-            heading=f"icon://communication {agent.agent_name}: Calling Subordinate Agent",
+            heading="icon://communication Calling Subordinate Agent",
             content="",
             kvps=job.tool_args,
             id=job.log_id,
@@ -714,7 +733,7 @@ def _log_parallel_child_started(agent: "Agent", job: ParallelJob) -> None:
                 f"Failed to derive parallel child log for {job.tool_name}: {exc}"
             )
 
-    heading = f"icon://construction {agent.agent_name}: Using tool '{job.tool_name}'"
+    heading = f"icon://construction Using tool '{job.tool_name}'"
     job.log_item = agent.context.log.log(
         type="tool",
         heading=heading,
