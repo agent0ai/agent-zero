@@ -25,10 +25,10 @@ def get_test_urls():
         base_url = "http://localhost:50101"
 
         urls = {
-            "token_based": f"{base_url}/a2a/t-{token}/.well-known/agent.json",
-            "bearer_auth": f"{base_url}/a2a/.well-known/agent.json",
-            "api_key_header": f"{base_url}/a2a/.well-known/agent.json",
-            "api_key_query": f"{base_url}/a2a/.well-known/agent.json?api_key={token}"
+            "token_based": f"{base_url}/a2a/t-{token}/.well-known/agent-card.json",
+            "bearer_auth": f"{base_url}/a2a/.well-known/agent-card.json",
+            "api_key_header": f"{base_url}/a2a/.well-known/agent-card.json",
+            "api_key_query": f"{base_url}/a2a/.well-known/agent-card.json?api_key={token}"
         }
 
         return {"token": token, "urls": urls}

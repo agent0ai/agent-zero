@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple, TYPE_CHECKING, TypedDict
@@ -27,6 +28,36 @@ CONTEXT_DATA_NAME_CHAT_ACTIVE_SKILLS = "skills_chat_active"
 CONTEXT_DATA_NAME_CHAT_DISABLED_SKILLS = "skills_chat_disabled"
 CONTEXT_DATA_NAME_CHAT_VISIBLE_SKILLS = "skills_chat_visible"
 _WARNED_SKILL_PARSE_PATHS: set[Path] = set()
+_SEARCH_TERM_RE = re.compile(r"[^\W_]+(?:[-_][^\W_]+)*", re.UNICODE)
+_LATIN_DIACRITICS_RE = re.compile(r"[\u0300-\u036f]")
+
+
+def _search_fold(value: Any) -> str:
+    """Casefold Latin diacritics without changing other scripts."""
+    decomposed = unicodedata.normalize("NFKD", str(value or ""))
+    folded: list[str] = []
+    latin_base = False
+    for char in decomposed:
+        if _LATIN_DIACRITICS_RE.fullmatch(char):
+            if not latin_base:
+                folded.append(char)
+            continue
+
+        if unicodedata.combining(char):
+            folded.append(char)
+            continue
+
+        latin_base = unicodedata.name(char, "").startswith("LATIN ")
+        folded.append(char)
+
+    # Recompose preserved non-Latin sequences such as Cyrillic ё and Greek ά
+    # so their marks remain part of the searchable token.
+    return unicodedata.normalize("NFC", "".join(folded)).casefold()
+
+
+def _search_tokens(text: str) -> list[str]:
+    """Split folded text into words while preserving compound skill names."""
+    return _SEARCH_TERM_RE.findall(text)
 
 
 class ActiveSkillEntry(TypedDict, total=False):
@@ -243,7 +274,7 @@ def parse_frontmatter(frontmatter_text: str) -> Tuple[Dict[str, Any], List[str]]
 
     if yaml is not None:
         try:
-            parsed = yaml.safe_load(frontmatter_text)  # type: ignore[attr-defined]
+            parsed = yaml.load(frontmatter_text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))  # type: ignore[attr-defined]
         except Exception as exc:
             errors.append(f"Invalid YAML frontmatter: {exc}")
             return {}, errors
@@ -548,11 +579,11 @@ def search_skills(
     agent: Agent|None=None,
     include_hidden: bool = False,
 ) -> List[Skill]:
-    q = (query or "").strip().lower()
+    q = _search_fold(query).strip()
     if not q:
         return []
 
-    raw_terms = re.findall(r"[a-z0-9][a-z0-9_-]*", q)
+    raw_terms = _search_tokens(q)
     terms = [
         t for t in raw_terms
         if len(t) >= 4 or any(ch.isdigit() for ch in t)
@@ -565,10 +596,10 @@ def search_skills(
 
     scored: List[Tuple[int, Skill]] = []
     for s in candidates:
-        name = s.name.lower()
-        desc = (s.description or "").lower()
-        tags = [t.lower() for t in s.tags]
-        triggers = [t.lower() for t in s.triggers]
+        name = _search_fold(s.name)
+        desc = _search_fold(s.description)
+        tags = [_search_fold(t) for t in s.tags]
+        triggers = [_search_fold(t) for t in s.triggers]
 
         score = 0
         if q == name:
@@ -716,6 +747,7 @@ def normalize_visibility_policy(raw: Any) -> dict[str, Any]:
     return policy
 
 
+@extensible
 def get_visibility_policy(agent: Agent | None) -> dict[str, Any]:
     if not agent:
         return normalize_visibility_policy(None)

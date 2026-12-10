@@ -21,14 +21,19 @@ class OAuthAccountDummyKey(Extension):
         if service.lower() not in oauth_provider_ids():
             return
 
-        result = str(data.get("result") or "").strip()
-        if (not result or result == "None") and oauth_provider_is_connected(service):
+        if oauth_provider_is_connected(service):
+            # Account-backed models authenticate to the local proxy with its
+            # process credential, regardless of legacy stored API-key values.
             data["result"] = DUMMY_API_KEY
 
 
 def oauth_provider_is_connected(provider_id: str) -> bool:
     try:
-        status = get_provider(provider_id).status()
+        provider = get_provider(provider_id)
+        is_connected = getattr(provider, "is_connected", None)
+        if callable(is_connected):
+            return is_connected()
+        status = provider.status()
     except Exception:
         return False
     if not isinstance(status, dict):

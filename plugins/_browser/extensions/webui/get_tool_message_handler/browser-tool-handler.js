@@ -247,12 +247,6 @@ function firstOk(response) {
   return {};
 }
 
-function browserResultFromRenderedStep(step) {
-  if (!step) return {};
-  const contentText = step.querySelector(".process-step-detail-content")?.textContent || "";
-  return parseBrowserResult(contentText);
-}
-
 function shouldRenderBrowserScreenshotKvp(result = {}, kvps = {}) {
   if (buildBrowserCanvasPayload(result, kvps)) return true;
   const action = normalizeBrowserAction(kvps);
@@ -477,63 +471,63 @@ function startBrowserScreenshotPreview(button, image, resolveBrowserPayload) {
   return cleanup;
 }
 
-function drawBrowserTool({
-  id,
-  type,
-  heading,
-  content,
-  kvps,
-  timestamp,
-  agentno = 0,
-  ...additional
-}) {
-  const args = arguments[0];
+function drawBrowserTool(args) {
+  const { id, heading, content } = args;
+  const { browser_failed: loggedFailure, ...kvps } = args.kvps ?? {};
   const title = cleanStepTitle(heading);
-  const displayKvps = { ...kvps };
   const headerLabels = [
-    kvps?._tool_name && { label: kvps._tool_name, class: "tool-name-badge" },
+    kvps._tool_name && { label: kvps._tool_name, class: "tool-name-badge" },
   ].filter(Boolean);
   const contentText = String(content ?? "");
-  const displayContent = beautifyJsonForDisplay(contentText);
   const browserResult = parseBrowserResult(contentText);
-  const screenshotUri = staticScreenshotUri(kvps);
-  const browserId = browserIdFromResult(browserResult, kvps);
-  const browserCanvasPayload = buildBrowserCanvasPayload(browserResult, kvps);
-  const browserPreviewLabel = screenshotUri
-    ? "Open Browser screenshot"
-    : browserId
-    ? `Open Browser surface for Browser ${browserId}`
-    : "Open Browser surface from screenshot";
-  if (shouldRenderBrowserScreenshotKvp(browserResult, kvps)) {
+  const action = normalizeBrowserAction(kvps);
+  const closed = NO_SCREENSHOT_ACTIONS.has(action);
+  const url = kvps.url || ((action === "open" || action === "screenshot") && browserResult.state?.currentUrl);
+  const displayKvps = {
+    ...(kvps.browser_startup_hint && !contentText && {
+      "icon://info[Browser setup]": kvps.browser_startup_hint,
+    }),
+    ...(kvps.action != null && { action: kvps.action }),
+    ...(url && { url }),
+  };
+  const screenshotUri = closed ? "" : staticScreenshotUri(kvps);
+  const batchResults = Array.isArray(browserResult) ? browserResult : browserResult.result;
+  const failed = loggedFailure ?? (
+    browserResult.ok === false ||
+    (action !== "content" && browserResult.error) ||
+    (action === "multi" && Array.isArray(batchResults) && batchResults.some(item => item?.ok === false)) ||
+    contentText.startsWith(`Browser ${action} failed:`) ||
+    contentText.startsWith("Browser runtime unavailable:") ||
+    contentText.startsWith("Unknown browser action:")
+  );
+  let displayContent = "";
+  if (failed) {
+    displayContent = "Browser action failed. See View details.";
+  } else if (action === "screenshot" && screenshotUri) {
+    displayContent = screenshotUri.split("/").at(-1).split("&t=")[0];
+  }
+  const browserPreviewLabel = screenshotUri ? "Open Browser screenshot" : "Open live Browser";
+  if (!closed && (screenshotUri || shouldRenderBrowserScreenshotKvp(browserResult, kvps))) {
     displayKvps[BROWSER_SCREENSHOT_KVP_KEY] = "";
   }
-  if (screenshotUri) {
-    displayKvps[BROWSER_SCREENSHOT_KVP_KEY] = screenshotUri;
-  }
-  delete displayKvps[BROWSER_SNAPSHOT_META_KEY];
   const browserButton = createActionButton(
     "visibility",
     "Browser",
     () => openBrowserSurface(
-      buildBrowserCanvasPayload(browserResult, kvps, "tool")
-      || {
-        browserId,
-        contextId: browserContextIdFromResult(browserResult, kvps),
-        source: "tool",
-      },
+      buildBrowserCanvasPayload(browserResult, kvps, "tool") || { source: "tool" },
     ),
   );
   browserButton.setAttribute("title", "Open Browser");
   browserButton.setAttribute("aria-label", "Open Browser");
   browserButton.setAttribute("data-bs-placement", "top");
   browserButton.setAttribute("data-bs-trigger", "hover");
-  const actionButtons = [browserButton];
+  const actionButtons = closed ? [] : [browserButton];
 
   if (contentText.trim()) {
     actionButtons.push(
       createActionButton("detail", "", () =>
         stepDetailStore.showStepDetail(
-          buildDetailPayload(args, { headerLabels, content: displayContent }),
+          buildDetailPayload(args, { headerLabels, kvps, content: beautifyJsonForDisplay(contentText) }),
         ),
       ),
       createActionButton("copy", "", () => copyToClipboard(contentText)),
@@ -553,11 +547,7 @@ function drawBrowserTool({
   });
   renderBrowserScreenshotKvp(
     result.kvpsTable,
-    () => (
-      buildBrowserCanvasPayload(browserResultFromRenderedStep(result.step), kvps)
-      || browserCanvasPayload
-      || buildBrowserCanvasPayload({}, kvps)
-    ),
+    () => buildBrowserCanvasPayload(browserResult, kvps),
     browserPreviewLabel,
     screenshotUri,
   );

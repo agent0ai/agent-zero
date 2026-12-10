@@ -17,19 +17,16 @@
                     </div> -->
 
 
-                <div class="projects-setting-row" style="padding: 1rem 0;">
-                    <div class="projects-setting-text">
-                        <label class="projects-form-label">Inject project structure into context window</label>
-                        <span class="projects-form-description">When turned on, the project file structure will be
-                            injected into the context window of the agent. This is useful for agents that need to
-                            have an overview of project folders and files at all times.</span>
-                    </div>
-                    <div class="projects-setting-control">
-                        <label class="toggle">
-                            <input type="checkbox" x-model="$store.projects.selectedProject.file_structure.enabled">
-                            <span class="toggler"></span>
-                        </label>
-                    </div>
+                <div class="projects-form-group">
+                    <label class="projects-form-label" for="project-inject-file-structure">Inject project structure into context window</label>
+                    <span class="projects-form-description" id="project-inject-file-structure-description">When turned on,
+                        the project file structure will be injected into the context window of the agent. This is useful
+                        for agents that need to have an overview of project folders and files at all times.</span>
+                    <label class="toggle">
+                        <input type="checkbox" id="project-inject-file-structure" aria-describedby="project-inject-file-structure-description"
+                            x-model="$store.projects.selectedProject.file_structure.enabled">
+                        <span class="toggler"></span>
+                    </label>
                 </div>
 
                 <div x-show="$store.projects.selectedProject.file_structure.enabled">

@@ -12,6 +12,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from helpers.files import validate_dir_name  # noqa: E402
+
 
 def _load_skills_import_module(tmp_path):
     module_name = "test_skills_import_module"
@@ -24,6 +26,7 @@ def _load_skills_import_module(tmp_path):
 
     files = types.ModuleType("helpers.files")
     files.get_abs_path = lambda *parts: str(tmp_path.joinpath(*parts))
+    files.validate_dir_name = validate_dir_name
 
     skills = types.ModuleType("helpers.skills")
     skills.discover_skill_md_files = lambda root: sorted(Path(root).rglob("SKILL.md"))
@@ -213,3 +216,55 @@ def test_list_skills_has_mcp_style_search():
     assert "skillSearch" in list_store
     assert "matchesSearchQuery" in list_store
     assert "clearSkillSearch()" in list_store
+
+
+def test_overwrite_preview_keeps_existing_skill(tmp_path):
+    skills_import = _load_skills_import_module(tmp_path)
+
+    source = tmp_path / "pack"
+    (source / "example").mkdir(parents=True)
+    (source / "example" / "SKILL.md").write_text("new", encoding="utf-8")
+    existing = tmp_path / "usr" / "skills" / "pack" / "example" / "SKILL.md"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("old", encoding="utf-8")
+
+    preview = skills_import.import_skills(str(source), conflict="overwrite", dry_run=True)
+    assert preview.imported == [existing.parent]
+    assert existing.read_text(encoding="utf-8") == "old"
+
+    skills_import.import_skills(str(source), conflict="overwrite")
+    assert existing.read_text(encoding="utf-8") == "new"
+
+
+def test_failed_overwrite_keeps_existing_skill(monkeypatch, tmp_path):
+    skills_import = _load_skills_import_module(tmp_path)
+
+    source = tmp_path / "pack"
+    (source / "example").mkdir(parents=True)
+    (source / "example" / "SKILL.md").write_text("new", encoding="utf-8")
+    existing = tmp_path / "usr" / "skills" / "pack" / "example" / "SKILL.md"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("old", encoding="utf-8")
+
+    def fail_copy(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(skills_import.shutil, "copytree", fail_copy)
+    with pytest.raises(OSError, match="disk full"):
+        skills_import.import_skills(str(source), conflict="overwrite")
+
+    assert existing.read_text(encoding="utf-8") == "old"
+    assert [p.name for p in existing.parent.parent.iterdir()] == ["example"]
+
+
+def test_preview_creates_no_folders(tmp_path):
+    skills_import = _load_skills_import_module(tmp_path)
+
+    source = tmp_path / "pack"
+    (source / "example").mkdir(parents=True)
+    (source / "example" / "SKILL.md").write_text("new", encoding="utf-8")
+
+    preview = skills_import.import_skills(str(source), dry_run=True)
+
+    assert preview.imported == [tmp_path / "usr" / "skills" / "pack" / "example"]
+    assert not (tmp_path / "usr").exists()

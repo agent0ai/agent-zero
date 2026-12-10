@@ -9,6 +9,7 @@ const model = {
   rowMenuStyle: {},
   rowListExtensions: { chat: {}, task: {} },
   _initialized: false,
+  _wasMobile: false,
 
   // Centralized collapse state for all sidebar sections (persisted in localStorage)
   sectionStates: {
@@ -83,11 +84,14 @@ const model = {
     }
   },
 
-  // Handle browser resize to show/hide sidebar based on viewport width
+  // Close the sidebar when the layout turns mobile. Mobile keyboards resize the
+  // viewport too, so resizes within the mobile layout keep it as the user left it.
   handleResize() {
-    if (this.isMobile()) {
+    const mobile = this.isMobile();
+    if (mobile && !this._wasMobile) {
       this.isOpen = false;
     }
+    this._wasMobile = mobile;
     this.menuClose();
     this.rowMenuClose();
   },

@@ -9,7 +9,7 @@ import { store as notificationStore } from "/components/notifications/notificati
 import { store as preferencesStore } from "/components/sidebar/bottom/preferences/preferences-store.js";
 import { store as inputStore } from "/components/chat/input/input-store.js";
 import { store as chatsStore } from "/components/sidebar/chats/chats-store.js";
-import { store as tasksStore } from "/components/sidebar/tasks/tasks-store.js";
+import { store as tasksStore } from "/plugins/_scheduler/webui/sidebar/tasks-store.js";
 import { store as chatTopStore } from "/components/chat/top-section/chat-top-store.js";
 import { store as _tooltipsStore } from "/components/tooltips/tooltip-store.js";
 import { store as messageQueueStore } from "/components/chat/message-queue/message-queue-store.js";
@@ -86,11 +86,14 @@ function finishChatLoading(id) {
 
 export async function sendMessage(options = {}) {
   // Rapid clicks or Enter presses must not issue duplicate sends while the first is still in flight
-  if (sendMessage.inFlight) return;
+  if (sendMessage.inFlight) return false;
   sendMessage.inFlight = true;
   try {
     const hasProvidedMessage = Object.prototype.hasOwnProperty.call(options, "message");
     let message = String(hasProvidedMessage ? options.message : inputStore.message).trim();
+    if (!options.attachments && attachmentsStore.pendingFiles) {
+      if (!(await inputStore.waitForPendingFiles(message))) return false;
+    }
     let attachmentsWithUrls = options.attachments || attachmentsStore.getAttachmentsForSending();
     let hasAttachments = attachmentsWithUrls.length > 0;
 
@@ -112,14 +115,11 @@ export async function sendMessage(options = {}) {
 
     if (message || hasAttachments) {
       // Check if agent is busy - queue instead of sending
-      if (chatsStore.selectedContext?.running || messageQueueStore.hasQueue) {
+      if (sendContext === context && (chatsStore.selectedContext?.running || messageQueueStore.hasQueue)) {
         const success = messageQueueStore.addToQueue(message, attachmentsWithUrls);
-        // no await for the queue
-        // if (success) {
-          if (shouldResetInput) inputStore.reset();
-          adjustTextareaHeight();
-        // }
-        return;
+        if (shouldResetInput) inputStore.reset();
+        adjustTextareaHeight();
+        return success;
       }
 
       // Sending a message is an explicit user intent to go to the bottom
@@ -189,13 +189,18 @@ export async function sendMessage(options = {}) {
         forceScrollChatToBottom();
       } else {
         setContext(jsonResponse.context);
+        return true;
       }
     }
   } catch (e) {
     toastFetchError("Error sending message", e); // Will use new notification system
   } finally {
     sendMessage.inFlight = false;
+    if (modelGateStore.pending && !modelGateStore.dispatching) {
+      void modelGateStore.dispatchPendingIfConfigured();
+    }
   }
+  return false;
 }
 globalThis.sendMessage = sendMessage;
 
@@ -396,10 +401,13 @@ export async function applySnapshot(snapshot, options = {}) {
   // If the chat has been reset, reset cursors and request a resync from the caller.
   // Note: on first snapshot after a context switch, lastLogGuid is intentionally empty,
   // so the mismatch is expected and should not trigger a second state_request/poll.
+  const firstSnapshot = !lastLogGuid;
   if (lastLogGuid != snapshot.log_guid) {
     if (lastLogGuid) {
+      modelGateStore.resetContext(snapshot.context);
       msgs.resetMessageRenderState();
       lastLogVersion = 0;
+      lastSpokenNo = 0;
       lastLogGuid = snapshot.log_guid;
       if (typeof onLogGuidReset === "function") {
         await onLogGuidReset();
@@ -413,7 +421,8 @@ export async function applySnapshot(snapshot, options = {}) {
 
   if (lastLogVersion != snapshot.log_version) {
     updated = true;
-    if (snapshot.logs?.[0]?.no === 0) {
+    // Context selection already cleared history; keep any first send rendered since then.
+    if (!firstSnapshot && snapshot.logs?.[0]?.no === 0) {
       msgs.resetMessageRenderState();
     }
     await setMessages(modelGateStore.mergeSyntheticMessages(snapshot.logs, context));
@@ -685,8 +694,8 @@ function removeClassFromElement(element, className) {
   element.classList.remove(className);
 }
 
-export function justToast(text, type = "info", timeout = 5000, group = "") {
-  notificationStore.addFrontendToastOnly(type, text, "", timeout / 1000, group);
+export function justToast(text, type = "info", timeout = 5000, group = "", copyable = true) {
+  notificationStore.addFrontendToastOnly(type, text, "", timeout / 1000, group, undefined, copyable);
 }
 globalThis.justToast = justToast;
 

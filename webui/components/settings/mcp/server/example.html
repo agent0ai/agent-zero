@@ -18,6 +18,7 @@
                     <p style="margin: 0 0 8px 0; color: var(--color-text-secondary); font-size: 14px;">
                         The token used in the URL is automatically generated from your username and password.
                         This same token is also used for external API endpoints. The token changes when you update your credentials.
+                        Streamable HTTP clients can send it as an <code>Authorization: Bearer</code> header instead, which keeps it out of URLs and logs.
                     </p>
                     <div style="margin-top: 8px;">
                         <label style="display: block; margin-bottom: 4px; color: var(--color-text-secondary); font-size: 12px; font-weight: 600;">Token:</label>
@@ -90,7 +91,8 @@
                             },
                             "agent-zero-http": {
                                 "type": "streamable-http",
-                                "url": `${url}/mcp/t-${token}${projectPath}/http`
+                                "url": `${url}/mcp${projectPath}/http`,
+                                "headers": { "Authorization": `Bearer ${token}` }
                             }
                         }
                     }, null, 2);
@@ -117,7 +119,7 @@
     <style>
         #mcp-server-example {
             width: 100%;
-            height: 15em;
+            height: 17em;
         }
     </style>
 

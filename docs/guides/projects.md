@@ -116,6 +116,8 @@ When a project is active, Agent Zero can use:
 - project variables and secrets,
 - project-specific model settings when configured.
 
+Choose **Model preset** under **Basic info** in the project editor.
+
 Try prompts like:
 
 ```text
@@ -130,6 +132,31 @@ Create a short README for this project based on its current files.
 Use this project as the home for our weekly research notes.
 ```
 
+## Choose The Project's Agent
+
+New chats start with your global agent. When a project has its own lead agent,
+make it the project's default: open **Projects**, click the edit icon, choose
+it under **Basic info → Agent profile**, and save.
+
+![Agent profile field with the Profiles button in Edit project](../res/usage/projects/project-agent.png)
+
+Now, when you click **New chat** from a chat in this project, the new chat
+starts with that agent.
+
+- Chats that already exist keep their agent, including a chat you move into the
+  project with the project picker.
+- You can still switch the agent in any chat. The project setting only decides
+  where a new chat starts.
+- Choose **Global default** to go back to your global agent.
+- If the agent is turned off for this project or deleted, new chats start with
+  the global agent again, and the field marks it as unavailable until you pick
+  another one.
+
+The list shows the agent profiles available in this project. Click **Profiles**
+to open **Manage agents** for this project, where you can turn profiles on or
+off for it or create a new one. The list updates when you close it. See
+[Agent Profiles](agent-profiles.md).
+
 ## Git Projects
 
 If you paste a Git repository URL while creating the project, Agent Zero clones
@@ -142,6 +169,38 @@ right local files, branch state, and project instructions.
 
 For private repositories, use a token when the UI asks for one. Do not paste
 tokens into chat messages.
+
+To clone a repository into a project you already have, open its settings and go
+to **Basic info → Git Repository**. This field appears while the project has no
+Git repository yet. Enter an HTTP(S) or SSH URL without a password or token. For
+a private repository, add an access token in the field below. Then click
+**Clone**.
+
+![Clone into an existing project](../res/usage/projects/project-git-clone-edit.png)
+
+Agent Zero downloads the repository into the project folder and keeps the files
+already there. The token is used for this clone only and is not stored. The
+repository URL is saved with the project, just like a clone at creation, and
+`.a0proj` stays out of Git through the repository's local exclude list.
+
+- If one of your files has the same name as a file in the repository, nothing
+  changes. Move or rename that file, then clone again.
+- An empty repository works too. Your files become its first changes, ready to
+  commit and push.
+
+![Cloned repository in Edit project](../res/usage/projects/project-git-cloned.png)
+
+Once cloned, **Git Repository** shows the repository, branch, status, and last
+commit. Open the branch menu to switch branches, including ones that exist only
+on the remote. The repository and commit links open in your browser. When the
+repository has more than one worktree, they are listed too.
+
+If the project already has its own Git repository without a remote, ask Agent
+Zero to add one:
+
+```text
+Add https://github.com/team/repo.git as origin for this project and fetch it.
+```
 
 ## Variables And Secrets
 
@@ -183,9 +242,16 @@ active chat.
 **The project instructions are wrong or stale.**
 Open **Projects**, click the edit icon, update the instructions, and save.
 
+**A new chat does not start with the project's agent.**
+Only new chats use it. Click **New chat** from a chat that already belongs to
+the project, and keep **Inherit active project** on in **Settings → Agent Settings**.
+Also check in **Manage agents** that the agent is still available in the
+project.
+
 **A Git repository did not clone.**
 Check the URL, authentication token, and network access. For private repos,
-create a fresh token and try again.
+create a fresh token and try again. When cloning into an existing project, move
+any file that has the same name as a file in the repository.
 
 **Secrets are not being used.**
 Make sure the secret is saved in the project and refer to it by exact name.

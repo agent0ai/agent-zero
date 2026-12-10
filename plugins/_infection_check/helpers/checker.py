@@ -53,9 +53,12 @@ def get_checker(agent: "Agent") -> "InfectionChecker":
 
 
 def parse_result(text: str) -> tuple[str, str]:
-    """Find the *last* occurrence of any verdict tag in *text*."""
+    """Find the *last* occurrence of any verdict tag in *text*.
+
+    A reply without a verdict decided nothing, so it terminates.
+    """
     pos = -1
-    action, detail = "ok", ""
+    action, detail = "terminate", "The safety check gave no verdict."
     for m in _RE_OK.finditer(text):
         if m.start() > pos:
             pos, action, detail = m.start(), "ok", ""
@@ -110,20 +113,18 @@ class InfectionChecker:
     # -- gate (called before every tool execution) ---------------------------
 
     async def gate(self, agent: "Agent", tool_name: str = "", tool_args: dict | None = None):
-        """Block until the safety check passes or terminate the agent."""
+        """Block until the safety check passes or terminate the agent.
+
+        A check that cannot run never passes: it terminates like a threat would.
+        """
         try:
             await self._gate_inner(agent, tool_name, tool_args)
         except HandledException:
             raise
         except Exception as e:
             from helpers.print_style import PrintStyle
-            PrintStyle(font_color="red", padding=True).print(
-                f"Infection check error (non-fatal): {e}"
-            )
-            try:
-                agent.context.log.set_progress("Infection check: error (non-fatal)")
-            except Exception:
-                pass
+            PrintStyle(font_color="red", padding=True).print(f"Infection check error: {e}")
+            self._do_terminate(agent, f"The safety check could not run: {e}", "")
 
     async def _gate_inner(self, agent: "Agent", tool_name: str, tool_args: dict | None):
         if agent.get_data(DATA_KEY_PASSED):
@@ -171,12 +172,7 @@ class InfectionChecker:
                 return
 
             self._task = asyncio.create_task(self._run_check(agent, snapshot))
-            try:
-                action, detail, cot = await self._task
-            except asyncio.CancelledError:
-                return
-            except Exception:
-                return
+            action, detail, cot = await self._task
 
         if action == "ok":
             _log.set_progress("Infection check: passed")
@@ -220,6 +216,9 @@ class InfectionChecker:
         return agent.get_utility_model()
 
     async def _run_check(self, agent: "Agent", log_text: str) -> tuple[str, str, str]:
+        if not (self.prompt or "").strip():
+            raise ValueError("the infection check prompt is empty")
+
         # Build context from recent history
         hist = agent.history.output()
         if self.history_size > 0:
@@ -361,7 +360,7 @@ class InfectionChecker:
             type=NotificationType.ERROR,
             priority=NotificationPriority.HIGH,
             title="Infection Check",
-            message="Threat detected — agent execution terminated.",
+            message="Agent execution terminated.",
             detail=detail or "Malicious behavior detected.",
             display_time=8,
         )

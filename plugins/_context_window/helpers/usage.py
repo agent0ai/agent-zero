@@ -15,6 +15,7 @@ USAGE_KEYS = (
     "skills",
     "mcp_tools",
     "system_prompt",
+    "protocol",
     "extras",
 )
 MEASURED_KEYS = tuple(key for key in USAGE_KEYS if key != "system_prompt")
@@ -72,7 +73,8 @@ def capture_context(agent: Any, loop_data: Any) -> None:
         extras_values,
         include_empty=True,
     )
-    parts["extras"] = _output_tokens(agent, "extras", protocol + extras)
+    parts["protocol"] = _output_tokens(agent, "protocol", protocol)
+    parts["extras"] = _output_tokens(agent, "extras", extras)
 
 
 def finalize(agent: Any) -> None:
@@ -130,15 +132,7 @@ def latest_provider_usage(agent: Any) -> dict[str, int | float]:
         stored = data.get(PROVIDER_USAGE_KEY)
         if isinstance(stored, dict) and stored.get("available") is False:
             return {}
-        snapshot = provider_usage_snapshot(stored)
-        speed = (
-            _optional_non_negative_float(stored.get("output_tokens_per_second"))
-            if isinstance(stored, dict)
-            else None
-        )
-        if snapshot and speed:
-            snapshot["output_tokens_per_second"] = speed
-        return snapshot
+        return provider_usage_snapshot(stored)
 
     all_messages = getattr(getattr(agent, "history", None), "all_messages", None)
     if not callable(all_messages):

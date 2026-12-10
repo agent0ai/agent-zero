@@ -41,7 +41,7 @@
 - `WsHandler` defines `process(...)`.
 - `WsHandler` defines `requires_auth(...)`.
 - `WsHandler` defines `requires_csrf(...)`.
-- `WsHandler` defines `requires_api_key(...)`.
+- `WsHandler` defines `requires_api_key(...)`; only a string key is compared with the MCP token, in constant time.
 - `WsHandler` defines `requires_loopback(...)`.
 - `WsHandler.emit_to(..., max_payload_bytes=...)` delegates optional serialized-size enforcement to `WsManager` so protocol handlers can apply negotiated peer ceilings without duplicating envelope logic.
 - The namespace wildcard dispatcher sends manager-produced handler responses

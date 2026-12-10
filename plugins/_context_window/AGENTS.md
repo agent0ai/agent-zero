@@ -3,31 +3,27 @@
 ## Purpose
 
 - Own context-window token accounting, the usage API, the composer indicator,
-  its popover, its Interface visibility row, and per-call output speed.
+  its popover, and its Interface visibility row.
 
 ## Ownership
 
 - `helpers/usage.py` owns per-prompt bucket measurement and reconciliation.
 - `helpers/currency.py` owns optional USD exchange-rate lookup and validation.
-- `helpers/output_speed.py` owns output-speed timing and measurement.
 - `extensions/python/` records prompt parts at their source extension points,
-  preserves terminal streamed usage, captures optional provider usage, and
-  times streamed output.
+  preserves terminal streamed usage, and captures optional provider usage.
 - `api/context_window.py` exposes the active chat's token usage and effective
   model limit plus display flags and price-currency metadata without returning
   prompt content or modifying stored provider usage.
 - `webui/` and `extensions/webui/` own the Alpine store, indicator, popover,
-  model-override refresh, plugin display settings, Interface visibility row,
-  and generation-step speed label.
+  model-override refresh, plugin display settings, and Interface visibility row.
 
 ## Local Contracts
 
-- The six used-token buckets are `messages`, `system_tools`, `skills`,
-  `mcp_tools`, `system_prompt`, and `extras`.
+- The seven used-token buckets are `messages`, `system_tools`, `skills`, `mcp_tools`, `system_prompt`, `protocol`, and `extras`.
 - Tools, MCP tools, and the available-skills catalog are measured from their
   extensible prompt builders, never inferred from rendered headings.
 - Loaded skill instructions are removed from Messages and added to Skills.
-- Protocol and prompt extras are reported together as Extras.
+- Protocol and prompt extras are reported as separate Protocol and Extras rows.
 - Messages reuse the history record token ledger; independently rendered
   fragments use a bounded, content-addressed, runtime-only cache.
 - Bucket totals reconcile to the already-stored prompt token total; the
@@ -37,28 +33,8 @@
   keep the fast ledger path.
 - The prompt estimate never guesses provider-specific image token costs or
   counts embedded image bytes as text.
-- Provider price, cache hit, input/output tokens, and output speed form a flat
-  summary without diagnostic detail rows and share the same regular-weight
-  typography.
-- Output speed is (provider output tokens - 1) divided by the seconds between
-  the first and last streamed delta of one main model call, stamped when Agent
-  Zero receives each delta. It excludes time to first token. When the
-  provider reports reasoning tokens that were not streamed (hidden or only
-  summarized), they ran outside the stream, so only the answer counts: output
-  tokens minus reasoning tokens over the answer deltas. It is omitted, never
-  estimated, when the provider reports no output tokens, the call was paused,
-  or the window is under one second. A pause is flagged at
-  `handle_intervention`, where the agent actually waits.
-- Timing relies on two core behaviors: stream callbacks wait out a pause inside
-  `handle_intervention`, and `call_chat_model_turn` hands the timed callbacks to
-  `unified_turn`, whose usage drain keeps calling them to the terminal chunk.
-- The speed joins the generation log item's kvps as `output_speed` at
-  `message_loop_result`, after the core and Context Doctor rewrites, so it
-  persists with the chat and labels each finished generation step. It is logged
-  for handled (`skip_default_processing`) turns too: it describes the call, not
-  the result.
-- Step speed labels follow the `contextWindowUsage` visibility setting through
-  a root `hide-output-speed` class.
+- Provider price, cache hit, and input/output tokens form a flat summary without
+  diagnostic detail rows and share the same regular-weight typography.
 - Provider rows are exposed only when the provider or transport reports their
   values; unavailable price and cache data render no row.
 - Global `show_breakdown`, `show_price`, `show_cache_hit`, and `show_tokens`
@@ -100,9 +76,8 @@
 ## Verification
 
 - Run `conda run -n a0 pytest plugins/_context_window/tests`.
-- Smoke-test the indicator, popover, chat switching, post-run refresh,
-  generation-step speed labels, and mobile/desktop visibility against the live
-  WebUI.
+- Smoke-test the indicator, popover, chat switching, post-run refresh, and
+  mobile/desktop visibility against the live WebUI.
 
 ## Child DOX Index
 

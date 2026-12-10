@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import socket
 import subprocess
 import sys
@@ -356,7 +357,14 @@ def test_self_update_selector_tag_options_hide_latest_when_durable_updater_lacks
     assert higher_major_versions == []
 
 
-def test_self_update_update_info_uses_current_branch_for_latest_version(monkeypatch):
+@pytest.mark.parametrize("timeout_override, expected_timeout", [(None, 600), ("900", 900)])
+def test_self_update_update_info_uses_current_branch_for_latest_version(
+    monkeypatch, timeout_override, expected_timeout,
+):
+    if timeout_override is None:
+        monkeypatch.delenv("A0_SELF_UPDATE_HEALTH_TIMEOUT_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("A0_SELF_UPDATE_HEALTH_TIMEOUT_SECONDS", timeout_override)
     monkeypatch.setattr(
         self_update,
         "get_repo_version_info",
@@ -423,6 +431,8 @@ def test_self_update_update_info_uses_current_branch_for_latest_version(monkeypa
 
     info = self_update.get_update_info()
 
+    assert info["defaults"]["health_timeout_seconds"] == expected_timeout
+    assert load_self_update_manager().DEFAULT_HEALTH_TIMEOUT_SECONDS == expected_timeout
     assert info["current_branch_latest"] == {
         "branch": "main",
         "supported": True,
@@ -684,7 +694,7 @@ def test_self_update_recovery_script_and_docs_are_present():
     script_content = script_path.read_text(encoding="utf-8")
     docs_path = PROJECT_ROOT / "docs" / "guides" / "troubleshooting.md"
     docs_content = docs_path.read_text(encoding="utf-8")
-    dockerfile_path = PROJECT_ROOT / "docker" / "run" / "Dockerfile"
+    dockerfile_path = PROJECT_ROOT / "Dockerfile"
     dockerfile_content = dockerfile_path.read_text(encoding="utf-8")
 
     assert 'trigger-update "$@"' in script_content
@@ -693,7 +703,9 @@ def test_self_update_recovery_script_and_docs_are_present():
     assert "/exe/a0-self-update.log" in docs_content
     assert "reload the current browser window" in docs_content
     assert "main` and `latest`" in docs_content
-    assert "/exe/trigger_self_update.sh" in dockerfile_content
+    assert "source=docker/run/fs,target=/runtime" in dockerfile_content
+    assert "cp -a /runtime/. /" in dockerfile_content
+    assert os.access(script_path, os.X_OK)
 
 
 def test_self_update_schedule_rejects_missing_tag_on_branch(monkeypatch, tmp_path):
@@ -821,6 +833,32 @@ def test_self_update_manager_queues_update_with_main_latest_defaults(monkeypatch
     assert payload["backup_conflict_policy"] == "rename"
     assert captured["path"] == manager.TRIGGER_FILE
     assert captured["payload"]["tag"] == "latest"
+
+
+def test_self_update_manager_usr_backup_preserves_contents_with_old_timestamps(tmp_path):
+    manager = load_self_update_manager()
+    source = tmp_path / "repo" / "usr" / "old.txt"
+    source.parent.mkdir(parents=True)
+    content = b"backup content\n" * 1000
+    source.write_bytes(content)
+    os.utime(source, (0, 0))
+
+    backup = manager.create_usr_backup(
+        repo_dir=source.parent.parent,
+        backup_path=str(tmp_path / "backups"),
+        backup_name="old-dates.zip",
+        conflict_policy="fail",
+        logger=manager.NullLogger(),
+    )
+
+    with zipfile.ZipFile(backup) as archive:
+        assert archive.testzip() is None
+        assert archive.read("usr/old.txt") == content
+        info = archive.getinfo("usr/old.txt")
+        assert info.date_time == (1980, 1, 1, 0, 0, 0)
+        assert info.compress_type == zipfile.ZIP_DEFLATED
+        assert info.compress_size < info.file_size
+    assert source.stat().st_mtime == 0
 
 
 def test_self_update_manager_usr_backup_skips_broken_symlinks(tmp_path):
@@ -1083,7 +1121,6 @@ def test_self_update_manager_desktop_ssh_cleanup_failure_does_not_block_startup(
         "load_request_file",
         lambda: (request_data, "branch: main\ntag: v1.2\n"),
     )
-    monkeypatch.setattr(manager, "clean_uv_cache", lambda logger: None)
     monkeypatch.setattr(
         manager,
         "clean_transient_desktop_agent_state",
@@ -1103,72 +1140,6 @@ def test_self_update_manager_desktop_ssh_cleanup_failure_does_not_block_startup(
     assert "Transient desktop agent cleanup skipped after error: cleanup boom" in (
         tmp_path / "a0-self-update.log"
     ).read_text(encoding="utf-8")
-
-
-def test_self_update_manager_clean_uv_cache_uses_uv_when_available(monkeypatch):
-    manager = load_self_update_manager()
-    commands = []
-    monkeypatch.setattr(
-        manager.shutil,
-        "which",
-        lambda executable: "/usr/local/bin/uv" if executable == "uv" else None,
-    )
-
-    def fake_run_command(command, *, cwd, logger, error_message=None):
-        commands.append((command, cwd, error_message))
-
-    monkeypatch.setattr(manager, "run_command", fake_run_command)
-
-    manager.clean_uv_cache(manager.NullLogger())
-
-    assert commands == [
-        (
-            ["/usr/local/bin/uv", "cache", "clean"],
-            None,
-            "Failed to clean uv cache during self-update.",
-        )
-    ]
-
-
-def test_self_update_manager_clean_uv_cache_skips_when_uv_missing(monkeypatch):
-    manager = load_self_update_manager()
-    commands = []
-    monkeypatch.setattr(manager.shutil, "which", lambda executable: None)
-    monkeypatch.setattr(
-        manager,
-        "run_command",
-        lambda command, **kwargs: commands.append(command),
-    )
-
-    manager.clean_uv_cache(manager.NullLogger())
-
-    assert commands == []
-
-
-def test_self_update_manager_clean_uv_cache_is_best_effort(monkeypatch):
-    manager = load_self_update_manager()
-    messages = []
-    monkeypatch.setattr(
-        manager.shutil,
-        "which",
-        lambda executable: "/usr/local/bin/uv" if executable == "uv" else None,
-    )
-
-    class Logger:
-        def log(self, message=""):
-            messages.append(message)
-
-        def log_block(self, title, content):
-            return None
-
-    def fail_run_command(command, **kwargs):
-        raise RuntimeError("cache cleanup failed")
-
-    monkeypatch.setattr(manager, "run_command", fail_run_command)
-
-    manager.clean_uv_cache(Logger())
-
-    assert any("uv cache clean skipped after error" in message for message in messages)
 
 
 def test_self_update_manager_refreshes_installed_codex_best_effort(monkeypatch):

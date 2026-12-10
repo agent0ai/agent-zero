@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re, json, glob
+import sys
 import time
 from pathlib import Path
 from typing import (
@@ -76,6 +77,7 @@ class PluginMetadata(BaseModel):
     title: str = ""
     description: str = ""
     version: str = ""
+    a0_version: str | list[str] | None = None
     settings_sections: List[str] = Field(default_factory=list)
     per_project_config: bool = False
     per_agent_config: bool = False
@@ -123,15 +125,22 @@ def register_watchdogs():
 
     def on_plugin_change(events: list[WatchItem], frontend_reload: bool = True):
         plugin_names: list[str] = []
+        changed_paths = []
         for path, _event in events:
             path = path.replace("\\", "/")
             if "/plugins/" not in path:
                 continue
-            plugin_name = path.split("/plugins/", 1)[1].split("/", 1)[0]
+            plugin_name, _, asset = path.split("/plugins/", 1)[1].partition("/")
+            # Guest rootfs packages may also contain hooks.py or extensions/.
+            if not (asset.startswith("extensions/") or asset in {HOOKS_SCRIPT, '.toggle-0', '.toggle-1'}):
+                continue
+            changed_paths.append(path)
             if plugin_name and plugin_name not in plugin_names:
                 plugin_names.append(plugin_name)
+        if not changed_paths:
+            return
         print_style.PrintStyle.debug("Plugins watchdog triggered", plugin_names)
-        python_change = any(path.endswith('.py') for path, _event in events)
+        python_change = any(path.endswith('.py') for path in changed_paths)
         after_plugin_change(
             plugin_names or None,
             python_change=python_change,
@@ -139,6 +148,8 @@ def register_watchdogs():
         )
 
     relevant_patterns = ["**/extensions/**/*", TOGGLE_FILE_PATTERN, HOOKS_SCRIPT]
+    # Inotify reports a sandbox mount ACL change as "modified", even for untouched Python files.
+    content_events = ["create", "move", "delete", "close_write" if sys.platform.startswith("linux") else "modify"]
 
     # combine relevant patterns with base path
     def expand_patterns(base_path: str):
@@ -150,6 +161,7 @@ def register_watchdogs():
     # add watchdogs for plugin roots
     watchdog.add_watchdog(
         id="plugins_roots",
+        events=content_events,
         roots=get_plugin_roots(),
         patterns=[*expand_patterns("*/")],
         handler=on_plugin_change,
@@ -161,6 +173,7 @@ def register_watchdogs():
     # add watchdogs for plugin overrides in projects/plugins and projects/agents/plugins
     watchdog.add_watchdog(
         id="plugins_projects",
+        events=content_events,
         roots=[files.get_abs_path(projects.PROJECTS_PARENT_DIR)],
         patterns=[
             *expand_patterns(f"*/{projects.PROJECT_META_DIR}/plugins/"),
@@ -172,6 +185,7 @@ def register_watchdogs():
     # add watchdogs for plugin overrides in /agents/plugins and /usr/agents/plugins
     watchdog.add_watchdog(
         id="plugins_agents",
+        events=content_events,
         roots=[
             files.get_abs_path(subagents.DEFAULT_AGENTS_DIR),
             files.get_abs_path(subagents.USER_AGENTS_DIR),
@@ -569,6 +583,13 @@ def get_toggle_state(plugin_name: str) -> ToggleState:
     )
 
 
+def _validate_plugin_scope(meta: PluginMetadata | None, project_name: str, agent_profile: str) -> None:
+    if meta and project_name and not meta.per_project_config:
+        raise ValueError(f'Plugin "{meta.name}" does not support project-scoped settings.')
+    if meta and agent_profile and not meta.per_agent_config:
+        raise ValueError(f'Plugin "{meta.name}" does not support agent-profile-scoped settings.')
+
+
 @extension.extensible
 def toggle_plugin(
     plugin_name: str,
@@ -578,6 +599,7 @@ def toggle_plugin(
     clear_overrides: bool = False,
 ):
     meta = get_plugin_meta(plugin_name)
+    _validate_plugin_scope(meta, project_name, agent_profile)
     if meta and meta.always_enabled and not enabled:
         raise ValueError(f'Plugin "{plugin_name}" is always enabled.')
 
@@ -699,6 +721,7 @@ def save_plugin_config(
     settings: dict,
     caller: CallerContext = "api",
 ):
+    _validate_plugin_scope(get_plugin_meta(plugin_name), project_name, agent_profile)
     file_path = determine_plugin_asset_path(
         plugin_name, project_name, agent_profile, CONFIG_FILE_NAME
     )

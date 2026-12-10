@@ -32,19 +32,6 @@
                     </div>
                     <x-component path="projects/project-edit-basic-data.html">
                     </x-component>
-
-                    <div class="settings-advanced-section project-advanced-section" x-data="{ advOpen: false }">
-                        <button type="button" class="settings-advanced-toggle" @click="advOpen = !advOpen">
-                            <x-icon class="settings-advanced-toggle-icon"
-                                :style="advOpen ? 'transform:rotate(90deg)' : ''" name="chevron_right"></x-icon>
-                            <span>Advanced Settings</span>
-                        </button>
-
-                        <div class="settings-advanced-body" x-show="advOpen" x-transition.opacity style="display: none;">
-                            <x-component path="projects/project-edit-llm.html">
-                            </x-component>
-                        </div>
-                    </div>
                 </div>
 
                 <div class="project-detail">
@@ -116,12 +103,6 @@
 
     .project-detail-header {
         margin-bottom: 1em;
-    }
-
-    .project-advanced-section {
-        border-top: 1px solid var(--color-border);
-        margin-top: 1em;
-        padding-top: 0.5em;
     }
 </style>
 

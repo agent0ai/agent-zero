@@ -15,6 +15,7 @@ export const store = createStore("modelGate", {
   accountConnected: false,
   accountLabel: "",
   pending: null,
+  contextId: "",
   gateMessageId: "",
   choice: "",
   dispatching: false,
@@ -52,9 +53,9 @@ export const store = createStore("modelGate", {
     });
   },
 
-  async canSendToModel() {
+  async canSendToModel(contextId) {
     try {
-      const data = await callJsonApi("/plugins/_model_config/model_config_get", {});
+      const data = await callJsonApi("/plugins/_model_config/model_config_get", { context_id: contextId });
       this.applyModelStatus(data);
       if (!data?.model_configured) await this.refreshConnectedAccountState();
       return !!data?.model_configured;
@@ -91,8 +92,21 @@ export const store = createStore("modelGate", {
     this.active = true;
     this.connected = false;
     this.pending = { message, attachments, messageId, context };
-    this.gateMessageId = this.gateMessageId || `model-gate-${messageId}`;
+    this.contextId = context;
+    this.gateMessageId = `model-gate-${messageId}`;
     this.savePending();
+  },
+
+  resetContext(contextId) {
+    this.init();
+    if (this.contextId !== contextId) return;
+    this.pending = null;
+    this.contextId = "";
+    this.active = false;
+    this.connected = false;
+    this.gateMessageId = "";
+    this.choice = "";
+    this.clearSavedPending();
   },
 
   syntheticMessages(currentContext) {
@@ -133,9 +147,18 @@ export const store = createStore("modelGate", {
     void Promise.resolve(modalPromise).then(() => this.dispatchPendingIfConfigured());
   },
 
+  async openProviderPlugins() {
+    const { store: installer } = await import("/plugins/_plugin_installer/webui/pluginInstallStore.js");
+    const { store: plugins } = await import("/components/plugins/list/pluginListStore.js");
+    installer.resetIndex();
+    installer.setBrowseFilter("tag:provider");
+    installer.initialBrowseFilter = "tag:provider";
+    await plugins.open("pluginHub");
+  },
+
   async openAdvancedModelConfiguration() {
     try {
-      const data = await callJsonApi("/plugins/_model_config/model_config_get", {});
+      const data = await callJsonApi("/plugins/_model_config/model_config_get", { context_id: this.pending?.context || "" });
       await modelConfigStore.openPresetEditor(
         data?.selected_preset || data?.configured_preset || "Default"
       );
@@ -152,15 +175,12 @@ export const store = createStore("modelGate", {
   async dispatchPendingIfConfigured() {
     this.init();
     const pending = this.pending;
-    if (this.dispatching || !pending) return;
+    if (this.dispatching || !pending || globalThis.sendMessage?.inFlight) return;
     this.dispatching = true;
     try {
-      const configured = await this.canSendToModel();
-      if (!configured || this.pending !== pending) return;
-      this.pending = null;
-      this.connected = true;
-      this.clearSavedPending();
-      await globalThis.sendMessage?.({
+      const configured = await this.canSendToModel(pending.context);
+      if (!configured || this.pending !== pending || globalThis.sendMessage?.inFlight) return;
+      const accepted = await globalThis.sendMessage?.({
         skipExtensions: true,
         preserveInput: true,
         message: pending.message,
@@ -168,6 +188,10 @@ export const store = createStore("modelGate", {
         messageId: pending.messageId,
         context: pending.context,
       });
+      if (!accepted || this.pending !== pending) return;
+      this.pending = null;
+      this.connected = true;
+      this.clearSavedPending();
     } finally {
       this.dispatching = false;
     }
@@ -216,6 +240,7 @@ export const store = createStore("modelGate", {
     this.active = true;
     this.connected = false;
     this.pending = { message, attachments: [], messageId, context };
+    this.contextId = context;
     this.gateMessageId = String(saved?.gateMessageId || `model-gate-${messageId}`);
     this.choice = ["local", "cloud", "account"].includes(saved?.choice) ? saved.choice : "";
   },
