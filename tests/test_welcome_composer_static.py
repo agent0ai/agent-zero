@@ -167,6 +167,15 @@ def test_welcome_composer_does_not_overlap_idle_progress_placeholder() -> None:
     assert '!(state === "stop" && messageQueueStore?.hasQueue)' in input_store
 
 
+def test_composer_placeholder_stays_on_one_line() -> None:
+    chat_bar = _read("webui/components/chat/input/chat-bar-input.html")
+
+    assert "#chat-input::placeholder {" in chat_bar
+    rule = chat_bar.split("#chat-input::placeholder {", 1)[1].split("}", 1)[0]
+    assert "white-space: nowrap;" in rule
+    assert "text-overflow: ellipsis;" in rule
+
+
 def test_welcome_composer_buttons_keep_target_geometry_without_glow() -> None:
     chat_bar = _read("webui/components/chat/input/chat-bar-input.html")
     mic_css = _read("plugins/_whisper_stt/webui/whisper-stt.css")

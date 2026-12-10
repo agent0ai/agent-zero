@@ -183,6 +183,9 @@
     #chat-input::placeholder {
       color: color-mix(in srgb, var(--color-text) 62%, transparent);
       opacity: 0.78;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     #chat-input::-webkit-scrollbar {
