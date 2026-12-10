@@ -277,6 +277,12 @@ assert.equal(value.rows.length, 8);
 assert.equal(value.provider.price.label, "$0.0275");
 assert.equal(value.provider.cache.label, "98%");
 assert.equal(value.provider.tokens, "100 → 10");
+assert.equal(value.provider.speed, "");
+payload.provider_usage.output_tokens_per_second = 174.4;
+assert.equal((await store.refresh("chat-1")).provider.speed, "174 tok/s");
+payload.provider_usage.output_tokens_per_second = 27.8;
+assert.equal((await store.refresh("chat-1")).provider.speed, "27.8 tok/s");
+delete payload.provider_usage.output_tokens_per_second;
 payload.price_currency = {{ code: "EUR", rate: 0.9, date: "2026-10-07" }};
 value = await store.refresh("chat-1");
 assert.equal(value.provider.price.label, "€0.0248");
@@ -672,3 +678,46 @@ def test_provider_usage_is_optional():
     assert usage.provider_usage_snapshot(
         {"input_tokens": 100, "cached_tokens": None, "cost": None}
     ) == {"input_tokens": 100}
+
+
+@pytest.mark.asyncio
+async def test_output_speed_times_the_stream_and_skips_guesses(monkeypatch):
+    async def stream(callbacks, chunks):
+        kwargs = {"response_callback": callbacks[0], "reasoning_callback": callbacks[1]}
+        timing = usage.time_output_stream(agent, kwargs)
+        for at, key, full in chunks:
+            monkeypatch.setattr(usage.time, "monotonic", lambda at=at: at)
+            await kwargs[key](full, full)
+        return timing
+
+    async def noop(chunk, full):
+        return "kept"
+
+    data = {}
+    agent = SimpleNamespace(
+        context=SimpleNamespace(paused=False),
+        data=data,
+        set_data=lambda key, value: data.__setitem__(key, value),
+    )
+    answer = [(10.0, "response_callback", "a"), (12.0, "response_callback", "ab")]
+
+    timing = await stream((noop, noop), answer)
+    usage.capture_provider_usage(
+        agent, LLMResult.from_chat(response="ab", usage={"completion_tokens": 201}), timing
+    )
+    assert usage.latest_provider_usage(agent)["output_tokens_per_second"] == 100.0
+
+    # hidden reasoning ran before the answer: only the answer's tokens count
+    hidden = {"completion_tokens": 1_201, "completion_tokens_details": {"reasoning_tokens": 1_000}}
+    timing = await stream((noop, noop), [(5.0, "reasoning_callback", "…")] + answer)
+    assert usage.output_speed(hidden, timing) == 100.0
+
+    # streamed reasoning shares the window with the answer
+    streamed = {"completion_tokens": 301, "completion_tokens_details": {"reasoning_tokens": 100}}
+    timing = await stream((noop, noop), [(9.0, "reasoning_callback", "x" * 400)] + answer)
+    assert usage.output_speed(streamed, timing) == 100.0
+
+    assert usage.output_speed({"completion_tokens": 201}, await stream((noop, noop), answer[:1])) is None
+    assert usage.output_speed({}, timing) is None
+    agent.context.paused = True
+    assert usage.output_speed({"completion_tokens": 201}, await stream((noop, noop), answer)) is None

@@ -52,6 +52,7 @@ function buildProviderUsage(value = {}, display = {}, priceCurrency = {}) {
   const cached = optionalNumber(value, "cached_tokens");
   const output = optionalNumber(value, "output_tokens");
   const cost = optionalNumber(value, "cost");
+  const speed = optionalNumber(value, "output_tokens_per_second");
 
   const tokenSummary = display.show_tokens === false || (input === null && output === null)
     ? ""
@@ -62,7 +63,7 @@ function buildProviderUsage(value = {}, display = {}, priceCurrency = {}) {
     : null;
   return {
     get hasData() {
-      return this.price.hasData || this.cache.hasData || Boolean(this.tokens);
+      return this.price.hasData || this.cache.hasData || Boolean(this.tokens) || Boolean(this.speed);
     },
     price: {
       hasData: cost !== null && display.show_price !== false,
@@ -77,6 +78,7 @@ function buildProviderUsage(value = {}, display = {}, priceCurrency = {}) {
       label: cachePercent === null ? "" : `${Math.round(cachePercent)}%`,
     },
     tokens: tokenSummary,
+    speed: speed ? `${speed >= 100 ? Math.round(speed) : speed.toFixed(1)} tok/s` : "",
   };
 }
 

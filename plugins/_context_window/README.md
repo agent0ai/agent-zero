@@ -20,7 +20,10 @@ service. Hover over a converted amount to see the rate date. If a rate is
 unavailable, the price is explicitly shown in USD and retries wait five minutes.
 
 When a model provider reports usage, the popover shows price, cache-hit rate,
-and input/output tokens. Unreported price and cache data are omitted. The
+and input/output tokens. Unreported price and cache data are omitted.
+**Output speed** shows how fast the last model call generated, in tokens per
+second, after its first token arrived. It is left out for calls shorter than a
+second or paused while streaming. The
 context breakdown does not guess model-specific image token costs.
 
 For streamed chat calls, the transport requests LiteLLM's terminal usage

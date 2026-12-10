@@ -33,8 +33,9 @@
   keep the fast ledger path.
 - The prompt estimate never guesses provider-specific image token costs or
   counts embedded image bytes as text.
-- Provider price, cache hit, and input/output tokens form a flat summary without
-  diagnostic detail rows and share the same regular-weight typography.
+- Provider price, cache hit, input/output tokens, and output speed form a flat
+  summary without diagnostic detail rows and share the same regular-weight
+  typography.
 - Provider rows are exposed only when the provider or transport reports their
   values; unavailable price and cache data render no row.
 - Global `show_breakdown`, `show_price`, `show_cache_hit`, and `show_tokens`
@@ -53,6 +54,11 @@
   callback still runs normally; only an actual Chat Completions result
   restores the accepted response after the accounting tail is drained.
 - Responses API turns keep their native result and callback behavior unchanged.
+- Output speed is the last main call's output tokens minus one over the time
+  from its first to last streamed chunk, timed by wrapping the stream callbacks
+  without changing their results. Reasoning the provider did not stream counts
+  neither its tokens nor its wait. No speed is stored, rather than guessed,
+  without reported output tokens, after a pause, or for windows under 1 s.
 - Older chats without a stored breakdown show the explanatory empty state.
 - The indicator refreshes once per new Agent 0 generation, after four root-agent
   tool calls without another refresh, when the final response completes the run,
