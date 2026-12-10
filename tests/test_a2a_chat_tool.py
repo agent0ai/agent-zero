@@ -243,3 +243,29 @@ async def test_a2a_card_points_clients_at_the_url_they_used(monkeypatch):
     assert by_url["supportedInterfaces"][0]["url"] == "https://peer.invalid/a2a/t-peer-token/p-demo/"
     assert by_header["supportedInterfaces"][0]["url"] == "https://peer.invalid/a2a/"
     assert by_url["capabilities"]["streaming"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("body", "request_id", "code"), [
+    (b"{not json", None, -32700),
+    (b"[]", None, -32600),
+    (b'{"jsonrpc": "2.0", "id": 7, "method": "nope", "params": {}}', 7, -32601),
+    (b'{"jsonrpc": "2.0", "id": "x", "method": "message/send", "params": {"nonsense": true}}', "x", -32602),
+])
+async def test_a2a_malformed_requests_get_jsonrpc_errors(monkeypatch, body, request_id, code):
+    from helpers import fasta2a_server, settings
+
+    monkeypatch.setattr(settings, "get_settings", lambda: {
+        "a2a_server_enabled": True, "mcp_server_token": "peer-token",
+    })
+    proxy = fasta2a_server.DynamicA2AProxy()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=proxy), base_url="https://peer.invalid") as client:
+            response = await client.post("/t-peer-token/", content=body, headers={"Content-Type": "application/json"})
+    finally:
+        await proxy._async_shutdown()
+
+    assert response.status_code == 200
+    reply = response.json()
+    assert reply["id"] == request_id
+    assert reply["error"]["code"] == code

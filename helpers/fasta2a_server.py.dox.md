@@ -16,6 +16,7 @@
   - `async update_task(self, task_id, state, new_artifacts=..., new_messages=...)`
 - `AgentZeroFastA2A` (`FastA2A`)
   - `async _agent_card_endpoint(self, request: Request) -> StarletteResponse`
+  - `async _agent_run_endpoint(self, request: Request) -> StarletteResponse`
 - `AgentZeroWorker` (`Worker`)
   - `async run_task(self, params: Any) -> None`
   - `async cancel_task(self, params: Any) -> None`
@@ -25,6 +26,7 @@
   - `get_instance()`
   - `reconfigure(self, token: str)`
 - Top-level functions:
+- `_jsonrpc_error(body, error) -> JSONResponse`: Map a request validation failure to a JSON-RPC error with the request id when readable.
 - `_stamp(task)`: Set the task status timestamp to the current UTC time with an explicit offset.
 - `_token_matches(given, expected) -> bool`: Constant-time token comparison for the URL, Bearer, and API-key forms.
 - `_project_receive(receive, project_name)`: Buffer the whole request body and deliver it once with the URL project in `params.message.metadata`.
@@ -40,6 +42,7 @@
 - `AgentZeroFastA2A` builds the card per request and sets its interface URL to the `/a2a` URL the card was fetched from (from `raw_path`, before the proxy strips the prefix), so spec clients post tasks back to a reachable URL.
 - `AgentZeroStorage` stamps statuses in UTC with an offset, because A2A 1.0 clients parse RFC 3339 timestamps and the library's naive timestamps fail them (datalayer/fasta2a#73).
 - The worker marks tasks `working`, stores the agent reply, and publishes it with the final `completed` status before closing the task's event stream, so `message/stream` clients receive the answer. Parts use the 1.0 shape: `text`, or `url` for attachments.
+- Requests the library cannot validate get JSON-RPC errors over HTTP 200, not a bare 500: invalid JSON `-32700`, unknown method `-32601`, bad params `-32602`, other shapes `-32600`, with pydantic details (no input echo) in `data`.
 - The project comes from request `metadata`, message `metadata`, or the `/p-{project}` URL segment injected into the message.
 - Observed side-effect areas: filesystem writes, filesystem deletion, settings/state persistence, secret handling, scheduler state.
 - Imported dependency areas include: `agent`, `asyncio`, `atexit`, `contextlib`, `helpers`, `helpers.persist_chat`, `helpers.print_style`, `initialize`, `json`, `starlette.requests`, `starlette.responses`, `threading`, `typing`, `uuid`.

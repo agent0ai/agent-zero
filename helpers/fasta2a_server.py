@@ -10,7 +10,8 @@ import hmac
 import threading
 
 from helpers import settings, projects
-from starlette.responses import Response as StarletteResponse
+from pydantic import ValidationError
+from starlette.responses import JSONResponse, Response as StarletteResponse
 from starlette.requests import Request
 
 # Local imports
@@ -75,6 +76,26 @@ class AgentZeroStorage(InMemoryStorage):  # type: ignore[misc]
         return _stamp(await super().update_task(task_id, state, new_artifacts, new_messages))
 
 
+_JSONRPC_ERRORS = {
+    "json_invalid": (-32700, "Invalid JSON payload"),
+    "union_tag_invalid": (-32601, "Method not found"),
+}
+
+
+def _jsonrpc_error(body: bytes, error: ValidationError) -> JSONResponse:
+    """Answer a request the library could not validate as JSON-RPC, not as a bare 500."""
+    first = error.errors(include_url=False)[0]
+    code, message = _JSONRPC_ERRORS.get(first["type"], (-32600, "Request payload validation error"))
+    if code == -32600 and first["loc"][1:2] == ("params",):
+        code, message = -32602, "Invalid parameters"
+    try:
+        request_id = json.loads(body).get("id")
+    except (ValueError, AttributeError):
+        request_id = None
+    details = error.errors(include_url=False, include_context=False, include_input=False)
+    return JSONResponse({"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message, "data": details}})
+
+
 def _stamp(task):
     task['status']['timestamp'] = datetime.now(timezone.utc).isoformat()
     return task
@@ -91,6 +112,13 @@ class AgentZeroFastA2A(FastA2A):  # type: ignore[misc]
         self.url = f"{request.url.scheme}://{request.url.netloc}{base}/"
         self._agent_card_json_schema = None
         return await super()._agent_card_endpoint(request)
+
+    async def _agent_run_endpoint(self, request: Request) -> StarletteResponse:
+        # The library validates requests outside any handler, so malformed ones would surface as a 500.
+        try:
+            return await super()._agent_run_endpoint(request)
+        except ValidationError as error:
+            return _jsonrpc_error(await request.body(), error)
 
 
 class AgentZeroWorker(Worker):  # type: ignore[misc]

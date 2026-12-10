@@ -45,7 +45,7 @@ def _load_fasta2a_server(monkeypatch):
             self.body = content if isinstance(content, bytes) else str(content).encode()
             self.media_type = media_type
 
-    starlette_responses_stub.Response = _Response
+    starlette_responses_stub.Response = starlette_responses_stub.JSONResponse = _Response
     starlette_requests_stub = types.ModuleType("starlette.requests")
     starlette_requests_stub.Request = object
     monkeypatch.setitem(sys.modules, "starlette", starlette_stub)
