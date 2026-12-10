@@ -465,9 +465,12 @@ class DynamicMcpProxy:
         # Store project in context variable (will be available in send_message)
         _mcp_project_name.set(project_name)
 
-        # The underlying MCP apps were configured without project paths
+        # The underlying MCP apps were configured without project paths. The HTTP
+        # mount would redirect "/http" to "/http/" built from this rewritten path,
+        # dropping the project and putting the token in the URL.
+        endpoint = "/http/" if route["endpoint"] == "/http" else route["endpoint"]
         modified_scope = dict(scope)
-        modified_scope["path"] = f"{root_path}/t-{token}{route['endpoint']}"
+        modified_scope["path"] = f"{root_path}/t-{token}{endpoint}"
         app = http_app if route["endpoint"].startswith("/http") else sse_app
         await app(modified_scope, receive, send)
 

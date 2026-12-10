@@ -26,14 +26,16 @@ def _route(path: str, authorization: bytes | None = None):
 @pytest.mark.parametrize("path,expected", [
     ("/mcp/t-tok/sse", ("sse", "/mcp/t-tok/sse", None)),
     ("/mcp/t-tok/p-demo/messages/", ("sse", "/mcp/t-tok/messages/", "demo")),
-    ("/mcp/t-tok/http", ("http", "/mcp/t-tok/http", None)),
+    ("/mcp/t-tok/http", ("http", "/mcp/t-tok/http/", None)),
+    # The mounted HTTP app redirects "/http" to a URL that drops the project.
+    ("/mcp/t-tok/p-demo/http", ("http", "/mcp/t-tok/http/", "demo")),
 ])
 def test_mcp_proxy_routes_token_paths(path, expected):
     assert _route(path) == expected
 
 
 @pytest.mark.parametrize("path,expected", [
-    ("/mcp/http", ("http", "/mcp/t-tok/http", None)),
+    ("/mcp/http", ("http", "/mcp/t-tok/http/", None)),
     ("/mcp/p-demo/http/", ("http", "/mcp/t-tok/http/", "demo")),
 ])
 def test_mcp_proxy_accepts_bearer_token_for_streamable_http(path, expected):
