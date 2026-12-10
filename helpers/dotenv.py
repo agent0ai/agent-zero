@@ -41,10 +41,9 @@ def _replace_file(path: str, text: str):
         with contextlib.suppress(PermissionError):
             os.chown(tmp_path, info.st_uid, info.st_gid)
         os.replace(tmp_path, path)
-    except BaseException:
+    finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(tmp_path)
-        raise
 
 
 def save_dotenv_value(key: str, value: str, reload_env: bool = True):
@@ -53,7 +52,9 @@ def save_dotenv_value(key: str, value: str, reload_env: bool = True):
     # A symlinked usr/.env is updated at its target, and stays a link.
     dotenv_path = os.path.realpath(get_dotenv_file_path())
     with _write_lock:
-        open(dotenv_path, "a", encoding="utf-8").close()
+        if not os.path.isfile(dotenv_path):
+            with open(dotenv_path, "w", encoding="utf-8") as f:
+                f.write("")
         with open(dotenv_path, encoding="utf-8") as f:
             lines = f.readlines()
         found = False
