@@ -154,7 +154,7 @@ def requires_api_key(f):
             api_key = request.json.get("api_key")
         if not api_key:
             return Response("API key required", 401)
-        if not hmac.compare_digest(str(api_key).encode(), str(valid_api_key).encode()):
+        if not isinstance(api_key, str) or not hmac.compare_digest(api_key.encode(), valid_api_key.encode()):
             return Response("Invalid API key", 401)
         return await f(*args, **kwargs)
 

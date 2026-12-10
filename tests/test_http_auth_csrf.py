@@ -221,3 +221,19 @@ def test_api_key_check(monkeypatch, headers, body, status) -> None:
         return Response("ok", status=200)
 
     assert app.test_client().post("/api", headers=headers, json=body).status_code == status
+
+
+def test_api_key_must_be_a_string(monkeypatch) -> None:
+    from helpers.api import requires_api_key
+
+    monkeypatch.setattr("helpers.settings.get_settings", lambda: {"mcp_server_token": "12345"})
+    app = _make_app()
+
+    @app.post("/api")
+    @requires_api_key
+    async def api():
+        return Response("ok", status=200)
+
+    client = app.test_client()
+    assert client.post("/api", json={"api_key": "12345"}).status_code == 200
+    assert client.post("/api", json={"api_key": 12345}).status_code == 401

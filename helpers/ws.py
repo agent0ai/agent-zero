@@ -417,7 +417,7 @@ def _check_security(handler_cls: type[WsHandler], ctx: _SecurityContext) -> dict
     if handler_cls.requires_api_key():
         from helpers.settings import get_settings
         valid_key = get_settings().get("mcp_server_token")
-        if not ctx.api_key or not hmac.compare_digest(str(ctx.api_key).encode(), str(valid_key or "").encode()):
+        if not isinstance(ctx.api_key, str) or not ctx.api_key or not hmac.compare_digest(ctx.api_key.encode(), (valid_key or "").encode()):
             return {"code": "API_KEY_REQUIRED", "error": "API key required"}
 
     return None
