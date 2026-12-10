@@ -2841,8 +2841,13 @@ function convertImgFilePaths(str) {
   return replaceOutsideCode(str, /img:\/\//g, "/api/image_get?path=");
 }
 
+// Markdown links to absolute paths name container files, not WebUI routes.
 function convertFilePaths(str) {
-  return replaceOutsideCode(str, /file:\/\//g, "/api/download_work_dir_file?path=");
+  return replaceOutsideCode(
+    str,
+    /file:\/\/|(?<=\]\()(?=\/(?!\/|api\/))/g,
+    "/api/download_work_dir_file?path=",
+  );
 }
 
 function escapeHTML(str) {
