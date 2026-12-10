@@ -405,6 +405,12 @@ def test_project_edit_ignores_stale_agent_availability(
     assert extended and all("subagents" not in data for data in extended)
 
 
+def test_project_header_keeps_its_agent_profile() -> None:
+    assert projects._normalizeBasicData({"agent_profile": "captain"})["agent_profile"] == "captain"  # type: ignore[typeddict-item]
+    assert projects._normalizeEditData({"agent_profile": "captain"})["agent_profile"] == "captain"  # type: ignore[typeddict-item]
+    assert projects._normalizeBasicData({})["agent_profile"] == ""  # type: ignore[typeddict-item]
+
+
 def test_profile_reconciliation_uses_an_available_fallback(monkeypatch) -> None:
     context_id = "ctx-profile-availability-fallback"
     AgentContext.remove(context_id)

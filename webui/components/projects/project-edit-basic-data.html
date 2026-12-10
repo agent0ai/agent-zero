@@ -63,6 +63,28 @@
                     <x-component path="projects/project-edit-llm.html"></x-component>
                 </template>
 
+                <template x-if="!$store.projects.selectedProject._meta.creating">
+                    <div class="projects-form-group">
+                        <label class="projects-form-label" for="project-agent">Agent profile</label>
+                        <span class="projects-form-description">New chats in this project start with this agent profile.</span>
+                        <div class="projects-input-with-button-wrapper project-agent-controls">
+                            <select id="project-agent" class="projects-form-select"
+                                x-model="$store.projects.selectedProject.agent_profile">
+                                <option value="" :selected="!$store.projects.selectedProject.agent_profile">Global default</option>
+                                <template x-for="agent in $store.projects.selectedProject._agents" :key="agent.id">
+                                    <option :value="agent.id" x-text="agent.title"
+                                        :selected="$store.projects.selectedProject.agent_profile === agent.id"></option>
+                                </template>
+                            </select>
+                            <button type="button" class="button icon-button"
+                                @click="$store.projects.editSelectedProjectAgents()">
+                                <x-icon class="icon" name="manage_accounts"></x-icon>
+                                <span>Profiles</span>
+                            </button>
+                        </div>
+                    </div>
+                </template>
+
                 <!-- Git Status Section -->
                 <template x-if="!$store.projects.selectedProject._meta.creating">
                     <div class="projects-form-group git-status-section">
@@ -355,6 +377,15 @@
 
     .projects-input-with-button-wrapper input {
         flex-grow: 1;
+    }
+
+    .project-agent-controls {
+        align-items: stretch;
+    }
+
+    .project-agent-controls select {
+        flex-grow: 1;
+        min-width: 0;
     }
 
     @media (max-width: 640px) {

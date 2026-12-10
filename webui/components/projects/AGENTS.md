@@ -21,6 +21,7 @@
 - Do not expose project secrets in logs, URLs, or long-lived frontend state unnecessarily.
 - Preserve scoped settings interactions with plugins, models, skills, and MCP servers.
 - Basic info shows Model preset and its Presets button above Git Repository. Model preset selects a global `_model_config` preset; project settings do not own copied model dictionaries or project-local preset definitions.
+- Basic info shows Agent profile below Model preset. It edits the project header's `agent_profile`, the agent new chats in the project start with (empty means Global default). Options come from the Agent Editor `list` action for the project's scope and live in the underscore-prefixed `_agents`, so saves never send them; a saved agent missing from that scope stays selected and is labeled unavailable. Its Profiles button opens Manage agents for the edited project through `globalThis.openAgentEditor` and reloads the options when that modal closes, keeping the unsaved choice.
 - Agent Editor owns profile-scoped availability mutations. Project edit payloads
   do not include that state, so unrelated project saves cannot restore stale
   toggle values.

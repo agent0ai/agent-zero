@@ -108,6 +108,10 @@ To stop a profile from being selected or delegated to in one project:
 2. Choose the project.
 3. Turn that profile's availability toggle off.
 
+To make a profile the one new chats in a project start with, set **Agent
+profile** in that project's **Edit project** dialog. See
+[Projects](projects.md#choose-the-projects-agent).
+
 The Global profile is not deleted or changed. Agent Zero keeps at least one
 profile available in every scope; if a chat uses a profile that becomes
 unavailable, it is reconciled to an available profile.
