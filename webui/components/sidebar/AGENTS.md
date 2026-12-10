@@ -9,12 +9,13 @@
 - `left-sidebar.html` and `sidebar-store.js` own sidebar shell and shared state.
 - `top-section/` owns header and quick actions.
 - `chats/` owns chat list UI and state; `chat-tree.html` is the shared parent/subagent row for direct and parallel delegation.
-- Plugin sections render through the `sidebar-extensions` extension point; core owns the `#extensions-section` container and its layout styles in `left-sidebar.html`, and the `_scheduler` plugin contributes the tasks list there.
+- Plugin sections render through the `sidebar-extensions` extension point; core owns the `#extensions-section` container and its layout styles in `left-sidebar.html`, and the `_scheduler` plugin contributes the tasks list there. Core flattens the contribution's thin `x-component` reference so the list's scroll container keeps a bounded height.
 - `bottom/` owns lower sidebar controls and preferences panel.
 
 ## Local Contracts
 
 - Preserve responsive sidebar behavior and collapsed/expanded state.
+- The shared chat row accepts passive subtitles at `chat-row-metadata` using the row's Alpine `context`. Keep the slot below `.chat-list-button` so plugins can continue decorating the title and pin together.
 - Keep chat and task list updates compatible with WebSocket state sync.
 - Contexts with `parent_context_id` render as indented children beneath their parent chat; they must remain selectable while hidden from the top-level chat list.
 - The shared chat tree recurses through every subordinate level, mounting children only while expanded. Selecting or restoring a descendant expands all ancestors in both list views.
@@ -34,8 +35,10 @@
 - `sidebar-chats-list-view` and `sidebar-tasks-list-view` host plugin list presentations. A row-list extension may expose `hasView()` to hide the default list; both presentations reuse the core row components and their inherited `context`/`task` scopes.
 - List-view callbacks belong to their mounted extensions, not store initialization. Use `unregisterRowListExtension(kind, name)` on unmount to restore the default list and remove only the departing extension's sorting and dividers.
 - `chats.newChat(projectName)` passes an explicit project choice to `chat_create`; omitted project names retain inheritance behavior, and an empty name explicitly creates a chat without a project.
+- `chats.resetChat(ctxid)` resets backend history and clears that context's model setup gate after success; log-GUID synchronization replaces the transcript and message cache in all observing tabs.
 - Bottom version information shows its commit timestamp in UTC without a timezone suffix and remains on one line.
 - Avoid text or controls overflowing fixed sidebar widths.
+- The sidebar closes when the viewport crosses into the 768px mobile layout, not on every resize: mobile keyboards resize the viewport while the user opens it.
 - Instance-level interface visibility preferences own independent mobile and desktop states for the chat-top controls and right canvas rail; mobile uses the shared 768px breakpoint.
 - Process-detail preference changes must use the message renderer's async expansion hooks and honor an explicit chat-history render target so staged pages are ready before an atomic swap.
 - The utility-message preference controls both individual utility steps and utility-only process-group chrome so hidden utility runs cannot leave empty headers in the transcript.

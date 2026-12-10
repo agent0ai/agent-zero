@@ -166,9 +166,7 @@
     /* Flatten wrapper elements to maintain flex chain for inner scroll containers */
     #chats-section>x-component,
     #chats-section>x-component>div[x-data],
-    #extensions-section>x-component,
-    #extensions-section>x-component>div[x-data],
-    #extensions-section>x-component>div[x-data]>div[x-data] {
+    #extensions-section>x-extension>x-component>x-component {
       display: contents;
     }
 
@@ -214,6 +212,7 @@
         left: 0;
         top: 0;
         bottom: 0;
+        height: auto;
         width: 250px !important;
         /* Force width */
         min-width: 250px;

@@ -142,6 +142,12 @@ curl -X POST http://localhost:8080/a2a/t-YOUR_TOKEN \
 - Generate a new connection URL from Settings > MCP/A2A
 - Update the connecting agent's configuration
 
+### Agent Card Not Found or Unreadable Replies
+
+Agent Zero speaks A2A 1.0 and publishes its agent card at `/.well-known/agent-card.json`. Instances on an older image use the earlier protocol version and can't exchange messages with it, in either direction. Update both instances to connect them.
+
+Other A2A 1.0 clients, such as the official `a2a-sdk`, can connect directly. They can stream replies with `message/stream`, or send with `message/send` and poll the task.
+
 ### Project Not Found
 
 - Verify the project name in the URL matches exactly

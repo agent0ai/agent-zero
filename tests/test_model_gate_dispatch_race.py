@@ -163,8 +163,16 @@ def test_rejected_first_send_retries_after_rendering_without_touching_new_draft(
     run_module("webui/components/chat/model-gate-store.js", GATE_HARNESS, index[start:end] + """
 const modelGateStore = store;
 const context = 'chat-a';
-const attachmentsStore = {getAttachmentsForSending: () => []};
-const inputStore = {message: 'Original prompt', reset() { this.message = ''; }};
+let finishFiles;
+const attachmentsStore = {
+  pendingFiles: {ready: new Promise(resolve => { finishFiles = resolve; })},
+  getAttachmentsForSending: () => [],
+};
+const inputStore = {
+  message: 'Original prompt',
+  waitForPendingFiles: () => attachmentsStore.pendingFiles.ready,
+  reset() { this.message = ''; },
+};
 const chatsStore = {selectedContext: {running: false}};
 const messageQueueStore = {hasQueue: false};
 const callJsExtensions = async () => {};
@@ -182,11 +190,17 @@ const api = {fetchApi: async (_url, options) => {
 const setMessages = async rows => {
   if (rows.some(row => row.type === 'model_setup_gate')) {
     inputStore.message = 'New unsent draft';
+    attachmentsStore.pendingFiles = {get ready() { throw new Error('gate retry used the new draft'); }};
     await store.dispatchPendingIfConfigured();
   }
 };
 globalThis.sendMessage = sendMessage;
-await sendMessage();
+const first = sendMessage();
+await new Promise(setImmediate);
+assert.equal(messages.length, 0, 'direct dispatch ran before the composer files were ready');
+attachmentsStore.pendingFiles = null;
+finishFiles(true);
+await first;
 await new Promise(setImmediate);
 assert.equal(messages.length, 2, 'the pending prompt was never retried after the send settled');
 assert.equal(messages[1].text, 'Original prompt');

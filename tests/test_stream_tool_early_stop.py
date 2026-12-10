@@ -169,6 +169,7 @@ def test_litellm_global_kwargs_merge_defaults_and_config(monkeypatch):
     assert models._merge_litellm_call_kwargs({})["drop_params"] is True
     assert models._merge_litellm_call_kwargs({"temperature": 0}) == {
         "drop_params": True,
+        "timeout": 600,
         "temperature": 0,
     }
 

@@ -91,6 +91,9 @@ export async function sendMessage(options = {}) {
   try {
     const hasProvidedMessage = Object.prototype.hasOwnProperty.call(options, "message");
     let message = String(hasProvidedMessage ? options.message : inputStore.message).trim();
+    if (!options.attachments && attachmentsStore.pendingFiles) {
+      if (!(await inputStore.waitForPendingFiles(message))) return false;
+    }
     let attachmentsWithUrls = options.attachments || attachmentsStore.getAttachmentsForSending();
     let hasAttachments = attachmentsWithUrls.length > 0;
 
@@ -398,10 +401,13 @@ export async function applySnapshot(snapshot, options = {}) {
   // If the chat has been reset, reset cursors and request a resync from the caller.
   // Note: on first snapshot after a context switch, lastLogGuid is intentionally empty,
   // so the mismatch is expected and should not trigger a second state_request/poll.
+  const firstSnapshot = !lastLogGuid;
   if (lastLogGuid != snapshot.log_guid) {
     if (lastLogGuid) {
+      modelGateStore.resetContext(snapshot.context);
       msgs.resetMessageRenderState();
       lastLogVersion = 0;
+      lastSpokenNo = 0;
       lastLogGuid = snapshot.log_guid;
       if (typeof onLogGuidReset === "function") {
         await onLogGuidReset();
@@ -415,7 +421,8 @@ export async function applySnapshot(snapshot, options = {}) {
 
   if (lastLogVersion != snapshot.log_version) {
     updated = true;
-    if (snapshot.logs?.[0]?.no === 0) {
+    // Context selection already cleared history; keep any first send rendered since then.
+    if (!firstSnapshot && snapshot.logs?.[0]?.no === 0) {
       msgs.resetMessageRenderState();
     }
     await setMessages(modelGateStore.mergeSyntheticMessages(snapshot.logs, context));
@@ -687,8 +694,8 @@ function removeClassFromElement(element, className) {
   element.classList.remove(className);
 }
 
-export function justToast(text, type = "info", timeout = 5000, group = "") {
-  notificationStore.addFrontendToastOnly(type, text, "", timeout / 1000, group);
+export function justToast(text, type = "info", timeout = 5000, group = "", copyable = true) {
+  notificationStore.addFrontendToastOnly(type, text, "", timeout / 1000, group, undefined, copyable);
 }
 globalThis.justToast = justToast;
 

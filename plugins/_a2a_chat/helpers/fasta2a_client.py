@@ -32,16 +32,13 @@ class AgentConnection:
 
         self.agent_url = agent_url.rstrip('/')
         self.timeout = timeout
-        # Auth headers
-        if token is None:
-            import os
-            token = os.getenv("A2A_TOKEN")
+        # Only send credentials explicitly supplied for this connection.
         headers = {}
         if token:
             headers["Authorization"] = f"Bearer {token}"
             headers["X-API-KEY"] = token
         self._http_client = httpx.AsyncClient(timeout=timeout, headers=headers)  # type: ignore
-        self._a2a_client = A2AClient(base_url=self.agent_url, http_client=self._http_client)  # type: ignore
+        self._a2a_client = A2AClient(self.agent_url, http_client=self._http_client)  # type: ignore
         self._agent_card: Optional[Dict[str, Any]] = None
         # Track conversation context automatically
         self._context_id: Optional[str] = None
@@ -50,7 +47,7 @@ class AgentConnection:
         """Retrieve the agent card from the remote agent."""
         if self._agent_card is None:
             try:
-                response = await self._http_client.get(f"{self.agent_url}/.well-known/agent.json")
+                response = await self._http_client.get(f"{self.agent_url}/.well-known/agent-card.json")
                 response.raise_for_status()
                 self._agent_card = response.json()
                 _PRINTER.print(f"Retrieved agent card from {self.agent_url}")
@@ -61,7 +58,7 @@ class AgentConnection:
                 if "/a2a" in self.agent_url:
                     root_url = self.agent_url.split("/a2a", 1)[0]
                     try:
-                        response = await self._http_client.get(f"{root_url}/.well-known/agent.json")
+                        response = await self._http_client.get(f"{root_url}/.well-known/agent-card.json")
                         response.raise_for_status()
                         self._agent_card = response.json()
                         _PRINTER.print(f"Retrieved agent card from {root_url}")
@@ -88,18 +85,13 @@ class AgentConnection:
             context_id = self._context_id
 
         # Build message parts
-        parts = [{'kind': 'text', 'text': message}]
-
-        if attachments:
-            for attachment in attachments:
-                file_part = {'kind': 'file', 'file': {'uri': attachment}}
-                parts.append(file_part)  # type: ignore
+        parts = [{'text': message}]
+        parts.extend({'url': attachment} for attachment in attachments or [])
 
         # Construct A2A message
         a2a_message = {
             'role': 'user',
             'parts': parts,
-            'kind': 'message',
             'message_id': str(uuid.uuid4())
         }
 
@@ -116,7 +108,7 @@ class AgentConnection:
 
             # Persist context id for subsequent calls
             try:
-                ctx = response.get('result', {}).get('context_id')  # type: ignore[index]
+                ctx = response.get('result', {}).get('task', {}).get('context_id')  # type: ignore[index]
                 if isinstance(ctx, str):
                     self._context_id = ctx
             except Exception:

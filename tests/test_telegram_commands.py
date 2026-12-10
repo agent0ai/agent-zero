@@ -7,11 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from aiogram.types import Update
+from plugins._telegram_integration.helpers.sandbox import TelegramEvent
 
 from plugins._commands.helpers import commands
 from plugins._telegram_integration import hooks
-from plugins._telegram_integration.helpers import bot_manager, handler, slash_commands as slash
+from plugins._telegram_integration.helpers import bot_manager, handler, scopes, slash_commands as slash
 
 
 class TelegramCommandsTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class TelegramCommandsTests(unittest.TestCase):
                 "label": "Code execution", "description": ""}
         policy = {"mode": "custom", "default": "block", "mcp_default": "block",
                   "allowed": [], "blocked": [item["id"]]}
-        bot_cfg = {"name": "test", "enabled": True, "allowed_users": [42, 7], "admin_users": [7]}
+        bot_cfg = {"name": "test", "token": "123456:fake", "enabled": True, "allowed_users": [42, 7], "admin_users": [7]}
         query = SimpleNamespace(from_user=SimpleNamespace(id=42, username=None), answer=AsyncMock(),
                                 message=SimpleNamespace(chat=SimpleNamespace(id=1, type="private"), message_id=2))
         instance = SimpleNamespace(bot=SimpleNamespace(token="token"))
@@ -41,7 +41,9 @@ class TelegramCommandsTests(unittest.TestCase):
                  patch.object(ui.plugins, "get_enabled_plugins", return_value=["_commands"]), \
                  patch.object(ui.plugins, "get_plugin_config", return_value={"bots": [bot_cfg]}), \
                  patch.object(ui.plugins, "get_toggle_state", return_value="enabled"), \
-                 patch.object(manager, "_has_scoped_settings", return_value=False), \
+                 patch.object(scopes, "configured_bots", return_value=[scopes.BotConfig("", "", bot_cfg)]), \
+                 patch.object(scopes, "enabled", return_value=True), \
+                 patch.object(handler, "get_bound_context", return_value=ctx), \
                  patch.object(ui.tool_policy, "get_tool_catalog", return_value=[item]), \
                  patch.object(ui.tool_policy, "get_policy", side_effect=lambda agent: json.loads(policy_path.read_text())), \
                  patch.object(ui.tc, "raw_send_text", new_callable=AsyncMock), \
@@ -56,14 +58,14 @@ class TelegramCommandsTests(unittest.TestCase):
                         bot_cfg.pop("admin_users", None)
                         if admins is not None:
                             bot_cfg["admin_users"] = admins
-                        await callback(query, "test", {})
+                        await callback(query, "test", dict(bot_cfg))
                         self.assertEqual(policy_path.read_bytes(), original)
                         self.assertFalse(ui.tool_policy.resolve_tool(
                             ctx.agent0, item["name"], canonical_id=item["id"]).allowed)
 
                 bot_cfg.update(allowed_users=[42, 7], admin_users=[7])
                 query.from_user.id = 7
-                await callback(query, "test", {})
+                await callback(query, "test", dict(bot_cfg))
                 saved = json.loads(policy_path.read_text())
                 self.assertEqual(saved["allowed"], [item["id"]])
                 self.assertEqual(saved["blocked"], [])
@@ -122,11 +124,11 @@ class TelegramCommandsTests(unittest.TestCase):
                         effect = ({"type": "open_agent_editor", "view": "permissions"} if name == "permissions"
                                   else {"type": "open_modal", "path": "/components/plugins/list/plugin-list.html"})
                         resolve.return_value = {"result": {"effects": [effect]}}
-                        message = Update.model_validate({"update_id": 1, "message": {
+                        message = TelegramEvent({
                             "message_id": 2, "date": 1700000000, "text": f"/{name}@OurBot",
                             "from": {"id": user_id, "is_bot": False, "first_name": "Test"},
                             "chat": {"id": 1, "type": "private"},
-                        }}).message
+                        }, None)
                         for route in ("message", "run_callback", "text_callback"):
                             with self.subTest(user_id=user_id, command=name, route=route):
                                 send.reset_mock()
@@ -145,7 +147,8 @@ class TelegramCommandsTests(unittest.TestCase):
                                     self.assertIsNone(send.call_args.args[5])
         asyncio.run(check())
 
-    def test_config_names_and_connection_changes(self):
+    @patch.object(scopes, "configured_bots", return_value=[])
+    def test_config_names_and_connection_changes(self, _configured):
         config = {"bots": [{"name": "", "token": " 123456:secret ", "enabled": True, "admin_users": [7]}]}
         normalized = hooks.get_plugin_config(config)
         self.assertEqual(normalized["bots"][0]["name"], "bot_123456")
@@ -159,13 +162,16 @@ class TelegramCommandsTests(unittest.TestCase):
 
         manager = importlib.import_module("plugins._telegram_integration.extensions.python.job_loop._10_telegram_bot")
         current = SimpleNamespace(bot=SimpleNamespace(token="old"), webhook_active=False,
-                                  group_mode="mention", task=SimpleNamespace(done=lambda: False))
+                                  group_mode="mention", generation=0, task=SimpleNamespace(done=lambda: False))
         replacement = SimpleNamespace()
         async def check():
-            with patch.object(manager.plugins, "get_plugin_config", return_value=normalized), \
-                 patch.object(manager.plugins, "get_toggle_state", return_value="enabled"), \
-                 patch.object(manager, "_has_scoped_settings", return_value=False), \
-                 patch.object(manager, "ensure_dependencies"), \
+            with patch.object(scopes.plugins, "get_plugin_config", return_value=normalized), \
+                 patch.object(scopes.plugins, "get_toggle_state", return_value="enabled"), \
+                 patch.object(scopes, "configured_bots", return_value=[scopes.BotConfig("", "", normalized["bots"][0])]), \
+                 patch.object(scopes, "enabled", return_value=True), \
+                 patch.object(bot_manager.worker, "ready", True), \
+                 patch.object(bot_manager.worker, "generation", 0), \
+                 patch("plugins._telegram_integration.helpers.migration.prepare_upgrade"), \
                  patch.object(handler, "cleanup_old_attachments"), \
                  patch.object(bot_manager, "get_all_bots", return_value={"bot_123456": current}), \
                  patch.object(bot_manager, "stop_bot", new_callable=AsyncMock) as stop, \
@@ -304,26 +310,32 @@ class TelegramCommandsTests(unittest.TestCase):
         template = (Path(__file__).resolve().parents[1] / "plugins/_telegram_integration/prompts/fw.telegram.user_message.md").read_text()
         envelope = template.replace("{{sender}}", "Tester").replace("{{body}}", "literal /goal")
         self.assertEqual(commands.parse_slash_invocation(envelope)["command_name"], "")
+
+    def test_polling_fetches_events_only_after_a_new_stamp(self):
+        stamps = [None, None, "1", "1", "2", "2"]
+        actions = []
+
+        async def rpc(payload):
+            actions.append(payload["action"])
+            return []
+
         async def check():
-            received = []
-            async def receive(message):
-                received.append(message.text)
-            with patch.object(bot_manager, "_bots", {}):
-                bot = bot_manager.create_bot("test", "123456:test", receive, receive,
-                                             on_command_control=receive, group_mode="off")
-                try:
-                    for chat_type, text in [("group", "/status"), ("group", "/start"), ("private", "/goal test")]:
-                        update = Update.model_validate({"update_id": 1, "message": {
-                            "message_id": 1, "date": 1700000000, "text": text,
-                            "from": {"id": 42, "is_bot": False, "first_name": "Test"},
-                            "chat": {"id": 42, "type": chat_type},
-                            "entities": [{"type": "bot_command", "offset": 0, "length": len(text.split()[0])}],
-                        }})
-                        await bot.dispatcher.feed_update(bot.bot, update)
-                    self.assertEqual(received, ["/goal test"])
-                finally:
-                    await bot.bot.session.close()
+            instance = bot_manager.BotInstance(name="bot", bot=SimpleNamespace(token="token"), handlers={})
+            pause = asyncio.sleep
+            with patch.object(bot_manager, "remove_webhook", new_callable=AsyncMock), \
+                 patch.object(bot_manager, "cache_bot_info", new_callable=AsyncMock), \
+                 patch.object(bot_manager, "rpc", rpc), \
+                 patch.object(bot_manager, "events_stamp", lambda: stamps.pop(0) if stamps else "2"), \
+                 patch.object(bot_manager.asyncio, "sleep", lambda _: pause(0)):
+                await bot_manager.start_polling(instance)
+                while stamps:
+                    await pause(0.01)
+                await pause(0.05)
+                await bot_manager.stop_polling(instance)
         asyncio.run(check())
+        # The first fetch also checks liveness; unchanged stamps skip the serialized worker request.
+        self.assertEqual(actions, ["start_polling", "events", "events", "events"])
+
 
 
 if __name__ == "__main__":

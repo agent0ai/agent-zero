@@ -530,7 +530,8 @@ export const store = createStore("sidebarFolders", {
         if (drag.id !== project) await this.reorder("project", drag.id, project, target.side === "after", this.groups(kind));
       } else {
         if (drag.kind === "chat" && drag.project !== project) await this.moveChat(drag.id, project);
-        if (item?.id !== drag.id && (item || !drag.pinned)) {
+        // A folder-header drop only moves the chat; it takes the top slot when manual order is already shown.
+        if (item?.id !== drag.id && (item || (!drag.pinned && this.config.sort_by === "manual"))) {
           const rows = this.roots(kind);
           const anchor = item || rows.find((row) => row.id !== drag.id && (row.project?.name || "") === project && !this.isPinnedRow(kind, row));
           await this.reorder(kind, drag.id, anchor?.id, !!item && target.side === "after", rows);

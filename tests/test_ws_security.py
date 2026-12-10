@@ -221,6 +221,13 @@ def test_api_key_rejects_missing_key(_mock):
     assert result["code"] == "API_KEY_REQUIRED"
 
 
+@patch("helpers.settings.get_settings", return_value={"mcp_server_token": "12345"})
+def test_api_key_rejects_non_string_key(_mock):
+    result = _check_security(_ApiKeyHandler, _ctx(api_key=12345))
+    assert result is not None
+    assert result["code"] == "API_KEY_REQUIRED"
+
+
 # Combined flags
 
 class _FullSecurityHandler(WsHandler):

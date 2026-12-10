@@ -1,7 +1,7 @@
 (() => {
   const GLOBAL_KEY = "__spaceBrowserPageContent__";
   const DOM_HELPER_KEY = "__spaceBrowserDomHelper__";
-  const VERSION = "13";
+  const VERSION = "15";
   const REQUIRED_API_NAMES = Object.freeze([
     "annotate",
     "boundingBoxFor",
@@ -567,15 +567,12 @@
   }
 
   function getReadableChildNodes(element) {
-    const shadowRoot = element?.shadowRoot;
-    if (shadowRoot) {
-      const shadowNodes = [...(shadowRoot.childNodes || [])].flatMap((childNode) => expandSlotNodes(childNode));
-      if (shadowNodes.length) {
-        return shadowNodes;
-      }
+    const helper = globalThis[DOM_HELPER_KEY];
+    if (element?.ownerDocument === globalThis.document && typeof helper?.readableChildNodes === "function") {
+      return helper.readableChildNodes(element);
     }
-
-    return [...(element?.childNodes || [])].flatMap((childNode) => expandSlotNodes(childNode));
+    const root = element?.shadowRoot || element;
+    return Array.from(root?.childNodes || []).flatMap(expandSlotNodes);
   }
 
   function getReadableElementChildren(element) {
@@ -772,6 +769,11 @@
   function isHiddenElement(element) {
     if (!isElementNode(element)) {
       return true;
+    }
+
+    const helper = globalThis[DOM_HELPER_KEY];
+    if (element.ownerDocument === globalThis.document && typeof helper?.isHiddenElement === "function") {
+      return helper.isHiddenElement(element);
     }
 
     const tagName = getTagName(element);
@@ -1963,14 +1965,14 @@
       };
     }
 
+    const roots = doc === globalThis.document ? getDomHelper()?.selectorRoots?.(doc) : [doc];
     return {
       includeMetaData: false,
       items: selectors.map((selector) => {
         let targets = [];
         try {
-          targets = doc === globalThis.document
-            ? querySelectorAllDeep(selector, doc)
-            : [...(doc?.querySelectorAll?.(selector) || [])];
+          targets = roots ? roots.flatMap((root) => Array.from(root.querySelectorAll(selector)))
+            : querySelectorAllDeep(selector, doc);
         } catch (error) {
           throw createNamedError(
             "BrowserPageContentSelectorError",
@@ -2115,7 +2117,7 @@
       resolvedTargets.items.forEach((item) => {
         const blocks = [];
         if (resolvedTargets.includeMetaData && item.key === "document") {
-          const meta = collectMetaLines(parsedDocument);
+          const meta = collectMetaLines();
           if (meta) {
             blocks.push(meta);
           }
@@ -2264,6 +2266,22 @@
     return entry;
   }
 
+  function localActionEntry(referenceId, options) {
+    let entry = requireReferenceEntry(referenceId, options);
+    // Pointer geometry is relative to the main viewport. Child references retain their frame routing.
+    if (entry.helperBacked && entry.frameChain.length === 1) {
+      const element = requireDomHelper(options.actionLabel).elementForNode(entry.frameChain, entry.nodeId);
+      entry = { ...entry, element };
+    }
+    if (options.requireEnabled && entry.element &&
+        (entry.element.matches(":disabled") || collectElementStateMetadata(entry.element).disabled)) {
+      throw createNamedError("BrowserPageContentActionError",
+        `Browser page content reference "${entry.referenceId}" is disabled.`,
+        { code: "browser_page_content_control_disabled" });
+    }
+    return entry;
+  }
+
   function computeStableSelector(el) {
     if (!el || el.nodeType !== 1) return null;
     const doc = el.ownerDocument || document;
@@ -2311,11 +2329,11 @@
   }
 
   function boundingBoxFor(referenceId) {
-    const entry = requireReferenceEntry(referenceId, {
+    const entry = localActionEntry(referenceId, {
       actionLabel: "boundingBox",
       requireConnected: false
     });
-    if (entry.helperBacked || !entry.element) return null;
+    if (!entry.element) return null;
     const el = entry.element;
     if (typeof el.getBoundingClientRect !== "function") return null;
     try {
@@ -2335,11 +2353,11 @@
   }
 
   function pointFor(referenceId, offsets = {}) {
-    const entry = requireReferenceEntry(referenceId, {
+    const entry = localActionEntry(referenceId, {
       actionLabel: "point",
       requireConnected: true
     });
-    if (entry.helperBacked || !entry.element) {
+    if (!entry.element) {
       throw createNamedError(
         "BrowserPageContentActionError",
         `Browser page content cannot resolve point for helper-backed reference "${entry.referenceId}".`,
@@ -2562,10 +2580,10 @@
   }
 
   async function selectReference(referenceId, valueOrValues) {
-    const entry = requireReferenceEntry(referenceId, {
-      actionLabel: "select"
+    const entry = localActionEntry(referenceId, {
+      actionLabel: "select", requireEnabled: true
     });
-    if (entry.helperBacked) {
+    if (!entry.element) {
       throw createNamedError(
         "BrowserPageContentActionError",
         `Browser page content cannot select helper-backed reference "${entry.referenceId}".`,
@@ -2603,10 +2621,10 @@
   }
 
   async function setCheckedReference(referenceId, checked = true) {
-    const entry = requireReferenceEntry(referenceId, {
-      actionLabel: "setChecked"
+    const entry = localActionEntry(referenceId, {
+      actionLabel: "setChecked", requireEnabled: true
     });
-    if (entry.helperBacked) {
+    if (!entry.element) {
       throw createNamedError(
         "BrowserPageContentActionError",
         `Browser page content cannot set helper-backed reference "${entry.referenceId}".`,
@@ -2690,17 +2708,9 @@
     const entry = requireReferenceEntry(referenceId, {
       actionLabel: "fileInput"
     });
-    if (entry.helperBacked) {
-      throw createNamedError(
-        "BrowserPageContentActionError",
-        `Browser page content cannot upload files through helper-backed reference "${entry.referenceId}".`,
-        {
-          code: "browser_page_content_file_input_helper_backed"
-        }
-      );
-    }
-
-    const element = entry.element;
+    const element = entry.helperBacked
+      ? globalThis[DOM_HELPER_KEY].elementForNode(entry.frameChain, entry.nodeId)
+      : entry.element;
     const isFileInput = (candidate) => {
       return getTagName(candidate) === "INPUT"
         && String(candidate.getAttribute?.("type") || candidate.type || "").toLowerCase() === "file";

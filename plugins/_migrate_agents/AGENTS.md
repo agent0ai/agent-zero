@@ -7,6 +7,7 @@
 ## Ownership
 
 - `helpers/migration.py` owns source parsing, redaction, limits, preview data, and native chat conversion.
+- `helpers/kanban.py` owns session-scoped Kanban snapshots and import receipts.
 - `api/migration_preview.py` owns read-only upload inspection; `api/migration_import.py` owns confirmed writes.
 - `webui/` owns source selection, upload, review, consent, and progress UI.
 - `tests/` owns parser, privacy, archive-safety, native-chat, project, and import-helper regression coverage.
@@ -14,7 +15,8 @@
 ## Local Contracts
 
 - The bundled folder, manifest name, Python imports, and HTTP routes use `_migrate_agents`.
-- Preview must not write Agent Zero state. Import starts only after explicit category selection and review consent.
+- Preview must not write native Agent Zero records. Import starts only after review consent or the explicit Kanban import action.
+- Hermes Kanban previews count cards and stage board snapshots in the session's temporary cache when Welcome Kanban is installed. Import uses Welcome Kanban's transfer helper, creates one new project per board, and replays prior receipts within the same preview. Board artifacts stay outside the standard import categories.
 - Credentials, authentication state, hidden reasoning, schedules, live services, and replayable tool execution stay excluded.
 - Imported knowledge and skills remain namespaced below `usr/knowledge/_migrate_agents/` and `usr/skills/_migrate_agents/`.
 - Preserve source provenance and do not claim transcript metadata can reconstruct unavailable project files.

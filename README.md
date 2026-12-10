@@ -43,13 +43,13 @@ You will need a supported AI account, a provider API key, or a local model serve
 
 **A0 Launcher is recommended for desktop computers.** It guides you through Docker setup, creates your Agent Zero instance, and opens the Web UI.
 
-**Download A0 Launcher v1.9** for your operating system and processor:
+**Download [A0 Launcher v1.11](https://github.com/agent0ai/a0-launcher/releases/tag/v1.11)** for your operating system and processor:
 
 | Platform | Recommended download | Other processors |
 | --- | --- | --- |
-| Windows | **[Windows x64](https://github.com/agent0ai/a0-launcher/releases/download/v1.9/a0-launcher-1.9-windows-x64.exe)** · Intel / AMD | [Windows ARM64](https://github.com/agent0ai/a0-launcher/releases/download/v1.9/a0-launcher-1.9-windows-arm64.exe) |
-| macOS | **[Apple Silicon](https://github.com/agent0ai/a0-launcher/releases/download/v1.9/a0-launcher-1.9-macos-arm64.dmg)** · M-series Macs | [Intel Macs only](https://github.com/agent0ai/a0-launcher/releases/download/v1.9/a0-launcher-1.9-macos-x64.dmg) |
-| Linux | **[Linux x64](https://github.com/agent0ai/a0-launcher/releases/download/v1.9/a0-launcher-1.9-linux-x64.AppImage)** · Intel / AMD | [Linux ARM64](https://github.com/agent0ai/a0-launcher/releases/download/v1.9/a0-launcher-1.9-linux-arm64.AppImage) |
+| Windows | **[Windows x64](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-windows-x64.exe)** · Intel / AMD | [Windows ARM64](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-windows-arm64.exe) |
+| macOS | **[Apple Silicon](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-macos-arm64.dmg)** · M-series Macs | [Intel Macs only](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-macos-x64.dmg) |
+| Linux | **[Linux x64](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-linux-x64.AppImage)** · Intel / AMD | [Linux ARM64](https://github.com/agent0ai/a0-launcher/releases/download/v1.11/a0-launcher-1.11-linux-arm64.AppImage) |
 
 1. **Open Launcher** and follow any Docker setup prompt.
 2. **Create an Instance**, a separate Agent Zero setup. Choose **Download Agent Zero** or **Run Agent Zero**, keep the default version and persistent workspace, then click **Create**. Wait for **Running** and click **Open UI**.
@@ -135,6 +135,7 @@ Bring chats from **Pi, Hermes Agent, or Claude Code** into Agent Zero with [Migr
 | Keep each job's files, instructions, and memory together | [Projects](./docs/guides/projects.md) |
 | Add providers, tools, and integrations | [Plugin Hub](https://www.agent-zero.ai/p/docs/plugins/#plugin-hub) |
 | Work on files on your own computer | [Launcher Host access](./docs/guides/launcher.md#host-access), or [A0 CLI](./docs/guides/a0-cli-connector.md) |
+| Hand tasks to Claude Code, Codex, Pi, or use Agent Zero from your editor | [Coding Agents and Editors](./docs/guides/coding-agents.md) |
 | Adapt the agent to how you work | [Agent Profiles](./docs/guides/agent-profiles.md) and [Skills](./docs/guides/skills.md) |
 
 # Deep Dives
@@ -270,6 +271,7 @@ It is not a replacement for Git or backups. It is a practical safety layer for t
 | Browse, annotate, and use Browser screenshots | [Browser guide](./docs/guides/browser.md) |
 | Use the Linux desktop and LibreOffice | [Desktop guide](./docs/guides/desktop.md) |
 | Work on files and run commands on my computer | [Launcher Host access](./docs/guides/launcher.md#host-access) or [A0 CLI](./docs/guides/a0-cli-connector.md) |
+| Delegate to coding agents or connect ACP editors | [Coding Agents and Editors](./docs/guides/coding-agents.md) |
 | Use projects and Git workspaces | [Projects guide](./docs/guides/projects.md) |
 | Create a small plugin | [Create a Small Plugin](./docs/guides/create-plugin.md) |
 | Add or remove active skills | [Skills guide](./docs/guides/skills.md) |
@@ -278,6 +280,7 @@ It is not a replacement for Git or backups. It is a practical safety layer for t
 | Manage and curate memories | [Memory guide](./docs/guides/memory.md) |
 | Learn the everyday chat controls | [Usage guide](./docs/guides/usage.md) |
 | Configure MCP or external tools | [MCP setup](./docs/guides/mcp-setup.md) |
+| Talk to Agent Zero from Telegram | [Telegram setup](./docs/guides/telegram.md) |
 | Understand the architecture and internals | [DeepWiki for Agent Zero](https://deepwiki.com/agent0ai/agent-zero) |
 | Build an advanced extension | [Extensions](./docs/developer/extensions.md) |
 | Contribute to the project | [Contributing](./docs/guides/contribution.md) |

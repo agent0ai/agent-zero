@@ -1,4 +1,9 @@
 import json
+import re
+
+# A strict JSON escape of a UTF-16 low surrogate (DC00-DFFF): four ASCII hex digits.
+_LOW_SURROGATE_ESCAPE = re.compile(r"\\u([dD][c-fC-F][0-9a-fA-F]{2})")
+
 
 def try_parse(json_string: str):
     try:
@@ -202,6 +207,11 @@ class DirtyJson:
             self.stack[-1][key] = value
 
             self._skip_whitespace()
+            while self.current_char == "]":
+                # A stray closing bracket is neither a key nor a value; no parser
+                # consumes it, so skip it here or this loop never advances.
+                self._advance()
+                self._skip_whitespace()
             if self.current_char == ",":
                 self._advance()
                 continue
@@ -293,7 +303,7 @@ class DirtyJson:
                         unicode_char += self.current_char
                         self._advance()
                     try:
-                        result += chr(int(unicode_char, 16))
+                        result += self._decode_unicode_escape(int(unicode_char, 16))
                     except ValueError:
                         # If invalid hex value, treat as literal
                         result += "\\u" + unicode_char
@@ -304,6 +314,21 @@ class DirtyJson:
         if self.current_char == quote_char:
             self._advance()  # Skip closing quote
         return result
+
+    def _decode_unicode_escape(self, code_unit: int) -> str:
+        """Decode an escaped UTF-16 code unit, joining a surrogate pair like json.loads.
+
+        A lone surrogate cannot be encoded as UTF-8, so it becomes U+FFFD.
+        """
+        if 0xD800 <= code_unit <= 0xDBFF:
+            low_escape = _LOW_SURROGATE_ESCAPE.match(self.json_string, self.index)
+            if low_escape:
+                self._advance(len(low_escape.group()))
+                low_unit = int(low_escape.group(1), 16)
+                return chr(0x10000 + ((code_unit - 0xD800) << 10) + (low_unit - 0xDC00))
+        if 0xD800 <= code_unit <= 0xDFFF:
+            return "\ufffd"
+        return chr(code_unit)
 
     def _is_closing_quote(self, is_key: bool) -> bool:
         next_index = self._skip_padding_from(self.index + 1)
@@ -379,6 +404,7 @@ class DirtyJson:
         return result.strip()
 
     def _parse_number(self):
+        start = self.index
         number_str = ""
         while self.current_char is not None and (
             self.current_char.isdigit()
@@ -389,7 +415,31 @@ class DirtyJson:
         try:
             return int(number_str)
         except ValueError:
+            pass
+        try:
             return float(number_str)
+        except ValueError:
+            # Not a number after all (a version like 1.2.3, a date like
+            # 2024-01-01, a lone "-"): keep the text as an unquoted value
+            # instead of failing the whole document.
+            return self._parse_bare_value_from(start)
+
+    def _parse_bare_value_from(self, start: int):
+        self.index = start
+        self.current_char = self.json_string[start]
+        result = ""
+        while self.current_char is not None and self.current_char not in [
+            ",",
+            "}",
+            "]",
+            "\n",
+        ]:
+            # Leave a // or /* comment for _skip_whitespace, as after a number.
+            if self.current_char == "/" and self._peek(1) in ["/", "*"]:
+                break
+            result += self.current_char
+            self._advance()
+        return result.strip()
 
     def _parse_unquoted_string(self):
         result = ""
@@ -401,7 +451,6 @@ class DirtyJson:
         ]:
             result += self.current_char
             self._advance()
-        self._advance()
         return result.strip()
 
     def _peek(self, n):

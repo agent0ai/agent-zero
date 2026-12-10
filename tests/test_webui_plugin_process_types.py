@@ -24,11 +24,17 @@ def page():
     <script>globalThis.runtimeInfo = {webuiExtensions: {js: {
       get_process_step_types: [
         '/plugins/_text_editor/extensions/webui/get_process_step_types/text-editor-types.js',
-        '/plugins/_code_execution/extensions/webui/get_process_step_types/code-exe-types.js'
+        '/plugins/_code_execution/extensions/webui/get_process_step_types/code-exe-types.js',
+        '/plugins/_a0_connector/extensions/webui/get_process_step_types/computer-use-types.js'
+      ],
+      get_tool_message_handler: [
+        '/plugins/_sandboxing/extensions/webui/get_tool_message_handler/sandbox-handler.js',
+        '/plugins/_browser/extensions/webui/get_tool_message_handler/browser-tool-handler.js'
       ],
       get_message_handler: [
         '/plugins/_text_editor/extensions/webui/get_message_handler/_10_text_editor_handler.js',
-        '/plugins/_code_execution/extensions/webui/get_message_handler/code-exe-handler.js'
+        '/plugins/_code_execution/extensions/webui/get_message_handler/code-exe-handler.js',
+        '/plugins/_a0_connector/extensions/webui/get_message_handler/computer-use-handler.js'
       ]
     }, html: {}}};</script>
     </head><body><div id="chat-history"></div></body></html>"""
@@ -66,6 +72,223 @@ def page():
         }""")
         yield page
         browser.close()
+
+
+def test_sandbox_step_shows_only_action_and_name(page):
+    page.evaluate("""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      await msgs.setMessages([row(0, 'tool', {
+        kvps: {_tool_name: 'sandbox', action: 'create', name: 'eth-python', network: 'host'},
+        content: '{"status":"running"}'
+      }), row(1, 'tool', {kvps: {_tool_name: 'sandbox'}})]);
+      const steps = historyEl.querySelectorAll('.process-step.SBX');
+      const values = step => [...step.querySelectorAll('.kvps-val')].map(el => el.textContent);
+      check(steps.length === 2 && steps[0].querySelector('.step-badge').textContent === 'SBX', 'badge');
+      check(JSON.stringify(values(steps[0])) === '["create","eth-python"]', 'create fields');
+      check(JSON.stringify(values(steps[1])) === '["list"]', 'default action');
+      check(!steps[0].textContent.includes('running'), 'raw response rendered');
+    }""")
+
+
+def test_browser_cards_hide_arguments_and_results_but_keep_details(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const state = {id: 4, currentUrl: 'https://recorded.example.test/', title: 'Result payload'};
+      const url = 'https://requested.example.test/';
+      const screenshot = 'img:///tmp/saved-browser-preview.jpg';
+      const result = JSON.stringify({result: 'Result payload', state});
+      const batch = JSON.stringify([{ok: true, result: state}, {ok: false, error: 'Result payload'}]);
+      const failure = 'Browser evaluate failed: {"message":"Result payload"}';
+      const notice = 'Browser action failed. See View details.';
+      const cases = [
+        ['open', {url}, result, url, ''],
+        ['screenshot', {}, result, state.currentUrl, 'saved-browser-preview.jpg'],
+        ['close', {browser_id: 4}, JSON.stringify({browsers: [{id: 7}], last_interacted_browser_id: 7}), '', ''],
+        ['evaluate', {script: 'Argument payload'}, result, '', ''],
+        ['cdp', {params: {value: 'Argument payload'}}, result, '', ''],
+        ['content', {}, 'Result payload from the page', '', ''],
+        ['list', {}, JSON.stringify({browsers: [state], last_interacted_browser_id: state.id}), '', ''],
+        ['type', {text: 'Argument payload'}, result, '', ''],
+        ['evaluate', {}, '{"result":"Result payload\n<< 100 Characters hidden >>', '', ''],
+        ['evaluate', {}, failure, '', notice],
+        ['multi', {calls: [{text: 'Argument payload'}]}, batch, '', notice],
+        ['multi', {browser_failed: true}, '[{"result":{"document":"\n<< 5000 Characters hidden >>\n"}},{"ok":false}]', '', notice],
+        ['content', {browser_failed: false}, 'Browser content failed: a quoted page message', '', ''],
+      ];
+      const logs = cases.map(([action, args, content], no) => row(no, 'tool', {
+        heading: `Browser: ${action}`, content,
+        kvps: {_tool_name: 'browser', action, browser_snapshot: {uri: screenshot, browser_id: 4}, ...args},
+      }));
+      await msgs.setMessages(logs);
+      const steps = historyEl.querySelectorAll('.process-step.WWW');
+      check(steps.length === cases.length, 'Browser renderer did not handle every tool row');
+      cases.forEach(([action, _, __, expectedUrl, expectedContent], index) => {
+        const step = steps[index];
+        const closing = action === 'close';
+        const fields = [...step.querySelectorAll('.kvps-key')].map(field => field.textContent);
+        const expected = ['Action', ...(expectedUrl ? ['Url'] : []), ...(closing ? [] : ['Screenshot'])];
+        check(fields.join(',') === expected.join(','), `Unexpected fields for ${action}: ${fields}`);
+        check(step.querySelector('.step-title').textContent === logs[index].heading, `Changed heading for ${action}`);
+        check(!!step.querySelector('.browser-screenshot-kvp-button') === !closing, `Screenshot changed for ${action}`);
+        check((step.querySelector('.process-step-detail-content')?.textContent || '') === expectedContent, `Inline payload for ${action}`);
+        if (expectedUrl) check(step.textContent.includes(expectedUrl), `URL missing for ${action}`);
+      });
+
+      const detailStore = (await import('/components/modals/process-step-detail/step-detail-store.js')).store;
+      const canvasStore = (await import('/components/canvas/right-canvas-store.js')).store;
+      const show = detailStore.showStepDetail;
+      const open = canvasStore.openModalSurface;
+      let detail, opened;
+      detailStore.showStepDetail = data => detail = data;
+      canvasStore.openModalSurface = (surface, payload) => opened = {surface, payload};
+      try {
+        steps[2].querySelector('.action-detail').click();
+        check(detail?.kvps.browser_id === 4, 'Requested tab ID lost from details');
+        steps[3].querySelector('.action-detail').click();
+        check(detail?.kvps.script === 'Argument payload', 'Browser argument lost from details');
+        check(JSON.parse(detail.content).result === 'Result payload', 'Browser result lost from details');
+        await steps[3].querySelector('.action-visibility').__actionHandler();
+        check(opened?.surface === 'browser' && opened.payload.browserId === 4, 'Open Browser lost its tab target');
+        steps[9].querySelector('.action-detail').click();
+        check(detail?.content === failure, 'Browser diagnostic lost from details');
+        steps[11].querySelector('.action-detail').click();
+        check(detail?.content === logs[11].content, 'Truncated batch diagnostic lost from details');
+        check(!Object.hasOwn(detail.kvps, 'browser_failed'), 'Internal failure flag shown in details');
+      } finally {
+        detailStore.showStepDetail = show;
+        canvasStore.openModalSurface = open;
+      }
+    }""")
+
+
+def test_computer_use_cards_show_one_line_and_a_screenshot(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const note = ' Inspect the attached screenshot before the next action; do not claim or proceed from assumed state.';
+      const shot = 'img:///a0/usr/chats/c/screenshots/computer-use/s.png';
+      const session = 'Computer-use session started: session_id=f6f8 size=1920x1080, backend=wayland/linux, contract=v1, features=portal-remote-desktop, a0-tag. Load skill `host-computer-use-linux` before using Linux AT-SPI structural actions.';
+      const cases = [
+        ['capture', {}, `${session}\nCurrent screen attached: Computer-use capture id=17ea 1920x1080, coordinates=normalized_global_screen [0,1].${note}`, 'Session started, 1920x1080, wayland/linux', shot],
+        ['capture', {}, `Current screen attached: Computer-use capture id=17ea 1920x1080.${note}`, '', shot],
+        ['click', {x: 0.5, y: 0.5}, `Clicked left button 1 time(s). Latest screen attached: Computer-use capture id=2.${note}`, 'Clicked left button 1 time(s).', shot],
+        ['list_windows', {}, "Computer-use native window list: 2 window(s). Prefer get_window_state.\n- window_id=1 app='a'\n- window_id=2 app='b'", '2 windows', ''],
+        ['status', {}, 'COMPUTER_USE_SESSION_REQUIRED: ' + 'x'.repeat(300), 'COMPUTER_USE_SESSION_REQUIRED: ' + 'x'.repeat(129) + '…', ''],
+      ];
+      const logs = cases.map(([action, args, content, _, screenshot], no) => row(no, 'computer_use_remote', {
+        heading: `icon://desktop_windows Computer use: ${action}`, content,
+        kvps: {action, session_id: 'f6f8', ...args, ...(screenshot && {screenshot})},
+      }));
+      await msgs.setMessages(logs);
+      const steps = historyEl.querySelectorAll('.process-step.DSK');
+      check(steps.length === cases.length, 'computer use handler did not render every row');
+      cases.forEach(([action, args, _, expected, screenshot], index) => {
+        const step = steps[index];
+        const fields = [...step.querySelectorAll('.kvps-key')].map(field => field.textContent);
+        const wanted = ['Action', ...Object.keys(args).map(key => key.toUpperCase() === key ? key : key[0].toUpperCase() + key.slice(1)), ...(screenshot ? ['Screenshot'] : [])];
+        check(fields.join(',') === wanted.join(','), `Fields for ${action}: ${fields}`);
+        check(!!step.querySelector('img.kvps-img') === !!screenshot, `Screenshot for ${action}`);
+        const shown = step.querySelector('.process-step-detail-content')?.textContent || '';
+        check(shown === expected, `Card text for ${action}: ${shown}`);
+      });
+    }""")
+
+
+def test_editor_line_count_updates_with_result_without_changing_heading(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const path = '/workspace/sample.txt';
+      const heading = 'Writing ' + path;
+      const kvps = {action:'write', path, destination:'demo', content:'first\nsecond\nthird\n'};
+      const log = row(0, 'text_editor', {heading, kvps, content:''});
+      await msgs.setMessages([log]);
+      const step = () => historyEl.querySelector('.process-step.TXT');
+      check(!step().textContent.includes('lines written'), 'count before completion');
+      await msgs.setMessages([{...log, content:path + ' written in demo'}]);
+      check(step().querySelector('.step-title').textContent === heading, 'write heading changed');
+      check(step().querySelector('.kvps-key').textContent === 'Action', 'Action field missing');
+      check(step().querySelector('.process-step-detail-content').textContent === '3 lines written', 'wrong count');
+      check(!step().textContent.includes('first'), 'file body shown inline');
+      const detailStore = (await import('/components/modals/process-step-detail/step-detail-store.js')).store;
+      const show = detailStore.showStepDetail;
+      let detail;
+      detailStore.showStepDetail = data => detail = data;
+      try {
+        step().querySelector('.action-detail').click();
+        check(detail?.kvps.content === kvps.content, 'file body lost from details');
+      } finally {
+        detailStore.showStepDetail = show;
+      }
+    }""")
+
+
+def test_missing_mcp_step_keeps_canonical_tool_name_and_action(page):
+    page.evaluate("""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      await msgs.setMessages([row(0, 'mcp', {
+        heading:"Using MCP tool 'docs.read_page'",
+        kvps:{tool_name:'docs.read_page', action:'read'},
+        content:'Tool docs_read_page_abc not found. Available tools: catalog'
+      })]);
+      const step = historyEl.querySelector('.process-step.MCP');
+      check(step.querySelector('.step-title').textContent === "Tool not found - 'docs.read_page'", 'canonical title missing');
+      check(step.querySelector('.kvps-key').textContent === 'Action', 'Action field missing');
+      check(!step.textContent.includes('catalog'), 'diagnostic catalog shown inline');
+      check(!!step.querySelector('.action-detail'), 'View details missing');
+    }""")
+
+
+def test_mcp_result_excerpt_preserves_details(page):
+    page.evaluate(r"""async () => {
+      prefs.detailMode = 'expanded';
+      msgs.resetMessageRenderState();
+      const tool = 'docs.list_pages';
+      const heading = "Using MCP tool '" + tool + "'";
+      const kvps = {tool_name: tool, action: 'list'};
+      const content = 'Pages\nOne\nTwo\nThree\nFour\n\n<< 100 Characters hidden >>\n\nLast page';
+      await msgs.setMessages([
+        row(0, 'mcp', {heading, kvps, content}),
+        row(1, 'mcp', {heading, kvps, content:'No pages found.'}),
+        row(2, 'mcp', {heading, kvps, content:'Long result '.repeat(40)}),
+      ]);
+      const steps = historyEl.querySelectorAll('.process-step.MCP');
+      const output = step => step.querySelector('.process-step-detail-content').textContent;
+      check(output(steps[0]).startsWith('Pages\nOne'), 'opening excerpt missing');
+      check(output(steps[0]).includes('Log truncated') && !output(steps[0]).includes('Four'), 'long result shown inline');
+      check(output(steps[1]) === 'No pages found.', 'short result changed');
+      check(output(steps[2]).length <= 320 && output(steps[2]).endsWith('...'), 'long line was not clipped');
+      const detailStore = (await import('/components/modals/process-step-detail/step-detail-store.js')).store;
+      const show = detailStore.showStepDetail;
+      let detail;
+      detailStore.showStepDetail = data => detail = data;
+      try {
+        steps[0].querySelector('.action-detail').click();
+        check(detail?.content === content && detail?.kvps.tool_name === tool, 'original MCP result or name lost');
+      } finally {
+        detailStore.showStepDetail = show;
+      }
+    }""")
+
+
+def test_speak_button_acknowledges_click_before_playback_finishes(page):
+    page.evaluate("""async () => {
+      const {createActionButton} = await import('/components/messages/action-buttons/simple-action-buttons.js');
+      let finish;
+      const pending = new Promise(resolve => { finish = resolve; });
+      const speak = createActionButton('speak', '', () => pending);
+      const copy = createActionButton('copy', '', () => pending);
+      speak.click();
+      copy.click();
+      if (speak.querySelector('x-icon').name !== 'check') throw Error('Speak click was silent');
+      if (copy.querySelector('x-icon').name !== 'content_copy') throw Error('Premature copy confirmation');
+      finish();
+      await pending;
+      if (copy.querySelector('x-icon').name !== 'check') throw Error('Missing copy confirmation');
+    }""")
 
 
 def test_action_buttons_keep_order_and_mounted_nodes_during_updates(page):
@@ -157,6 +380,47 @@ def test_code_execution_copy_restores_command_without_expanding_preview(page, pr
         }""")
 
 
+@pytest.mark.parametrize("code", [["echo first", "echo second"], {"command": "echo first"}, 42, None])
+@pytest.mark.parametrize("replay", [False, True])
+def test_code_execution_malformed_code_does_not_block_following_response(page, code, replay):
+    page.evaluate("""async ({code, replay}) => {
+      msgs.resetMessageRenderState();
+      prefs.detailMode = 'expanded';
+      const logs = [row(0, 'user'), row(1, 'code_exe', {
+        heading: 'icon://terminal code_execution_tool - terminal',
+        content: '', kvps: {runtime: 'terminal', session: 0, code},
+      }), row(2, 'warning', {content: 'code must be a string'}),
+      row(3, 'response', {content: 'Recovered successfully', kvps: {finished: true}})];
+      if (replay) await msgs.setMessages(logs);
+      else for (const log of logs) await msgs.setMessages([log]);
+      check(historyEl.querySelector('#process-step-code_exe-row-1'), 'execution log missing');
+      check(historyEl.querySelector('.process-group-response')?.textContent.includes('Recovered successfully'),
+        'malformed code prevented the following response from rendering');
+      check(JSON.stringify(logs[1].kvps.code) === JSON.stringify(code), 'rendering changed the stored arguments');
+    }""", {"code": code, "replay": replay})
+
+
+def test_code_execution_detail_shows_destination_and_session(page):
+    page.evaluate("""async () => {
+      msgs.resetMessageRenderState();
+      prefs.detailMode = 'expanded';
+      window.originalOpenModal = window.openModal;
+      window.openModal = () => {};
+      await msgs.setMessages([row(1, 'code_exe', {
+        kvps: {runtime: 'terminal', execution_destination: 'Sandbox work', session: 0},
+      })]);
+    }""")
+    try:
+        page.get_by_role("button", name="View details", exact=True).click()
+        labels = page.evaluate("""async () => {
+          const {store} = await import('/components/modals/process-step-detail/step-detail-store.js');
+          return store.selectedStepForDetail.headerLabels.map(item => item.label);
+        }""")
+        assert labels == ["terminal", "Sandbox work", "Session 0"]
+    finally:
+        page.evaluate("() => { window.openModal = window.originalOpenModal; }")
+
+
 def test_code_execution_copy_preserves_output_without_a_matching_preview(page):
     page.evaluate("""async () => {
       const original = document.execCommand;
@@ -245,9 +509,8 @@ def test_preset_switch_preserves_composer_and_saved_chat_draft(page):
       const {switcherState, switcherMethods} = await import('/plugins/_model_config/webui/switcher-mixin.js');
       const previousFetch = window.fetch, previousAlpine = window.Alpine, previousChat = chats.selected;
       const requests = [];
-      const editor = document.createElement('div');
+      const editor = document.createElement('textarea');
       editor.id = 'chat-input';
-      editor.contentEditable = 'true';
       document.body.append(editor);
       try {
         chats.selected = 'draft-chat';
@@ -267,7 +530,7 @@ def test_preset_switch_preserves_composer_and_saved_chat_draft(page):
         await switcher.refreshSwitcher('draft-chat');
         check(switcher.switcherEffectivePreset === 'Fast', 'preset selection did not change');
         check(requests[0].context_id === 'draft-chat', 'preset switch targeted another chat');
-        check(input.message === draft && editor.textContent === draft, 'preset switch cleared the composer');
+        check(input.message === draft && editor.value === draft, 'preset switch cleared the composer');
         check(sessionStorage.getItem('a0:chat-draft:draft-chat') === draft, 'preset switch erased session recovery');
       } finally {
         window.fetch = previousFetch;

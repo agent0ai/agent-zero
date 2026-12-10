@@ -1,10 +1,8 @@
 import re
 import threading
-import time
-import os
 from io import StringIO
 from dataclasses import dataclass
-from typing import Dict, Optional, List, Literal, Set, Callable, Tuple, TYPE_CHECKING
+from typing import Dict, Iterator, Optional, List, Literal, Set, Callable, Tuple, TYPE_CHECKING
 from dotenv.parser import parse_stream
 from helpers.errors import RepairableException
 from helpers import dotenv, files
@@ -31,6 +29,24 @@ def alias_for_key(key: str, placeholder: str = "§§secret({key})") -> str:
     return placeholder.format(key=key)
 
 
+def _is_api_key(key: str) -> bool:
+    key = key.upper()
+    return key.startswith("API_KEY_") or key.endswith(("_API_KEY", "_API_TOKEN"))
+
+
+def _masking_values(key_to_value: Dict[str, str]) -> Iterator[Tuple[str, str]]:
+    for key, value in key_to_value.items():
+        if not isinstance(value, str) or not value:
+            continue
+        yield key, value
+        # Providers select individual keys from these lists; substitution keeps the full value.
+        if _is_api_key(key) and "," in value:
+            for member in value.split(","):
+                member = member.strip()
+                if member:
+                    yield key, member
+
+
 @dataclass
 class EnvLine:
     raw: str
@@ -38,7 +54,7 @@ class EnvLine:
     key: Optional[str] = None
     value: Optional[str] = None
     inline_comment: Optional[str] = (
-        None  # preserves trailing inline comment including leading spaces and '#'
+        None  # preserves trailing inline comment starting with '#'
     )
 
 
@@ -47,32 +63,22 @@ class StreamingSecretsFilter:
 
     - Replaces full secret values with placeholders §§secret(KEY) when detected.
     - Holds the longest suffix of the current buffer that matches any secret prefix
-      (with minimum trigger length of 3) to avoid leaking partial secrets across chunks.
-    - On finalize(), any unresolved partial is masked with '***'.
-    - When `placeholder` is given, full secret values are replaced with that
-      literal instead of a per-key alias. The alias form cannot represent
-      values that share a key across files, so masking-only callers that
-      aggregate values from many files must use the placeholder form.
+      to avoid leaking partial secrets across chunks.
+    - On finalize(), unresolved partials of at least min_trigger are masked with '***'.
     """
 
-    def __init__(
-        self,
-        key_to_value: Dict[str, str],
-        min_trigger: int = 3,
-        placeholder: Optional[str] = None,
-    ):
+    def __init__(self, key_to_value: Dict[str, str], min_trigger: int = 3):
         self.min_trigger = max(1, int(min_trigger))
-        self.placeholder = placeholder
         # Map value -> key for placeholder construction
         self.value_to_key: Dict[str, str] = {
-            v: k for k, v in key_to_value.items() if isinstance(v, str) and v
+            v: k for k, v in _masking_values(key_to_value)
         }
         # Only keep non-empty values
         self.secret_values: List[str] = [v for v in self.value_to_key.keys() if v]
         # Precompute all prefixes for quick suffix matching
         self.prefixes: Set[str] = set()
         for v in self.secret_values:
-            for i in range(self.min_trigger, len(v) + 1):
+            for i in range(1, len(v) + 1):
                 self.prefixes.add(v[:i])
         self.max_len: int = max((len(v) for v in self.secret_values), default=0)
 
@@ -85,9 +91,6 @@ class StreamingSecretsFilter:
         for val in sorted(self.secret_values, key=len, reverse=True):
             if not val:
                 continue
-            if self.placeholder is not None:
-                text = text.replace(val, self.placeholder)
-                continue
             key = self.value_to_key.get(val, "")
             if key:
                 text = text.replace(val, alias_for_key(key))
@@ -95,9 +98,9 @@ class StreamingSecretsFilter:
 
     def _longest_suffix_prefix(self, text: str) -> int:
         """Return length of longest suffix of text that is a known secret prefix.
-        Returns 0 if none found (or only shorter than min_trigger)."""
+        Returns 0 if none found."""
         max_check = min(len(text), self.max_len)
-        for length in range(max_check, self.min_trigger - 1, -1):
+        for length in range(max_check, 0, -1):
             suffix = text[-length:]
             if suffix in self.prefixes:
                 return length
@@ -132,7 +135,7 @@ class StreamingSecretsFilter:
             return ""
 
         hold_len = self._longest_suffix_prefix(self.pending)
-        if hold_len > 0:
+        if hold_len >= self.min_trigger:
             safe = self.pending[:-hold_len]
             # Mask unresolved partial
             result = safe + "***"
@@ -148,7 +151,6 @@ class SecretsManager:
 
     _instances: Dict[Tuple[str, ...], "SecretsManager"] = {}
     _secrets_cache: Optional[Dict[str, str]] = None
-    _last_raw_text: Optional[str] = None
 
     @classmethod
     def get_instance(cls, *secrets_files: str) -> "SecretsManager":
@@ -163,35 +165,30 @@ class SecretsManager:
         self._lock = threading.RLock()
         # instance-level list of secrets files
         self._files: Tuple[str, ...] = tuple(files) if files else (DEFAULT_SECRETS_FILE,)
-        self._raw_snapshots: Dict[str, str] = {}
         self._secrets_cache = None
-        self._last_raw_text = None
 
     def read_secrets_raw(self) -> str:
         """Read raw secrets file content from local filesystem (same system)."""
         parts: List[str] = []
-        self._raw_snapshots = {}
-
         for path in self._files:
             try:
                 content = files.read_file(path)
-            except Exception:
+            except FileNotFoundError:
                 content = ""
+            except Exception as e:
+                raise RepairableException(f"Failed to read secrets file: {path}") from e
 
-            self._raw_snapshots[path] = content
             if path == dotenv.get_dotenv_file_path():
                 content = "\n".join(
                     line.raw
                     for line in self.parse_env_lines(content)
                     if line.type != "pair"
-                    or (line.key or "").upper().startswith("API_KEY_")
+                    or _is_api_key(line.key or "")
                     or (line.key or "").upper() in _RUNTIME_CREDENTIAL_KEYS
                 )
             parts.append(content)
 
-        combined = "\n".join(parts)
-        self._last_raw_text = combined
-        return combined
+        return "\n".join(parts)
 
     def _write_secrets_raw(self, content: str):
         """Write raw secrets file content to local filesystem."""
@@ -211,10 +208,6 @@ class SecretsManager:
             merged_secrets = (
                 self.parse_env_content(combined_raw) if combined_raw else {}
             )
-
-            # Only track the first file's raw text for single-file setups
-            if len(self._files) != 1:
-                self._last_raw_text = None
 
             self._secrets_cache = merged_secrets
             return merged_secrets
@@ -240,22 +233,15 @@ class SecretsManager:
                 "Merging secrets is disabled when multiple files are configured"
             )
         with self._lock:
-            # Prefer in-memory snapshot to avoid disk reads during save
-            primary_path = self._files[0]
-            if self._last_raw_text is not None:
-                existing_text = self._last_raw_text
-            else:
-                try:
-                    existing_text = files.read_file(primary_path)
-                    self._raw_snapshots[primary_path] = existing_text
-                except Exception as e:
-                    # If read fails and submitted contains masked values, abort to avoid losing values/comments
-                    if self.MASK_VALUE in submitted_content:
-                        raise RepairableException(
-                            "Saving secrets failed because existing secrets could not be read to preserve masked values and comments. Please retry."
-                        ) from e
-                    # No masked values, safe to treat as new file
-                    existing_text = ""
+            # Resolve masks against current values, including rotations since the editor opened.
+            try:
+                existing_text = files.read_file(self._files[0])
+            except FileNotFoundError:
+                existing_text = ""
+            except Exception as e:
+                raise RepairableException(
+                    "Saving secrets failed because existing secrets could not be read. Please retry."
+                ) from e
             merged_lines = self._merge_env(existing_text, submitted_content)
             merged_text = self._serialize_env_lines(merged_lines)
             self._write_secrets_raw(merged_text)
@@ -267,18 +253,32 @@ class SecretsManager:
         return list(secrets.keys())
 
     def get_secrets_for_prompt(self) -> str:
-        """Get formatted string of secret keys for system prompt"""
+        """Get non-empty secret aliases from their effective last definitions."""
         content = self.read_secrets_raw()
         if not content:
             return ""
 
-        env_lines = self.parse_env_lines(content)
+        seen: Set[str] = set()
+        env_lines: List[EnvLine] = []
+        for line in reversed(self.parse_env_lines(content)):
+            if line.type == "pair" and line.key is not None:
+                key = line.key.upper()
+                if key in seen:
+                    continue
+                seen.add(key)
+                if not line.value:
+                    continue
+            env_lines.append(line)
+
+        if not any(line.type == "pair" for line in env_lines):
+            return ""
+        env_lines.reverse()
         return self._serialize_env_lines(
             env_lines,
             with_values=False,
             with_comments=True,
             with_blank=True,
-            with_other=True,
+            with_other=False,
             key_formatter=alias_for_key,
         )
 
@@ -335,7 +335,7 @@ class SecretsManager:
 
         # Sort by length (longest first) to avoid partial replacements
         for key, value in sorted(
-            secrets.items(), key=lambda x: len(x[1]), reverse=True
+            _masking_values(secrets), key=lambda x: len(x[1]), reverse=True
         ):
             if value and len(value.strip()) >= min_length:
                 result = result.replace(value, alias_for_key(key, placeholder))
@@ -348,15 +348,13 @@ class SecretsManager:
         if not content:
             return ""
 
-        # Parse content for known keys using python-dotenv
-        secrets_map = self.parse_env_content(content)
         env_lines = self.parse_env_lines(content)
 
-        # Replace values with mask for keys present
+        # Mask each populated line, including values shadowed by later empty entries.
         for ln in env_lines:
             if ln.type == "pair" and ln.key is not None:
                 ln.key = ln.key.upper()
-                if ln.key in secrets_map and secrets_map[ln.key] != "":
+                if ln.value:
                     ln.value = self.MASK_VALUE
 
         return self._serialize_env_lines(env_lines)
@@ -377,8 +375,6 @@ class SecretsManager:
         """Clear the secrets cache"""
         with self._lock:
             self._secrets_cache = None
-            self._raw_snapshots = {}
-            self._last_raw_text = None
 
     @classmethod
     def _invalidate_all_caches(cls):
@@ -388,45 +384,22 @@ class SecretsManager:
     # ---------------- Internal helpers for parsing/merging ----------------
 
     def parse_env_lines(self, content: str) -> List[EnvLine]:
-        """Parse env file into EnvLine objects using python-dotenv, preserving comments and order.
-        We reconstruct key_part and inline_comment based on the original string.
-        """
+        """Parse env file using python-dotenv, preserving comments and order."""
         lines: List[EnvLine] = []
         for binding in parse_stream(StringIO(content)):
             orig = getattr(binding, "original", None)
             raw = getattr(orig, "string", "") if orig is not None else ""
             if binding.key and not binding.error:
-                # Determine key_part and inline_comment from original line
                 line_text = raw.rstrip("\n")
-                # Fallback to composed key_part if original not available
-                if "=" in line_text:
-                    left, right = line_text.split("=", 1)
-                else:
-                    right = ""
-                # Try to extract inline comment by scanning right side to comment start, respecting quotes
-                in_single = False
-                in_double = False
-                esc = False
-                comment_index = None
-                for i, ch in enumerate(right):
-                    if esc:
-                        esc = False
-                        continue
-                    if ch == "\\":
-                        esc = True
-                        continue
-                    if ch == "'" and not in_double:
-                        in_single = not in_single
-                        continue
-                    if ch == '"' and not in_single:
-                        in_double = not in_double
-                        continue
-                    if ch == "#" and not in_single and not in_double:
-                        comment_index = i
-                        break
                 inline_comment = None
-                if comment_index is not None:
-                    inline_comment = right[comment_index:]
+                # A comment can be removed without changing the parsed key or value.
+                for match in re.finditer("#", line_text):
+                    prefix = next(parse_stream(StringIO(line_text[:match.start()])), None)
+                    if prefix and not prefix.error and (
+                        prefix.key, prefix.value
+                    ) == (binding.key, binding.value):
+                        inline_comment = line_text[match.start():]
+                        break
                 lines.append(
                     EnvLine(
                         raw=line_text,
@@ -571,137 +544,3 @@ def get_project_secrets_manager(project_name: str, merge_with_global: bool = Fal
 @extensible
 def get_default_secrets_manager() -> SecretsManager:
     return SecretsManager.get_instance()
-
-
-class SecretsMaskingManager:
-    """Masking-only view over every secret VALUE on this instance.
-
-    This facility exists so output masking can cover all projects without
-    widening secret RESOLUTION: it stores a flat list of values, never a
-    key -> value store, so it cannot resolve placeholders or supply
-    credentials to any caller. Values are collected one file at a time
-    (global files plus every project's secrets.env), which preserves
-    duplicate keys with different values across projects — a single
-    merged dict would silently drop all but one value per key.
-
-    Masking is deliberately context-independent: sibling values are
-    masked even when no project is active, because the absence of an
-    active project must not widen what an agent can see in plaintext.
-    """
-
-    def __init__(self, values):
-        seen = set()
-        unique = []
-        for value in values:
-            if isinstance(value, str) and value and value not in seen:
-                seen.add(value)
-                unique.append(value)
-        # Longest first so a value that contains another is masked whole.
-        self._values = sorted(unique, key=len, reverse=True)
-
-    def mask_values(
-        self, text: str, min_length: int = 4, placeholder: str = "***"
-    ) -> str:
-        """Replace actual secret values with a generic placeholder."""
-        if not text:
-            return text
-        result = text
-        for value in self._values:
-            if value and len(value.strip()) >= min_length:
-                result = result.replace(value, placeholder)
-        return result
-
-    def create_streaming_filter(self) -> "StreamingSecretsFilter":
-        """Create a streaming filter snapshotting the current values."""
-        return StreamingSecretsFilter(
-            {str(index): value for index, value in enumerate(self._values)},
-            placeholder=SecretsManager.MASK_VALUE,
-        )
-
-
-def _collect_all_secret_values() -> List[str]:
-    """Collect every non-empty secret value: global files + all projects.
-
-    Each file is loaded through its own single-file SecretsManager so
-    duplicate keys in different files are never merged away. Unreadable
-    files contribute nothing; masking must never break its caller.
-    """
-    from helpers import projects
-
-    secret_files = [DEFAULT_SECRETS_FILE, dotenv.get_dotenv_file_path()]
-    for name in projects.get_project_names():
-        secret_files.append(
-            files.get_abs_path(projects.get_project_meta(name), "secrets.env")
-        )
-    values: List[str] = []
-    for path in secret_files:
-        try:
-            values.extend(SecretsManager.get_instance(path).load_secrets().values())
-        except Exception:
-            continue
-    return values
-
-
-@extensible
-def get_secrets_masking_manager(
-    context: "AgentContext|None" = None,
-) -> SecretsMaskingManager:
-    """Return the masking-only manager for agent-visible output.
-
-    `context` is accepted for call-site symmetry with
-    get_secrets_manager() but intentionally ignored: masking covers
-    every project's values regardless of the active project. Use this
-    for mask_values()/streaming-filter call sites ONLY — never for
-    placeholder resolution, which must stay scoped to the active
-    project via get_secrets_manager().
-    """
-    return SecretsMaskingManager(_collect_all_secret_values())
-
-
-def is_sibling_project_secrets_path(
-    path: str, context: "AgentContext|None" = None
-) -> bool:
-    """True if `path` is another project's secrets.env for this context.
-
-    Both the lexical path (after `..` normalization, symlinks intact)
-    and the fully resolved path (symlinks resolved) are checked
-    component-wise, so traversal (`../`), absolute paths, and symlinked
-    project directories cannot bypass the check. Only the exact file
-    `<project>/.a0proj/secrets.env` is matched; ordinary project files
-    are never denied. With no active project, every project's
-    secrets.env counts as a sibling file. This predicate decides
-    access only — it never reads file contents.
-    """
-    from helpers import projects
-
-    active: Optional[str] = None
-    if not context:
-        try:
-            from agent import AgentContext
-
-            context = AgentContext.current()
-        except Exception:
-            context = None
-    if context is not None:
-        try:
-            active = projects.get_context_project_name(context)
-        except Exception:
-            active = None
-
-    parent = os.path.realpath(projects.get_projects_parent_folder())
-    resolved_path = files.get_abs_path(os.path.expanduser(path))
-    candidates = (
-        os.path.abspath(resolved_path),
-        os.path.realpath(resolved_path),
-    )
-    for candidate in candidates:
-        rel = os.path.relpath(candidate, parent)
-        parts = rel.split(os.sep)
-        if (
-            len(parts) == 3
-            and parts[1] == projects.PROJECT_META_DIR
-            and parts[2] == "secrets.env"
-            and parts[0] != active
-        ):
-            return True
-    return False

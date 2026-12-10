@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from typing import NotRequired, TypedDict, TYPE_CHECKING, cast
 
 from helpers import files, dirty_json, persist_chat, file_tree, extension
@@ -51,7 +52,10 @@ class BasicProjectData(TypedDict):
 class GitStatusData(TypedDict, total=False):
     is_git_repo: bool
     remote_url: str
+    web_url: str
     current_branch: str
+    branches: list[dict]
+    worktrees: list[dict]
     is_dirty: bool
     untracked_count: int
     last_commit: dict
@@ -87,14 +91,7 @@ def get_project_meta(name: str, *sub_dirs: str):
 
 
 def validate_project_name(name: str | None) -> str:
-    candidate = str(name or "").strip()
-    if (
-        not candidate
-        or candidate in {".", ".."}
-        or os.path.basename(candidate) != candidate
-    ):
-        raise ValueError("Invalid project name")
-    return candidate
+    return files.validate_dir_name(name, "project name")
 
 
 def delete_project(name: str):
@@ -171,6 +168,32 @@ def load_project_header(name: str):
     header: dict = dirty_json.parse(files.read_file(abs_path))  # type: ignore
     header["name"] = name
     return header
+
+
+def _project_path(name: str) -> Path:
+    path = Path(get_project_folder(validate_project_name(name)))
+    if path.is_symlink() or not (path / PROJECT_META_DIR / PROJECT_HEADER_FILE).is_file():
+        raise ValueError("Project folder not found.")
+    return path
+
+
+def connect_project_git(name: str, url: str, token: str = "") -> GitStatusData:
+    from helpers import git
+
+    path = _project_path(name)
+    git.clone_into(path, url, token, exclude=PROJECT_META_DIR)
+    header = load_basic_project_data(name)
+    header["git_url"] = url.strip()
+    save_project_header(name, header)
+    return cast(GitStatusData, git.get_repo_status(str(path)))
+
+
+def switch_project_git_branch(name: str, branch: str) -> GitStatusData:
+    from helpers import git
+
+    path = _project_path(name)
+    git.switch_branch(str(path), branch)
+    return cast(GitStatusData, git.get_repo_status(str(path)))
 
 
 def _default_file_structure_settings():
@@ -374,37 +397,18 @@ def get_active_projects_list():
     return _get_projects_list(get_projects_parent_folder())
 
 
-def get_project_names() -> list[str]:
-    """Sorted names of project directories, without loading project data.
-
-    Hidden (dot-prefixed) entries are skipped: they are not projects.
-    Symlinked directories are skipped explicitly: a symlink may point
-    outside the projects tree, and enumeration for security-sensitive
-    uses (e.g. collecting every project's secrets for output masking)
-    must not follow it. A missing parent folder yields an empty list.
-    """
-    names: list[str] = []
-    parent = get_projects_parent_folder()
-    for name in files.get_subdirectories(parent):
-        if name.startswith("."):
-            continue
-        if os.path.islink(os.path.join(parent, name)):
-            continue
-        try:
-            names.append(validate_project_name(name))
-        except ValueError:
-            continue
-    return sorted(names)
-
-
 def _get_projects_list(parent_dir):
     projects = []
 
     # folders in project directory
-    for name in os.listdir(parent_dir):
+    try:
+        names = os.listdir(parent_dir)
+    except FileNotFoundError:
+        return []
+    for name in names:
         try:
-            abs_path = os.path.join(parent_dir, name)
-            if os.path.isdir(abs_path):
+            header = os.path.join(parent_dir, name, PROJECT_META_DIR, PROJECT_HEADER_FILE)
+            if os.path.isfile(header):
                 project_data = load_basic_project_data(name)
                 projects.append(
                     {

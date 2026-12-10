@@ -27,6 +27,8 @@
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem writes, network calls, WebSocket state, settings/state persistence, secret handling, scheduler state.
+- Connections send authentication headers only when a caller explicitly supplies `token`; the ambient `A2A_TOKEN` environment variable is never attached automatically to a model-selected URL. Agent Zero peers can instead use the token-bearing `/a2a/t-<token>` connection URL already provided in Settings.
+- The client speaks A2A 1.0 (`fasta2a` 2.x): it reads the card at `/.well-known/agent-card.json`, sends 1.0 parts (`text`, `url`), and reads the task from the send result's `task` field. Pre-1.0 Agent Zero peers are not compatible.
 - Imported dependency areas include: `helpers.print_style`, `typing`, `uuid`.
 
 ## Key Concepts

@@ -26,11 +26,15 @@ function drawMessageCodeExe({
   agentno = 0,
   ...additional
 }) {
+  const commandText = String(kvps?.code ?? "");
   let title = "Code Execution";
-  // show command at the start and end
-  if (kvps?.code && /done_all|code_execution_tool/.test(heading || "")) {
+  if (kvps?.title) {
+    // a backend extension named what this code does
+    title = cleanStepTitle(kvps.title);
+  } else if (commandText && /done_all|code_execution_tool/.test(heading || "")) {
+    // show command at the start and end
     const s = kvps.session;
-    title = `${s != null ? `[${s}] ` : ""}${kvps.runtime || "bash"}> ${kvps.code.trim()}`;
+    title = `${s != null ? `[${s}] ` : ""}${kvps.runtime || "bash"}> ${commandText.trim()}`;
   } else {
     // during execution show the original heading (current step)
     title = cleanStepTitle(heading);
@@ -40,13 +44,16 @@ function drawMessageCodeExe({
 
   const headerLabels = [
     kvps?.runtime && { label: kvps.runtime, class: "tool-name-badge" },
+    kvps?.execution_destination && {
+      label: kvps.execution_destination,
+      class: "header-label",
+    },
     kvps?.session != null && {
       label: `Session ${kvps.session}`,
       class: "header-label",
     },
   ].filter(Boolean);
 
-  const commandText = String(kvps?.code ?? "");
   let outputText = String(content ?? "");
   // Expand only the command preview for copying; keep the rendered log compact.
   const commandLine = outputText.match(/^(bash>|PS>|python> |node> )([^\n]+)\n\n/);

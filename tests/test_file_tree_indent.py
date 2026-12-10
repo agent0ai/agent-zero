@@ -56,6 +56,23 @@ def test_indent_mode_marks_folders_with_trailing_slash(tree_root):
     assert any("deep/" in line for line in folder_lines)
 
 
+@pytest.mark.parametrize(("count", "expected"), [
+    (2, ["dir0/", "    inner", "# 1 more folder", "file0", "file1"]),
+    (3, ["dir0/", "    inner", "# 2 more folders", "file0", "# 2 more files"]),
+])
+def test_per_directory_limits_show_a_single_remaining_file(tmp_path, count, expected):
+    for index in range(count):
+        (tmp_path / f"dir{index}").mkdir()
+        (tmp_path / f"dir{index}" / "inner").touch()
+        (tmp_path / f"file{index}").touch()
+
+    tree = file_tree(
+        str(tmp_path), max_files=1, max_folders=1,
+        sort=("name", "asc"), output_mode=OUTPUT_MODE_INDENT,
+    )
+    assert tree.splitlines()[1:] == expected
+
+
 def test_indent_mode_rejects_unknown_output_mode(tree_root):
     with pytest.raises(ValueError):
         file_tree(tree_root, output_mode="bogus")

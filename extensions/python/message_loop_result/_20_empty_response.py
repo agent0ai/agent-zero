@@ -5,14 +5,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from helpers import extract_tools
-from helpers.errors import HandledException
+from helpers import extract_tools, response_recovery
 from helpers.extension import Extension
 from helpers.print_style import PrintStyle
 from helpers.settings import get_settings
-
-
-STATE_KEY = "_unusable_response_failures"
 
 
 class EmptyResponse(Extension):
@@ -56,28 +52,25 @@ class EmptyResponse(Extension):
             warning = self.agent.read_prompt(
                 "fw.msg_misformat.md" if has_response else "fw.msg_reasoning_only.md"
             )
-            self.agent.hist_add_warning(message=warning)
+            warning_message = self.agent.hist_add_warning(message=warning)
+            notice = self.agent.read_prompt(
+                "fw.msg_misformat_response.md"
+                if has_response
+                else "fw.msg_reasoning_only_response.md"
+            )
+            self.agent.context.log.log(
+                type="util", content=notice, id=warning_message.id
+            )
             result_data["skip_default_processing"] = True
             return
 
         warning = self.agent.read_prompt("fw.msg_empty_response.md")
         PrintStyle(font_color="orange", padding=True).print(warning)
-        state = self.agent.loop_data.params_persistent
-        previous = state.get(STATE_KEY, {})
-        previous_iteration = previous.get("iteration") if isinstance(previous, dict) else None
-        count = (
-            previous.get("count", 0) + 1
-            if previous_iteration == self.agent.loop_data.iteration - 1
-            else 1
+        stop = response_recovery.record_unusable_response(
+            self.agent, get_settings()["max_consecutive_unusable_responses"]
         )
-        state[STATE_KEY] = {"iteration": self.agent.loop_data.iteration, "count": count}
-        limit = get_settings()["max_consecutive_unusable_responses"]
-        if count >= limit:
-            stop_message = self.agent.read_prompt(
-                "fw.msg_unusable_response_limit.md", limit=limit
-            )
-            self.agent.context.log.log(type="warning", content=stop_message)
-            raise HandledException(stop_message)
+        if stop:
+            raise stop
         self.agent.context.log.log(
             type="warning",
             content=warning,

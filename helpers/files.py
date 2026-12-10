@@ -10,6 +10,7 @@ from typing import Any, Literal
 import zipfile
 import glob
 import mimetypes
+import unicodedata
 from simpleeval import simple_eval
 from helpers import yaml
 
@@ -180,7 +181,7 @@ def evaluate_text_conditions(_content: str, **kwargs):
                 # Unterminated if-block, do not modify text
                 return text
             token = m.group(1)
-            depth += 1 if token.startswith("if ") else -1
+            depth += -1 if token == "endif" else 1
             if depth == 0:
                 break
             pos = m.end()
@@ -609,8 +610,11 @@ def fix_dev_path(path: str):
     "On dev environment, convert /a0/... paths to local absolute paths"
     from helpers.runtime import is_development
 
-    if is_development() and path.startswith("/a0/") and not is_in_base_dir(path):
-        path = path.removeprefix("/a0/")
+    if is_development() and not is_in_base_dir(path):
+        if path == "/a0":
+            return get_base_dir()
+        if path.startswith("/a0/"):
+            path = path.removeprefix("/a0/")
     return get_abs_path(path)
 
 
@@ -687,7 +691,8 @@ def zip_dir(dir_path: str):
     full_path = get_abs_path(dir_path)
     zip_file_path = tempfile.NamedTemporaryFile(suffix=".zip", delete=False).name
     base_name = os.path.basename(full_path)
-    with zipfile.ZipFile(zip_file_path, "w", compression=zipfile.ZIP_DEFLATED) as zip:
+    with zipfile.ZipFile(zip_file_path, "w", compression=zipfile.ZIP_DEFLATED,
+                         strict_timestamps=False) as zip:
         for root, _, files in os.walk(full_path):
             for file in files:
                 file_path = os.path.join(root, file)
@@ -713,9 +718,18 @@ def move_file(relative_path: str, new_path: str):
             pass
 
 
+def validate_dir_name(name: str | None, label: str = "name") -> str:
+    """Return the stripped name if it is one folder name, never a path such as `..` or `a/b`."""
+    candidate = str(name or "").strip()
+    if not candidate or candidate in {".", ".."} or os.path.basename(candidate) != candidate:
+        raise ValueError(f"Invalid {label}")
+    return candidate
+
+
 def safe_file_name(filename: str) -> str:
-    # Replace any character that's not alphanumeric, dash, underscore, or dot with underscore
-    return re.sub(r"[^a-zA-Z0-9-._]", "_", filename)
+    # Replace unsafe characters with underscore, but keep unicode letters and digits
+    # so that distinct names (e.g. non-latin prompt names) stay distinct.
+    return re.sub(r"[^\w\-.]", "_", unicodedata.normalize("NFC", filename))
 
 
 def read_text_files_in_dir(

@@ -1,6 +1,5 @@
 import asyncio
 import importlib
-import inspect
 import os
 import sys
 import types
@@ -84,6 +83,25 @@ def _patch_sample(target: Path, method: str) -> None:
         apply_context_patch_file(str(target), "@@\n-before\n+after\n")
     else:
         apply_exact_replace_file(str(target), "before", "after")
+
+
+@pytest.mark.parametrize(
+    "original",
+    ["alpha\nbeta", "alpha\nbeta\n"],
+    ids=["unterminated", "terminated"],
+)
+def test_line_patch_appends_after_last_line_without_merging(
+    tmp_path: Path, original: str
+) -> None:
+    target = tmp_path / "sample.txt"
+    target.write_text(original, encoding="utf-8")
+    edits, err = file_ops.validate_edits([{"from": 3, "content": "gamma\n"}])
+    assert err == ""
+
+    total = file_ops.apply_patch(str(target), edits)
+
+    assert target.read_text(encoding="utf-8") == "alpha\nbeta\ngamma\n"
+    assert total == 3
 
 
 def test_context_patch_chains_after_line_shift(tmp_path: Path) -> None:
@@ -465,12 +483,6 @@ def _load_text_editor_tool(monkeypatch: pytest.MonkeyPatch):
 
     extension_stub = types.ModuleType("helpers.extension")
 
-    # text_editor imports helpers.secrets, which needs the real extensible
-    # decorator from helpers.extension even under this stub.
-    from helpers.extension import extensible as _real_extensible
-
-    extension_stub.extensible = _real_extensible
-
     async def call_extensions_async(name: str, *args, **kwargs):
         calls.append((name, kwargs.get("data")))
 
@@ -480,12 +492,10 @@ def _load_text_editor_tool(monkeypatch: pytest.MonkeyPatch):
     plugins_stub.get_plugin_config = lambda *args, **kwargs: {}
 
     runtime_stub = types.ModuleType("helpers.runtime")
+    runtime_stub.is_development = lambda: False
 
-    async def call_development_function(func, *args, **kwargs):
-        result = func(*args, **kwargs)
-        if inspect.isawaitable(result):
-            return await result
-        return result
+    def call_development_function(*args, **kwargs):
+        raise AssertionError("Text editor must use local functions")
 
     runtime_stub.call_development_function = call_development_function
 
