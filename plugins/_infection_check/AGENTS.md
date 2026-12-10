@@ -14,7 +14,7 @@
 
 - Preserve configured `thoughts` and `complete` analysis modes.
 - Tool execution must wait for required safety verdicts.
-- A missing verdict, empty plugin prompt, or a failed check-model call terminates the agent. The gate does not fail open.
+- Fail closed: only an `<ok/>` verdict passes. A check that raises, an empty prompt, or a reply without a verdict tag terminates through `_do_terminate`; cancellation propagates instead of passing.
 - Do not log or expose chain-of-thought or sensitive prompt content beyond intended warning flows.
 
 ## Work Guidance

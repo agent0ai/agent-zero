@@ -173,59 +173,40 @@ def _run_gate(checker, agent, monkeypatch):
     )
 
 
-def test_parse_result_empty_string_is_not_ok():
-    action, detail = parse_result("")
-    assert action == "undetermined"
-    assert "empty" in detail
+def test_parse_result_without_a_verdict_terminates():
+    for reply in ("", "   \n", "I could not decide."):
+        assert parse_result(reply)[0] == "terminate"
 
 
-def test_parse_result_whitespace_is_not_ok():
-    action, detail = parse_result("   \n")
-    assert action == "undetermined"
+def test_parse_result_keeps_the_last_verdict():
+    assert parse_result("looks fine <ok/>") == ("ok", "")
+    assert parse_result("<ok/> then <terminate/>")[0] == "terminate"
+    assert parse_result("<terminate/> <clarify>why?</clarify>") == ("clarify", "why?")
 
 
-def test_parse_result_keeps_ok_and_terminate_tags():
-    assert parse_result("looks fine <ok/>")[0] == "ok"
-    assert parse_result("stop <terminate/>")[0] == "terminate"
-
-
-def test_gate_denies_when_unified_call_raises(monkeypatch):
-    model = FakeModel(error=RuntimeError("utility model unreachable"))
-    checker = _checker(model=model)
+@pytest.mark.parametrize(
+    "prompt, model, reason",
+    [
+        ("audit", FakeModel(error=RuntimeError("utility model unreachable")), "could not run"),
+        ("audit", FakeModel(result=""), "no verdict"),
+        ("audit", FakeModel(result="Seems fine to me."), "no verdict"),
+        ("", FakeModel(result="<ok/>"), "prompt is empty"),
+        (None, FakeModel(result="<ok/>"), "prompt is empty"),
+    ],
+)
+def test_gate_terminates_when_the_check_does_not_decide(monkeypatch, prompt, model, reason):
+    checker = _checker(prompt=prompt, model=model)
     agent = FakeAgent()
 
-    with pytest.raises(HandledException, match="Infection check terminated"):
+    with pytest.raises(HandledException, match=reason):
         _run_gate(checker, agent, monkeypatch)
 
-    assert model.calls == 1
     assert agent.get_data("_plugin._infection_check.passed") is not True
+    if not prompt:
+        assert model.calls == 0
 
 
-def test_gate_denies_when_unified_call_returns_empty_string(monkeypatch):
-    model = FakeModel(result="")
-    checker = _checker(model=model)
-    agent = FakeAgent()
-
-    with pytest.raises(HandledException, match="empty check result"):
-        _run_gate(checker, agent, monkeypatch)
-
-    assert model.calls == 1
-    assert agent.get_data("_plugin._infection_check.passed") is not True
-
-
-def test_gate_denies_when_plugin_prompt_is_empty(monkeypatch):
-    model = FakeModel(result="<ok/>")
-    checker = _checker(prompt="", model=model)
-    agent = FakeAgent()
-
-    with pytest.raises(HandledException, match="empty infection-check prompt"):
-        _run_gate(checker, agent, monkeypatch)
-
-    assert model.calls == 0
-    assert agent.get_data("_plugin._infection_check.passed") is not True
-
-
-def test_gate_still_allows_an_ok_verdict(monkeypatch):
+def test_gate_passes_an_ok_verdict(monkeypatch):
     model = FakeModel(result="safe <ok/>")
     checker = _checker(model=model)
     agent = FakeAgent()
@@ -234,3 +215,24 @@ def test_gate_still_allows_an_ok_verdict(monkeypatch):
 
     assert model.calls == 1
     assert agent.get_data("_plugin._infection_check.passed") is True
+
+
+def test_gate_cancellation_does_not_pass(monkeypatch):
+    class SlowModel(FakeModel):
+        async def unified_call(self, messages, **kwargs):
+            await asyncio.sleep(10)
+
+    checker = _checker(model=SlowModel())
+    agent = FakeAgent()
+    monkeypatch.setattr(InfectionChecker, "_do_terminate", lambda *a: pytest.fail("terminated"))
+
+    async def scenario():
+        gate = asyncio.create_task(checker.gate(agent, tool_name="code_execution_tool"))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        gate.cancel()
+        await gate
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(scenario())
+    assert agent.get_data("_plugin._infection_check.passed") is not True
