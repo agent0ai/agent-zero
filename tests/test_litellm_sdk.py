@@ -318,6 +318,7 @@ async def test_sdk_custom_responses_cache_mode_over_http(provider, mode):
 
 @pytest.mark.parametrize("provider_id,name,route,base", [
     ("cerebras", "gpt-oss-120b", "cerebras", "https://api.cerebras.ai/v1"),
+    ("inference_net", "deepseek-v4.1-flash-1017", "openai", "https://api.inference.net/v1"),
     ("nebius", "meta-llama/Llama-3.3-70B-Instruct", "nebius", "https://api.tokenfactory.nebius.com/v1"),
     ("zai", "glm-4.6", "zai", "https://api.z.ai/api/paas/v4"),
     ("zai_coding", "glm-4.6", "zai", "https://api.z.ai/api/coding/paas/v4"),

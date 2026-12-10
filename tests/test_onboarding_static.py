@@ -207,6 +207,23 @@ def test_nebius_provider_config_uses_native_route_with_token_factory_endpoint():
     assert "api_key_mode" not in nebius
 
 
+def test_inference_net_provider_config_uses_openai_compatible_endpoint():
+    provider_path = PROJECT_ROOT / "conf/model_providers.yaml"
+    provider_config = yaml.safe_load(provider_path.read_text(encoding="utf-8"))
+    provider_ui = (PROJECT_ROOT / "plugins/_onboarding/webui/onboarding-providers.js").read_text(
+        encoding="utf-8"
+    )
+    inf = provider_config["chat"]["inference_net"]
+
+    assert inf["name"] == "Inference.net"
+    assert inf["litellm_provider"] == "openai"
+    assert inf["kwargs"]["api_base"] == "https://api.inference.net/v1"
+    assert inf["kwargs"]["a0_api_mode"] == "chat"
+    assert inf["models_list"]["endpoint_url"] == "/models"
+    assert '"inference_net"' in provider_ui
+    assert 'docs_url: "https://inference.net/docs/getting-started/"' in provider_ui
+
+
 def test_nvidia_nim_is_a_first_class_provider():
     provider_config = yaml.safe_load(
         (PROJECT_ROOT / "conf/model_providers.yaml").read_text(encoding="utf-8")
