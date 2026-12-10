@@ -130,6 +130,10 @@ def clone_git_project(name: str, git_url: str, git_token: str, data: BasicProjec
     try:
         # Clone with token via http.extraHeader (token never in URL or git config)
         git.clone_repo(git_url, abs_path, token=git_token)
+        info = Path(abs_path, ".git", "info")
+        info.mkdir(exist_ok=True)
+        with open(info / "exclude", "a", encoding="utf-8") as f:
+            f.write(f"\n/{PROJECT_META_DIR}/memory/\n/{PROJECT_META_DIR}/secrets.env\n")
         clean_url = git.strip_auth_from_url(git_url)
         
         # Check if cloned repo already has .a0proj

@@ -71,6 +71,21 @@ def test_project_git_connect_clones_into_project_and_keeps_its_files(monkeypatch
     assert sorted(item.name for item in path.iterdir()) == [".a0proj", ".git", "draft.md", "notes.md"]
 
 
+def test_project_git_clone_keeps_memory_and_secrets_out_of_commits(monkeypatch, tmp_path):
+    _prepare_project_tree(monkeypatch, tmp_path)
+    url = _serve(monkeypatch, tmp_path)
+
+    name = projects.clone_git_project("demo", url, "", {"title": "Demo"})
+    path = Path(projects.get_project_folder(name))
+    (path / ".a0proj" / "memory").mkdir(exist_ok=True)
+    (path / ".a0proj" / "memory" / "memory.sqlite3").touch()
+    (path / ".a0proj" / "secrets.env").touch()
+
+    for ignored in (".a0proj/memory/memory.sqlite3", ".a0proj/secrets.env"):
+        assert _git(path, "check-ignore", ignored) == ignored
+    assert subprocess.run(["git", "-C", str(path), "check-ignore", "-q", ".a0proj/project.json"]).returncode == 1
+
+
 def test_project_git_connect_clones_empty_repository_without_touching_files(monkeypatch, tmp_path):
     _prepare_project_tree(monkeypatch, tmp_path)
     url = _serve(monkeypatch, tmp_path, empty=True)
