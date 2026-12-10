@@ -98,6 +98,8 @@ def test_model_search_falls_back_to_litellm_registry(monkeypatch):
     monkeypatch.setitem(sys.modules, "litellm", fake_litellm)
 
     assert set(handler._litellm_fallback("openai", {"litellm_provider": "openai"})) == {"gpt-4.1"}
+    for compatible in ("a0_venice", "ollama_cloud", "other"):
+        assert handler._litellm_fallback(compatible, {"litellm_provider": "openai"}) == []
 
 
 @pytest.mark.parametrize("discovered,error", [([], "HTTP 503"), ([], ""), (["account-model"], "")])
@@ -120,4 +122,4 @@ def test_oauth_discovery_never_substitutes_generic_registry(monkeypatch, discove
     }
     assert handler._litellm_fallback("account-provider", config) == []
     assert handler._litellm_fallback("unknown-provider", {}) == []
-    assert handler._litellm_fallback("custom", {"litellm_provider": "openai"}) == ["unrelated-api-model"]
+    assert handler._litellm_fallback("openai", {"litellm_provider": "openai"}) == ["unrelated-api-model"]

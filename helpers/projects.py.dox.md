@@ -20,10 +20,12 @@
 - `get_projects_parent_folder()`
 - `get_project_folder(name: str)`
 - `get_project_meta(name: str, *sub_dirs)`
-- `validate_project_name(name: str | None) -> str`
+- `validate_project_name(name: str | None) -> str`: `files.validate_dir_name` with the "project name" label.
 - `delete_project(name: str)`
 - `create_project(name: str, data: BasicProjectData)`
 - `clone_git_project(name: str, git_url: str, git_token: str, data: BasicProjectData)`: Clone a git repository as a new A0 project. Token is used only for cloning via http header.
+- `connect_project_git(name: str, url: str, token: str=...) -> GitStatusData`: Clone a repository into an existing project without one and return its Git status.
+- `switch_project_git_branch(name: str, branch: str) -> GitStatusData`: Switch an existing project's branch through `helpers.git.switch_branch` and return its Git status.
 - `load_project_header(name: str)`
 - `_default_file_structure_settings()`
 - `_normalizeBasicData(data: BasicProjectData) -> BasicProjectData`
@@ -40,7 +42,7 @@
 - `_merge_project_extended_data(data: EditProjectData, extended_data: object) -> None`
 - `load_project_mcp_servers(name: str) -> str`
 - `save_project_mcp_servers(name: str, mcp_servers: str)`
-- `get_active_projects_list()`
+- `get_active_projects_list()` returns an empty list before the projects folder is created. It lists only folders with `.a0proj/project.json` and skips other folders silently; unreadable or invalid headers are still reported.
 - `get_file_structure(name: str, basic_data: BasicProjectData|None=None, output_mode: str = file_tree.OUTPUT_MODE_STRING) -> str`
 - `_get_projects_list(parent_dir)`
 - `reconcile_agent_profile(context: AgentContext, project_name: str | None) -> bool`
@@ -77,6 +79,8 @@
 - Active-project AGENTS.md protocol guidance excludes the exact project root AGENTS.md because `build_system_prompt_vars(...)` already loads it into project instructions; prose for that protocol block lives in `prompts/agent.protocol.projects.agents_md.md`.
 - Project MCP config uses the same JSON string shape as global MCP settings: an object with `mcpServers`.
 - Project MCP load/save paths validate project names as simple folder basenames before touching `.a0proj/mcp_servers.json`.
+- Cloning a repository as a new project adds `/.a0proj/memory/` and `/.a0proj/secrets.env` to the clone's local Git exclude, so the memory database and project secrets stay out of commits while project files a repository ships under `.a0proj/` remain trackable.
+- Connecting Git and switching branches validate the existing project folder. Connecting delegates to `helpers.git.clone_into`, then saves the URL as the header `git_url`, like cloning at creation; the token is used only for that clone. Project prompts read the saved `git_url` field from the project header.
 - Activating or deactivating a project preserves the active chat profile when it
   is available in the destination scope; otherwise it replaces it with the
   configured default profile, then `agent0`, then the first available profile.

@@ -88,6 +88,10 @@ class TaskType(str, Enum):
     PLANNED = "planned"
 
 
+class InvalidCronSchedule(ValueError):
+    pass
+
+
 class TaskSchedule(BaseModel):
     minute: str
     hour: str
@@ -98,6 +102,15 @@ class TaskSchedule(BaseModel):
 
     def to_crontab(self) -> str:
         return f"{self.minute} {self.hour} {self.day} {self.month} {self.weekday}"
+
+    def parse_cron(self) -> CronTab:
+        fields = (self.minute, self.hour, self.day, self.month, self.weekday)
+        if any(len(field.split()) != 1 for field in fields):
+            raise InvalidCronSchedule("Enter one value for each cron field. Use * for any value.")
+        try:
+            return CronTab(crontab=self.to_crontab())  # type: ignore
+        except ValueError as exc:
+            raise InvalidCronSchedule(f"Invalid cron schedule: {exc}") from exc
 
 
 class TaskPlan(BaseModel):
@@ -409,6 +422,8 @@ class ScheduledTask(BaseTask):
                schedule: TaskSchedule | None = None,
                **kwargs):
         with self._lock:
+            if schedule is not None:
+                schedule.parse_cron()
             reset_schedule = ((schedule is not None and schedule != self.schedule)
                               or (state is not None and state != self.state))
             super().update(name=name,
@@ -430,8 +445,14 @@ class ScheduledTask(BaseTask):
         return next_run is not None and next_run <= _now()
 
     def get_next_run(self) -> datetime | None:
+        return self._next_run()[0]
+
+    def _next_run(self) -> tuple[datetime | None, str | None]:
         with self._lock:
-            crontab = CronTab(crontab=self.schedule.to_crontab())  # type: ignore
+            try:
+                crontab = self.schedule.parse_cron()
+            except InvalidCronSchedule as exc:
+                return None, str(exc)
             self.schedule.timezone = normalize_schedule_timezone(self.schedule.timezone)
             task_timezone = pytz.timezone(self.schedule.timezone)
             reference = max(_localize_task_datetime(stamp)
@@ -440,8 +461,8 @@ class ScheduledTask(BaseTask):
             # CronTab's datetime result retains the old UTC offset across DST changes.
             delay = crontab.next(now=reference, return_datetime=False)
             if delay is None:
-                return None
-            return reference.astimezone(timezone.utc) + timedelta(seconds=delay)
+                return None, None
+            return reference.astimezone(timezone.utc) + timedelta(seconds=delay), None
 
 
 class PlannedTask(BaseTask):
@@ -584,6 +605,8 @@ class SchedulerTaskList(BaseModel):
 
     async def add_task(self, task: Union[ScheduledTask, AdHocTask, PlannedTask]) -> "SchedulerTaskList":
         with self._lock:
+            if isinstance(task, ScheduledTask):
+                task.schedule.parse_cron()
             self.tasks.append(task)
             await self.save()
         return self
@@ -702,6 +725,27 @@ class SchedulerTaskList(BaseModel):
             self.tasks = [task for task in self.tasks if task.name != name]
             await self.save()
         return self
+
+
+def _set_context_task(context: AgentContext, deferred_task: DeferredTask) -> None:
+    """Use a scheduler run as its chat's context.task until the run ends."""
+    previous = context.task
+    # is_alive() is also false until the starting thread has stored the run's
+    # future, and add_done_callback() would raise before that.
+    if (previous and previous.is_alive()) or not deferred_task.is_alive():
+        return
+    context.task = deferred_task
+
+    def restore(_future) -> None:
+        if context.task is deferred_task:
+            context.task = previous
+        # Unless the run is cancelled, its own last dirty mark (from on_finish)
+        # comes while it is still alive. Like the AgentContext.run_task end
+        # hook, mark again once it is done.
+        from helpers.state_monitor_integration import mark_dirty_all
+        mark_dirty_all(reason="task_scheduler.TaskScheduler._run_task_done")
+
+    deferred_task.add_done_callback(restore)
 
 
 class TaskScheduler:
@@ -954,6 +998,7 @@ class TaskScheduler:
                 context = await self._get_chat_context(current_task)
                 context.set_data("scheduler_task_uuid", current_task.uuid)
                 AgentContext.use(context.id)
+                _set_context_task(context, deferred_task)
 
                 # Ensure the context is properly registered in the AgentContext._contexts
                 # This is critical for the polling mechanism to find and stream logs
@@ -1024,6 +1069,9 @@ class TaskScheduler:
                 if updated_task and updated_task.state != TaskState.IDLE:
                     PrintStyle.warning(f"Fixing task state consistency: '{current_task.name}' state is not IDLE after success")
                     await self.update_task(task_uuid, state=TaskState.IDLE)
+
+                # Callers that got this run from AgentContext.communicate() await its response.
+                return result
 
             except asyncio.CancelledError:
                 PrintStyle.warning(f"Scheduler Task '{current_task.name}' cancelled by user")
@@ -1231,7 +1279,7 @@ def serialize_task(task: Union[ScheduledTask, AdHocTask, PlannedTask]) -> Dict[s
     """
     Standardized serialization for task objects with proper handling of all complex types.
     """
-    # Start with a basic dictionary
+    next_run, schedule_error = task._next_run() if isinstance(task, ScheduledTask) else (task.get_next_run(), None)
     task_dict = {
         "uuid": task.uuid,
         "name": task.name,
@@ -1245,7 +1293,7 @@ def serialize_task(task: Union[ScheduledTask, AdHocTask, PlannedTask]) -> Dict[s
         "created_at": serialize_datetime(task.created_at),
         "updated_at": serialize_datetime(task.updated_at),
         "last_run": serialize_datetime(task.last_run),
-        "next_run": serialize_datetime(task.get_next_run()),
+        "next_run": serialize_datetime(next_run),
         "last_result": task.last_result,
         "context_id": task.context_id,
         "dedicated_context": task.is_dedicated(),
@@ -1260,6 +1308,7 @@ def serialize_task(task: Union[ScheduledTask, AdHocTask, PlannedTask]) -> Dict[s
         task_dict['type'] = 'scheduled'
         task_dict['schedule'] = serialize_task_schedule(task.schedule)  # type: ignore
         task_dict['schedule_anchor'] = serialize_datetime(task.schedule_anchor)
+        task_dict['schedule_error'] = schedule_error
     elif isinstance(task, AdHocTask):
         task_dict['type'] = 'adhoc'
         adhoc_task = cast(AdHocTask, task)

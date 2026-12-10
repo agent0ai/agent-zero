@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from typing import NotRequired, TypedDict, TYPE_CHECKING, cast
 
 from helpers import files, dirty_json, persist_chat, file_tree, extension
@@ -51,7 +52,10 @@ class BasicProjectData(TypedDict):
 class GitStatusData(TypedDict, total=False):
     is_git_repo: bool
     remote_url: str
+    web_url: str
     current_branch: str
+    branches: list[dict]
+    worktrees: list[dict]
     is_dirty: bool
     untracked_count: int
     last_commit: dict
@@ -87,14 +91,7 @@ def get_project_meta(name: str, *sub_dirs: str):
 
 
 def validate_project_name(name: str | None) -> str:
-    candidate = str(name or "").strip()
-    if (
-        not candidate
-        or candidate in {".", ".."}
-        or os.path.basename(candidate) != candidate
-    ):
-        raise ValueError("Invalid project name")
-    return candidate
+    return files.validate_dir_name(name, "project name")
 
 
 def delete_project(name: str):
@@ -133,6 +130,10 @@ def clone_git_project(name: str, git_url: str, git_token: str, data: BasicProjec
     try:
         # Clone with token via http.extraHeader (token never in URL or git config)
         git.clone_repo(git_url, abs_path, token=git_token)
+        info = Path(abs_path, ".git", "info")
+        info.mkdir(exist_ok=True)
+        with open(info / "exclude", "a", encoding="utf-8") as f:
+            f.write(f"\n/{PROJECT_META_DIR}/memory/\n/{PROJECT_META_DIR}/secrets.env\n")
         clean_url = git.strip_auth_from_url(git_url)
         
         # Check if cloned repo already has .a0proj
@@ -171,6 +172,32 @@ def load_project_header(name: str):
     header: dict = dirty_json.parse(files.read_file(abs_path))  # type: ignore
     header["name"] = name
     return header
+
+
+def _project_path(name: str) -> Path:
+    path = Path(get_project_folder(validate_project_name(name)))
+    if path.is_symlink() or not (path / PROJECT_META_DIR / PROJECT_HEADER_FILE).is_file():
+        raise ValueError("Project folder not found.")
+    return path
+
+
+def connect_project_git(name: str, url: str, token: str = "") -> GitStatusData:
+    from helpers import git
+
+    path = _project_path(name)
+    git.clone_into(path, url, token, exclude=PROJECT_META_DIR)
+    header = load_basic_project_data(name)
+    header["git_url"] = url.strip()
+    save_project_header(name, header)
+    return cast(GitStatusData, git.get_repo_status(str(path)))
+
+
+def switch_project_git_branch(name: str, branch: str) -> GitStatusData:
+    from helpers import git
+
+    path = _project_path(name)
+    git.switch_branch(str(path), branch)
+    return cast(GitStatusData, git.get_repo_status(str(path)))
 
 
 def _default_file_structure_settings():
@@ -378,10 +405,14 @@ def _get_projects_list(parent_dir):
     projects = []
 
     # folders in project directory
-    for name in os.listdir(parent_dir):
+    try:
+        names = os.listdir(parent_dir)
+    except FileNotFoundError:
+        return []
+    for name in names:
         try:
-            abs_path = os.path.join(parent_dir, name)
-            if os.path.isdir(abs_path):
+            header = os.path.join(parent_dir, name, PROJECT_META_DIR, PROJECT_HEADER_FILE)
+            if os.path.isfile(header):
                 project_data = load_basic_project_data(name)
                 projects.append(
                     {

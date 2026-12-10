@@ -141,8 +141,10 @@ See [Updating from v1.20 to v2.0](../setup/installation.md#updating-from-v120-to
 ## Host Access
 
 Host access lets an open Instance use files, terminal commands, a supported
-browser, or Computer Use on the computer running Launcher. It starts off and
-is optional for your first chat.
+browser, or Computer Use on the computer running Launcher. New local Instances
+start with files, commands and Computer Use on; Browser, existing Instances
+and remote Instances stay off until you enable them. It also lets Agent Zero
+[delegate to coding agents](coding-agents.md) on your computer.
 
 1. Open the Instance with **Open UI**.
 2. Click the computer icon beside its name in the Launcher tab bar.

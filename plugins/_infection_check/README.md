@@ -11,6 +11,7 @@ This plugin collects streamed reasoning and response text, analyzes that content
 1. **Collection** — During streaming, the plugin collects the agent's reasoning and response text via `reasoning_stream_chunk` and `response_stream_chunk` extensions.
 2. **Analysis** — A security audit model analyzes the collected text against the configurable prompt.
 3. **Gate** — Before any tool executes, `gate()` blocks until the check completes. If the background task already finished (thoughts mode), the result is reused instantly. Otherwise the task is rebuilt with full tool context (name + arguments) for maximum accuracy.
+   A check that cannot run (model error, empty prompt) or a reply without a verdict tag terminates the agent: the gate never passes a check that did not decide.
 4. **Action** — Based on the verdict:
    - `<ok/>` — Tool execution proceeds silently.
    - `<terminate/>` — Agent is stopped immediately with a warning log and desktop notification.

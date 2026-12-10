@@ -43,15 +43,17 @@ from langchain_core.messages import (
     HumanMessage,
     SystemMessage,
 )
-from langchain.embeddings.base import Embeddings
+from langchain_core.embeddings import Embeddings
 from pydantic import ConfigDict
 
 if TYPE_CHECKING:
-    from sentence_transformers import SentenceTransformer
+    from helpers.local_embeddings import OnnxSentenceTransformer
 
 
 DEFAULT_LITELLM_GLOBAL_KWARGS: dict[str, Any] = {
     "drop_params": True,
+    # LiteLLM's own fallback is 6000 s for Responses; a stalled stream fails like Chat Completions.
+    "timeout": 600,
 }
 
 # LiteLLM documents drop_params as both a module-level switch and per-call kwarg.
@@ -797,6 +799,34 @@ class LiteLLMChatWrapper(SimpleChatModel):
                 await asyncio.sleep(retry_delay_s)
 
 
+def _embedding_vectors(data: Any) -> List[List[float]]:
+    """Read vectors from an embedding response's ``data`` field.
+
+    Some OpenAI-compatible gateways wrap the whole response in another
+    ``{"data": {...}}`` object, so ``data`` arrives as a dict instead of a list.
+    """
+    if isinstance(data, dict) and isinstance(data.get("data"), list):
+        data = data["data"]
+    if not isinstance(data, list):
+        raise ValueError(
+            "Embedding provider returned an unexpected response: expected 'data' "
+            f"to be a list of embeddings, got {type(data).__name__}"
+        )
+    vectors = []
+    for item in data:
+        if isinstance(item, dict):
+            vector = item.get("embedding")
+        else:
+            vector = getattr(item, "embedding", None)
+        if vector is None:
+            raise ValueError(
+                "Embedding provider returned an unexpected response: an item in "
+                "'data' has no 'embedding' field"
+            )
+        vectors.append(vector)
+    return vectors
+
+
 class LiteLLMEmbeddingWrapper(Embeddings):
     model_name: str
     kwargs: dict = {}
@@ -824,10 +854,7 @@ class LiteLLMEmbeddingWrapper(Embeddings):
             input=inputs,
             **call_kwargs,
         )
-        return [
-            item.get("embedding") if isinstance(item, dict) else item.embedding  # type: ignore
-            for item in resp.data  # type: ignore
-        ]
+        return _embedding_vectors(resp.data)  # type: ignore[attr-defined]
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         return self.embed(texts)
@@ -836,27 +863,27 @@ class LiteLLMEmbeddingWrapper(Embeddings):
         return self.embed([text])[0]
 
 
-_LOCAL_EMBEDDING_MODELS: dict[tuple[str, str], "SentenceTransformer"] = {}
+_LOCAL_EMBEDDING_MODELS: dict[tuple[str, str], "OnnxSentenceTransformer"] = {}
 _LOCAL_EMBEDDING_MODELS_LOCK = threading.Lock()
 
 
 def _get_local_embedding_model(
     model: str, kwargs: dict[str, Any]
-) -> "SentenceTransformer":
+) -> "OnnxSentenceTransformer":
     key = (model, json.dumps(kwargs, sort_keys=True, default=repr))
     with _LOCAL_EMBEDDING_MODELS_LOCK:
         cached = _LOCAL_EMBEDDING_MODELS.get(key)
         if cached is None:
-            from sentence_transformers import SentenceTransformer
+            from helpers.local_embeddings import OnnxSentenceTransformer
 
-            cached = SentenceTransformer(model, **kwargs)
+            cached = OnnxSentenceTransformer(model, **kwargs)
             _LOCAL_EMBEDDING_MODELS.clear()
             _LOCAL_EMBEDDING_MODELS[key] = cached
         return cached
 
 
 class LocalSentenceTransformerWrapper(Embeddings):
-    """Local wrapper for sentence-transformers models to avoid HuggingFace API calls"""
+    """Compatibility wrapper for the validated offline ONNX sentence transformer."""
 
     def __init__(
         self,
@@ -872,7 +899,7 @@ class LocalSentenceTransformerWrapper(Embeddings):
         if model.startswith("sentence-transformers/"):
             model = model[len("sentence-transformers/") :]
 
-        # Filter kwargs for SentenceTransformer only (no LiteLLM params like 'stream_timeout')
+        # Keep local constructor options separate from LiteLLM transport options.
         st_allowed_keys = {
             "device",
             "cache_folder",

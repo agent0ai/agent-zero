@@ -15,6 +15,7 @@
             <template x-for="(toast, index) in $store.notificationStore.toastStack" :key="toast.toastId">
                 <div class="toast-item" x-data
                      :class="$store.notificationStore.getNotificationClass(toast.type)"
+                     :data-toast-group="toast.group || null"
                      @click="$store.notificationStore.handleToastClick(toast.toastId, $event)"
                      @mouseenter="$store.notificationStore.clearToastTimer(toast.toastId)"
                      @mouseleave="if (!$el.matches(':focus-within')) $store.notificationStore.restartToastTimer(toast.toastId)"
@@ -40,9 +41,11 @@
                             </div>
                         </div>
 
-                        <div class="toast-actions"
-                             x-create="$el.append($store.notificationStore.createToastCopyButton($refs.content))">
-                        </div>
+                        <template x-if="toast.copyable !== false && (toast.type === 'warning' || toast.type === 'error')">
+                            <div class="toast-actions"
+                                 x-create="$el.append($store.notificationStore.createToastCopyButton($refs.content))">
+                            </div>
+                        </template>
                     </div>
 
                     <!-- Toast Dismiss -->
@@ -60,16 +63,16 @@
     <style>
         /* Toast Stack Container */
         .toast-stack-container {
-            position: absolute;
-            bottom: 5px; /* Spacing from the bottom of the zero-height container */
+            position: fixed;
+            bottom: 12px;
             padding-right: 5px;
             z-index: 8900;
             display: flex;
             flex-direction: column-reverse; /* Stack toasts upwards */
             gap: 8px;
             pointer-events: none;
-            max-width: 400px;
-            right: 5px; /* Anchor to the right */
+            max-width: min(400px, calc(100vw - 24px));
+            right: 12px; /* Anchor to the right */
             align-items: flex-end;
         }
 
@@ -184,9 +187,6 @@
             flex-shrink: 0;
         }
 
-        .toast-item.notification-success .toast-actions,
-        .toast-item.notification-info .toast-actions,
-        .toast-item.notification-progress .toast-actions,
         .toast-body:has(.toast-content button) .toast-actions {
             display: none;
         }

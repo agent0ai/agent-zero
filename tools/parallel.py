@@ -1,3 +1,5 @@
+import json
+
 from helpers.tool import Tool, Response, coerce_bool
 from helpers import parallel_tools
 from helpers.strings import sanitize_string
@@ -9,9 +11,14 @@ class ParallelTool(Tool):
 
     async def after_execution(self, response: Response, **kwargs):
         text = sanitize_string(response.message.strip())
+        try:
+            # Stored as an object, so history escapes each job result once, not twice.
+            result = json.loads(text)
+        except ValueError:
+            result = text
         self.agent.hist_add_tool_result(
             self.name,
-            text,
+            result,
             **(response.additional or {}),
         )
         await parallel_tools.collect_parallel_jobs(

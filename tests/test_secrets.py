@@ -1,18 +1,23 @@
 import json
+import threading
 from pathlib import Path
 
 import pytest
 
-from helpers import secrets
+from helpers import projects, secrets
 
 
 class _Context:
+    def __init__(self, project: str | None = None):
+        self.project = project
+
     def get_data(self, key: str):
-        return None
+        return self.project if key == projects.CONTEXT_DATA_KEY_PROJECT else None
 
 
-def test_agent_secret_manager_masks_runtime_credentials_only(monkeypatch):
+def test_agent_secret_manager_masks_runtime_credentials_only(monkeypatch, tmp_path):
     monkeypatch.setattr(secrets.SecretsManager, "_instances", {})
+    monkeypatch.setattr(projects, "get_projects_parent_folder", lambda: str(tmp_path))
     monkeypatch.setattr(secrets.dotenv, "get_dotenv_file_path", lambda: "usr/.env")
 
     contents = {
@@ -317,6 +322,27 @@ def test_dotenv_writes_refresh_all_secret_managers(tmp_path, monkeypatch, reload
         assert secrets.dotenv.get_dotenv_value(key) == expected_env
 
 
+def test_concurrent_dotenv_writes_keep_every_key(tmp_path, monkeypatch):
+    path = tmp_path / "runtime.env"
+    monkeypatch.setattr(secrets.dotenv, "get_dotenv_file_path", lambda: str(path))
+    keys = [f"SYNTHETIC_KEY_{index}" for index in range(8)]
+
+    for _ in range(25):
+        path.write_text("")
+        barrier = threading.Barrier(len(keys))
+
+        def write(key):
+            barrier.wait()
+            secrets.dotenv.save_dotenv_value(key, "synthetic-value", reload_env=False)
+
+        threads = [threading.Thread(target=write, args=(key,)) for key in keys]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert [key for key in keys if f"{key}=synthetic-value" not in path.read_text()] == []
+
+
 @pytest.mark.parametrize("key", ["API_KEY_TEST_PROVIDER", "TEST_PROVIDER_API_KEY", "TEST_PROVIDER_API_TOKEN"])
 @pytest.mark.parametrize("pool", ["synthetic-first,synthetic-second", " synthetic-first, , synthetic-second , "])
 def test_provider_key_pools_mask_each_key_without_changing_stored_values(tmp_path, monkeypatch, key, pool):
@@ -365,3 +391,40 @@ def test_provider_key_pool_members_respect_the_text_mask_length_threshold(tmp_pa
     assert manager.mask_values("abc / def", min_length=3) == (
         "§§secret(API_KEY_TEST_PROVIDER) / §§secret(API_KEY_TEST_PROVIDER)"
     )
+
+
+@pytest.fixture
+def two_projects(tmp_path, monkeypatch):
+    monkeypatch.setattr(secrets.SecretsManager, "_instances", {})
+    monkeypatch.setattr(secrets, "DEFAULT_SECRETS_FILE", str(tmp_path / "secrets.env"))
+    monkeypatch.setattr(secrets.dotenv, "get_dotenv_file_path", lambda: str(tmp_path / ".env"))
+    monkeypatch.setattr(projects, "get_projects_parent_folder", lambda: str(tmp_path / "projects"))
+    (tmp_path / "secrets.env").write_text("SHARED=synthetic-global-shared\n")
+    for name, content in {
+        "x": "ONLY_X=synthetic-x-only\nSHARED=synthetic-x-shared\n",
+        "y": "ONLY_Y=synthetic-y-only\n",
+    }.items():
+        meta = tmp_path / "projects" / name / projects.PROJECT_META_DIR
+        meta.mkdir(parents=True)
+        (meta / "secrets.env").write_text(content)
+
+
+@pytest.mark.parametrize("project", ["y", None])
+def test_output_masks_every_project_but_resolves_only_the_active_one(two_projects, project):
+    manager = secrets.get_secrets_manager(_Context(project))
+    leaked = "synthetic-x-only synthetic-x-shared synthetic-global-shared synthetic-y-only"
+    masked = "§§secret(ONLY_X) §§secret(SHARED) §§secret(SHARED) §§secret(ONLY_Y)"
+
+    assert manager.mask_values(leaked) == masked
+    stream = manager.create_streaming_filter()
+    assert "".join(stream.process_chunk(c) for c in leaked) + stream.finalize() == masked
+
+    assert manager.replace_placeholders("§§secret(SHARED)") == "synthetic-global-shared"
+    assert "ONLY_X" not in manager.get_secrets_for_prompt()
+    with pytest.raises(secrets.RepairableException):
+        manager.replace_placeholders("§§secret(ONLY_X)")
+    if project:
+        assert manager.replace_placeholders("§§secret(ONLY_Y)") == "synthetic-y-only"
+    else:
+        with pytest.raises(secrets.RepairableException):
+            manager.replace_placeholders("§§secret(ONLY_Y)")
