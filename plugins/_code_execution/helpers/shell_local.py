@@ -38,6 +38,15 @@ class LocalInteractiveSession:
         except Exception:
             pass
 
+    def kill(self):
+        """Release the shell without an event loop, as discarded chats need."""
+        session, self.session = self.session, None
+        try:
+            if session:
+                session.kill()
+        except Exception:
+            pass
+
     async def connect(self):
         self.session = tty_session.TTYSession(
             runtime.get_terminal_executable(),

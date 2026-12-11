@@ -95,6 +95,15 @@ class SandboxInteractiveSession:
             self._pump_task = None
         self._release_master()
 
+    def kill(self) -> None:
+        """Release the shell without an event loop, as discarded chats need."""
+        process, self._proc = self._proc, None
+        if process is not None and process.returncode is None:
+            # SIGTERM lets the sandbox launcher stop the guest it started in its own session.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGTERM)
+        self._release_master()
+
     async def send_command(self, command: str) -> None:
         if self.is_terminated() or self._master_fd is None:
             raise RuntimeError("Sandbox shell is not connected")

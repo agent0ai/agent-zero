@@ -7,6 +7,7 @@ import sys
 import time
 from typing import Any
 
+from agent import Agent
 from helpers.tool import Tool, Response, coerce_bool
 from helpers.errors import RepairableException
 from helpers.tool_policy import ensure_retired_host_tool_allowed
@@ -54,6 +55,17 @@ class ShellWrap:
 @dataclass
 class State:
     shells: dict[int | str, ShellWrap]
+
+
+def kill_context_shells(context) -> None:
+    """Release the persistent shells of every agent in a removed or reset chat."""
+    agent = context.agent0
+    while agent:
+        state = agent.get_data("_cet_state")
+        for shell in state.shells.values() if state else ():
+            shell.session.kill()
+        agent.set_data("_cet_state", None)
+        agent = agent.get_data(Agent.DATA_NAME_SUBORDINATE)
 
 
 class CodeExecution(Tool):
