@@ -1,6 +1,6 @@
 # Memory Guide
 
-Agent Zero can remember useful facts, solutions, preferences, and imported
+Agent Zero can remember useful facts, preferences, and imported
 knowledge so future chats do not always start from zero.
 
 That power needs curation. Long-term AI memory is not a solved problem, even for
@@ -31,7 +31,7 @@ Use the controls at the top to narrow what you are looking at.
 The most useful controls are:
 
 - **Memory Directory:** choose the memory store you want to inspect.
-- **Area:** filter between `main`, `fragments`, `solutions`, and `skills`.
+- **Area:** filter between `main`, `fragments`, and `skills`.
 - **Search:** find memories related to a phrase, behavior, project, tool, error, or preference.
 - **Threshold:** adjust how strict the similarity match should be.
 - **Limit:** control how many results are returned.
@@ -67,7 +67,7 @@ Good memories are durable and useful:
 - project-specific conventions;
 - commands that were verified and still apply;
 - decisions that should persist across chats;
-- known solutions to recurring problems;
+- verified fixes for recurring problems;
 - important constraints that are not obvious from files alone.
 
 Good memory reads like a note you would happily give a future teammate.
@@ -128,11 +128,23 @@ Before deleting many memories:
 - export or back up important entries;
 - search narrowly instead of deleting by broad category;
 - delete obvious junk first;
-- keep useful solutions even if they are old;
+- keep useful memories even if they are old;
 - avoid wiping imported knowledge unless you know how to rebuild it.
 
 Memory curation is not about making the database empty. It is about keeping the
 right signal and removing the noise that makes the agent less trustworthy.
+
+## Solutions Became Ordinary Memories
+
+Earlier versions kept a separate `solutions` area, filled after every turn.
+It is gone: reusable procedures belong to skills. Nothing was deleted. Solutions
+you already had are now ordinary `main` memories, so you can search, edit, and
+delete them like any other entry.
+
+If you keep knowledge files in a `solutions` folder, move them to `main`.
+Files left in a `solutions` folder are no longer imported, and the entries that
+came from them are removed from Memory the next time the store loads. The files
+themselves stay on disk.
 
 ## Related
 

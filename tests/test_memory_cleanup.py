@@ -51,7 +51,7 @@ class FakeVectorSearch:
         self.embedding_function = FakeEmbeddings()
         self.docs = [
             (Document(page_content="main", metadata={"area": "main"}), 0.8),
-            (Document(page_content="solution", metadata={"area": "solutions"}), 0.7),
+            (Document(page_content="fragment", metadata={"area": "fragments"}), 0.7),
             (Document(page_content="weak", metadata={"area": "main"}), 0.2),
         ]
         self.embeddings: list[list[float]] = []
@@ -129,18 +129,18 @@ def test_memory_reuses_one_query_embedding_across_filtered_searches():
             filter="area == 'main'",
             embedding=embedding,
         )
-        solutions = await memory.search_similarity_threshold(
+        fragments = await memory.search_similarity_threshold(
             query="shared recall query",
             limit=8,
             threshold=0.7,
-            filter="area == 'solutions'",
+            filter="area == 'fragments'",
             embedding=embedding,
         )
-        return memories, solutions
+        return memories, fragments
 
-    memories, solutions = asyncio.run(search())
+    memories, fragments = asyncio.run(search())
 
     assert fake_db.embedding_function.queries == ["shared recall query"]
     assert fake_db.embeddings == [[0.25, 0.75], [0.25, 0.75]]
     assert [doc.page_content for doc in memories] == ["main"]
-    assert [doc.page_content for doc in solutions] == ["solution"]
+    assert [doc.page_content for doc in fragments] == ["fragment"]

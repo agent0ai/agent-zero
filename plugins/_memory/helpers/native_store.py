@@ -144,6 +144,11 @@ class NativeStore:
                 conn.execute("INSERT INTO settings VALUES (?, 1)", (self.identity,))
             return not docs
 
+    def rename_area(self, old, new):
+        # IDs and vectors stay as they are, so the search index is still valid.
+        with closing(self._connect()) as conn, conn:
+            conn.execute("UPDATE docs SET metadata=json_set(metadata,'$.area',?) WHERE json_extract(metadata,'$.area')=?", (new, old))
+
     @staticmethod
     def _read_docs(conn):
         return {key: Document(id=key, page_content=text, metadata=json.loads(metadata))

@@ -19,12 +19,8 @@ SEARCH_TIMEOUT = 30
 def apply_recall_result(loop_data: LoopData, result: dict | None):
     extras = loop_data.extras_persistent
     extras.pop("memories", None)
-    extras.pop("solutions", None)
-    if not isinstance(result, dict):
-        return
-    for key in ("memories", "solutions"):
-        if result.get(key):
-            extras[key] = result[key]
+    if isinstance(result, dict) and result.get("memories"):
+        extras["memories"] = result["memories"]
 
 
 def get_recall_scope(agent):
@@ -37,9 +33,7 @@ class RecallMemories(Extension):
     # INTERVAL = 3
     # HISTORY = 10000
     # MEMORIES_MAX_SEARCH = 12
-    # SOLUTIONS_MAX_SEARCH = 8
     # MEMORIES_MAX_RESULT = 5
-    # SOLUTIONS_MAX_RESULT = 3
     # THRESHOLD = DEFAULT_MEMORY_THRESHOLD
 
     async def execute(self, loop_data: LoopData = LoopData(), **kwargs):
@@ -213,29 +207,20 @@ class RecallMemories(Extension):
             query=query,
             limit=set["memory_recall_memories_max_search"],
             threshold=set["memory_recall_similarity_threshold"],
-            filter=f"area == '{Memory.Area.MAIN.value}' or area == '{Memory.Area.FRAGMENTS.value}'",  # exclude solutions
+            filter=f"area == '{Memory.Area.MAIN.value}' or area == '{Memory.Area.FRAGMENTS.value}'",
             embedding=embedding,
         )
 
-        # search for solutions
-        solutions = await db.search_similarity_threshold(
-            query=query,
-            limit=set["memory_recall_solutions_max_search"],
-            threshold=set["memory_recall_similarity_threshold"],
-            filter=f"area == '{Memory.Area.SOLUTIONS.value}'",  # exclude solutions
-            embedding=embedding,
-        )
-
-        if not memories and not solutions:
+        if not memories:
             log_item.update(
-                heading="No memories or solutions found",
+                heading="No memories found",
             )
             return {}
 
         # if post filtering is enabled
         if set["memory_recall_post_filter"]:
-            # assemble an enumerated dict of memories and solutions for AI validation
-            mems_list = {i: memory.page_content for i, memory in enumerate(memories + solutions)}
+            # assemble an enumerated dict of memories for AI validation
+            mems_list = {i: memory.page_content for i, memory in enumerate(memories)}
 
             # call AI to validate the memories
             try:
@@ -250,28 +235,15 @@ class RecallMemories(Extension):
                 )
                 filter_inds = dirty_json.try_parse(filter)
 
-                # filter memories and solutions based on filter_inds
-                filtered_memories = []
-                filtered_solutions = []
-                mem_len = len(memories)
-
-                # process each index in filter_inds
+                # keep the memories named by filter_inds
                 # make sure filter_inds is a list and contains valid integers
                 if isinstance(filter_inds, list):
-                    for idx in filter_inds:
-                        if isinstance(idx, int):
-                            if idx < mem_len:
-                                # this is a memory
-                                filtered_memories.append(memories[idx])
-                            else:
-                                # this is a solution, adjust index
-                                sol_idx = idx - mem_len
-                                if sol_idx < len(solutions):
-                                    filtered_solutions.append(solutions[sol_idx])
-
-                # replace original lists with filtered ones
-                memories = filtered_memories
-                solutions = filtered_solutions
+                    memories = [
+                        memories[idx] for idx in filter_inds
+                        if isinstance(idx, int) and 0 <= idx < len(memories)
+                    ]
+                else:
+                    memories = []
 
             except Exception as e:
                 err = errors.format_error(e)
@@ -281,31 +253,23 @@ class RecallMemories(Extension):
                 filter_inds = []
 
 
-        # limit the number of memories and solutions
+        # limit the number of memories
         memories = memories[: set["memory_recall_memories_max_result"]]
-        solutions = solutions[: set["memory_recall_solutions_max_result"]]
 
         # log the search result
         log_item.update(
-            heading=f"{len(memories)} memories and {len(solutions)} relevant solutions found",
+            heading=f"{len(memories)} memories found",
         )
 
         memories_txt = "\n\n".join([mem.page_content for mem in memories]) if memories else ""
-        solutions_txt = "\n\n".join([sol.page_content for sol in solutions]) if solutions else ""
 
         # log the full results
         if memories_txt:
             log_item.update(memories=memories_txt)
-        if solutions_txt:
-            log_item.update(solutions=solutions_txt)
 
         result = {}
         if memories_txt:
             result["memories"] = self.agent.parse_prompt(
                 "agent.system.memories.md", memories=memories_txt
-            )
-        if solutions_txt:
-            result["solutions"] = self.agent.parse_prompt(
-                "agent.system.solutions.md", solutions=solutions_txt
             )
         return result

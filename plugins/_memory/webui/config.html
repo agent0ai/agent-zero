@@ -191,35 +191,9 @@
 
                 <div class="field">
                     <div class="field-label">
-                        <div class="field-title">Memory auto-recall max solutions to search</div>
-                        <div class="field-description">
-                            The maximum number of solutions returned by vector DB for further processing.
-                        </div>
-                    </div>
-                    <div class="field-control">
-                        <input type="number"
-                            x-model.number="config.memory_recall_solutions_max_search" />
-                    </div>
-                </div>
-
-                <div class="field">
-                    <div class="field-label">
-                        <div class="field-title">Memory auto-recall max solutions to use</div>
-                        <div class="field-description">
-                            The maximum number of solutions to inject into A0's context window.
-                        </div>
-                    </div>
-                    <div class="field-control">
-                        <input type="number"
-                            x-model.number="config.memory_recall_solutions_max_result" />
-                    </div>
-                </div>
-
-                <div class="field">
-                    <div class="field-label">
                         <div class="field-title">Auto-memorize enabled</div>
                         <div class="field-description">
-                            A0 will automatically memorize facts and solutions from conversation history.
+                            A0 will automatically memorize facts from conversation history.
                         </div>
                     </div>
                     <div class="field-control">

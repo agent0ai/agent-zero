@@ -11,7 +11,7 @@ notes:
 - when the user updates a durable fact/preference, load related memories first, forget/delete superseded versions, then save one complete current version
 - do not append a second memory for the same mutable subject when the new statement replaces the old one
 - do not forget a memory only because it is old; forget it when current evidence shows it is stale, false, superseded, duplicated, or unwanted
-- `forget` also cleans exact matches and derived fragment/solution records related to removed memories
+- `forget` also cleans exact matches and derived fragment records related to removed memories
 - use `save` for stable current facts, not short-lived test markers, greetings, or one-off conversation events
 
 example:

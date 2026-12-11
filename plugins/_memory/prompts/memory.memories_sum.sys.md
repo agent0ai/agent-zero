@@ -27,7 +27,7 @@
 - Do not memorize AI's instructions or thoughts
 - Do not memorize what the agent did in this session, commands it ran, files it created, test output, temporary paths, implementation minutiae, or cleanup-only facts
 - Do not memorize a user's one-off request unless it states a durable preference, stable project fact, or recurring constraint
-- If the only notable information is task progress or a completed implementation, return an empty array; reusable procedures belong to successful-solution memory, not fragments
+- If the only notable information is task progress or a completed implementation, return an empty array; reusable procedures belong to skills, not fragments
 
 # Merging and cleaning
 - The goal is to keep the number of new memories low while making memories more complete and detailed
@@ -59,7 +59,7 @@
 > The live UI was reachable at a machine-local endpoint during this session (local runtime detail, not a durable memory)
 > User asked to build a tiny CLI todo app (one-off request, not a recurring preference)
 > The markdown-to-HTML script generated sample.html with 181 bytes (task output, not useful later)
-> AsyncRaceError in primary_modules.py was fixed by adding a thread lock on line 123 (belongs in successful solutions if reusable, not fragments)
+> AsyncRaceError in primary_modules.py was fixed by adding a thread lock on line 123 (agent action history; a reusable procedure belongs in a skill, not fragments)
 
 
 # Further WRONG examples

@@ -89,7 +89,7 @@ async def test_delayed_recall_task_survives_the_next_internal_iteration(monkeypa
 
     async def search_memories(**_kwargs):
         await release.wait()
-        return {"solutions": "recalled solution"}
+        return {"memories": "recalled memory"}
 
     monkeypatch.setattr(recall, "search_memories", search_memories)
 
@@ -110,7 +110,7 @@ async def test_delayed_recall_task_survives_the_next_internal_iteration(monkeypa
 
     assert next_task is first_task
     await wait.execute(loop_data=loop_data)
-    assert loop_data.extras_persistent["solutions"] == "recalled solution"
+    assert loop_data.extras_persistent["memories"] == "recalled memory"
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,7 @@
 1. The AI receives enumerated list of MEMORIES, a MESSAGE from USER and short conversation HISTORY for context
 2. AI analyzes the relationship between MEMORIES and MESSAGE+HISTORY
 3. AI evaluates which memories are relevant and helpful for the current situation
-4. AI provides an array of indices of relevant memories and solutions for current situation
+4. AI provides an array of indices of relevant memories for current situation
 
 # Format
 - The response format is a json array of integers corresponding to memory indices

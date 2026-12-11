@@ -6,7 +6,7 @@
 
 ## Ownership
 
-- `helpers/memory.py` owns FAISS store loading, embedding metadata, and knowledge preload.
+- `helpers/memory.py` owns the memory areas (`main`, `fragments`), FAISS store loading, embedding metadata, and knowledge preload.
 - `helpers/knowledge_import.py` and `helpers/memory_consolidation.py` own import and consolidation behavior.
 - `tools/memory.py` owns the single `memory` tool whose `action` arg selects load, save, delete or forget.
 - Legacy `tools/memory_{load,save,delete,forget}.py` files re-export that implementation for saved prompts/calls. Their names fix the action regardless of supplied arguments; only `memory` is advertised to models.
@@ -25,7 +25,9 @@
 - Delayed recall results must survive `LoopData` replacement, stay scoped to the originating memory/profile/project, and be consumed once by the next prompt; do not persist live task objects into chat JSON.
 - The `load` action accepts numeric `threshold` and `limit` values as native numbers or numeric strings and coerces them before vector search.
 - The tool-prompt declaration must start with `args` so native Responses models receive the `memory` tool.
-- Auto-recall embeds each prepared query once and reuses that vector for the memory and solution filters; manual `load` keeps the ordinary text-query path.
+- Auto-recall embeds each prepared query once and reuses that vector for every filtered search; manual `load` keeps the ordinary text-query path.
+- The `solutions` area is retired without compatibility code. Opening a store, legacy migration included, sets `area` from `solutions` to `main` in one idempotent statement that leaves IDs, text, vectors, the index revision and the schema version alone. Saved configs may still carry the removed `memory_recall_solutions_*` keys; nothing reads them.
+- Knowledge preload imports root files and the `main/` and `fragments/` subfolders only, listed explicitly so a new area never gets an import folder. Files under a `solutions/` folder are no longer imported and their records leave the store on the next preload.
 - Keep auto-recall context capability-neutral; memory-tool routing belongs in
   the policy-filtered memory tool prompt.
 - Avoid storing transient action-history noise as durable memory.
@@ -42,6 +44,7 @@
 ## Verification
 
 - Smoke-test save, recall, delete, dashboard search/update, and knowledge import/reindex after changes.
+- Run `tests/test_memory_solutions_retired.py` for the solutions conversion, legacy stores, saved configs and preload folders.
 - Run `tests/test_tool_policy.py` and `tests/test_tool_compatibility.py` for action permissions and legacy calls, and `tests/test_webui_tool_compatibility.py` for saved-log rendering.
 
 ## Child DOX Index

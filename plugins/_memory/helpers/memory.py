@@ -24,7 +24,6 @@ class Memory:
     class Area(Enum):
         MAIN = "main"
         FRAGMENTS = "fragments"
-        SOLUTIONS = "solutions"
 
     index: dict[str, "NativeStore"] = {}
 
@@ -114,7 +113,10 @@ class Memory:
         identity = [model_config.provider, model_config.name]
         cache = None if in_memory else files.get_abs_path("tmp/memory/embeddings")
         db = NativeStore(abs_db_dir(memory_subdir), model, identity, files.safe_file_name("_".join(identity)), cache)
-        return db, db.initialize()
+        created = db.initialize()
+        # The solutions area is retired; its records live on as ordinary memories.
+        db.rename_area("solutions", Memory.Area.MAIN.value)
+        return db, created
 
     def __init__(
         self,
@@ -184,7 +186,7 @@ class Memory:
                 recursive=False,
             )
             # subdirectories go to their folders
-            for area in Memory.Area:
+            for area in (Memory.Area.MAIN, Memory.Area.FRAGMENTS):
                 index = knowledge_import.load_knowledge(
                     log_item,
                     # files.get_abs_path("knowledge", kn_dir, area.value),
