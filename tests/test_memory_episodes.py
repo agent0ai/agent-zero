@@ -199,6 +199,28 @@ def test_subordinates_and_disabled_episodes_record_nothing(db, monkeypatch):
     assert db.docs == [] and subordinate.data == {} and agent.data == {}
 
 
+def test_work_done_while_episodes_are_off_is_not_recorded_once_they_are_back_on(db, monkeypatch):
+    agent = FakeAgent()
+    agent.start_turn()
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+
+    on = episodes.plugins.get_plugin_config
+    monkeypatch.setattr(episodes.plugins, "get_plugin_config", lambda *_args: {"memory_episodes_enabled": False})
+    agent.start_turn()
+    agent.say(True)
+    agent.step(final=True)
+    assert len(db.docs) == 1
+
+    monkeypatch.setattr(episodes.plugins, "get_plugin_config", on)
+    agent.start_turn()
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+
+    assert [metadata["seq"] for _, metadata in db.docs] == [[1, 2], [5, 6]]
+    assert db.docs[1][1]["start"] > db.docs[0][1]["end"]
+
+
 @pytest.mark.asyncio
 async def test_load_without_query_lists_matches_of_a_date_filter_newest_first(tmp_path, monkeypatch):
     model = SimpleNamespace(embed_documents=lambda texts: [[1., 0.] for _ in texts])
@@ -381,6 +403,7 @@ async def test_recall_returns_the_same_facts_with_episodes_present(timeline, mon
         read_prompt=lambda _name, **_kwargs: "prompt",
         parse_prompt=lambda _name, **kwargs: next(iter(kwargs.values())),
         history=SimpleNamespace(output_text=lambda: "what did we do about the release?"),
+        context=SimpleNamespace(id="chat-2"),
     )
 
     async def recall():
@@ -398,4 +421,11 @@ async def test_recall_returns_the_same_facts_with_episodes_present(timeline, mon
     assert sorted(after["memories"].split("\n\n")) == ["fact 0", "fact 1", "fact 2"]
     recalled = after["episodes"].split("\n\n")
     assert len(recalled) == 3 and all(" to " in entry.splitlines()[0] and entry.splitlines()[1].startswith("a") for entry in recalled)
-    assert len(embedded) == 2
+
+    # the chat that wrote the thirty gets none of them back, only what is folded
+    agent.context.id = "chat-1"
+    timeline.db.put([Document(page_content="a fold", metadata={
+        "id": "fold", "area": "episodes", "level": 1, "start": days_ago(40), "end": days_ago(30)})])
+    own = await recall()
+    assert own["episodes"].split("\n")[1:] == ["a fold"]
+    assert len(embedded) == 3

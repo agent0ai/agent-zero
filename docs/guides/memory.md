@@ -167,6 +167,7 @@ get old.
 Episodes show up in the Memory dashboard under the **Episodes** area, where you
 can read, edit, or delete them like any other entry. To turn recording off, or
 to change how often long work is recorded, open the Memory plugin settings.
+Work done while recording is off stays unrecorded after you turn it back on.
 
 ## Solutions Became Ordinary Memories
 

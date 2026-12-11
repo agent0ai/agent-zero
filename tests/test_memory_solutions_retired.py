@@ -103,6 +103,7 @@ async def test_recall_with_a_saved_config_returns_a_former_solution_as_a_memory(
         read_prompt=lambda _name, **_kwargs: "prompt",
         parse_prompt=lambda _name, **kwargs: kwargs,
         history=SimpleNamespace(output_text=lambda: "the port is busy again"),
+        context=SimpleNamespace(id="chat-1"),
     )
 
     result = await recall_module.RecallMemories(agent=agent).search_memories(

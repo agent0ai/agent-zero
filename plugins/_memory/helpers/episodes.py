@@ -46,6 +46,9 @@ def _settings(agent: Agent) -> dict | None:
 
 def start_turn(agent: Agent, loop_data: LoopData):
     if not _settings(agent):
+        # Off means off: what happens meanwhile is not recorded later either.
+        if agent.get_data(DATA_NAME_SEQ) is not None:
+            agent.set_data(DATA_NAME_SEQ, None)
         return
     if agent.get_data(DATA_NAME_SEQ) is None:
         user = loop_data.user_message
@@ -84,14 +87,15 @@ async def _memorize(agent: Agent, running: DeferredTask | None):
 
 
 async def record(agent: Agent):
-    messages = agent.history.messages_since(agent.get_data(DATA_NAME_SEQ))
+    marker = agent.get_data(DATA_NAME_SEQ)
+    messages = [] if marker is None else agent.history.messages_since(marker)
     if not messages:
         return False
     end = now()
     text = history.output_text([out for message in messages for out in message.output()], "assistant", "user")
     if len(text) > VERBATIM_CHARS:
         text = await agent.call_utility_model(
-            system=agent.read_prompt("fw.topic_summary.sys.md"),
+            system=agent.read_prompt("memory.episode.sys.md"),
             message=agent.read_prompt("fw.topic_summary.msg.md", content=text[-MAX_MSGS_CHARS:]),
             background=True,
         )
@@ -147,7 +151,7 @@ async def fold(agent: Agent):
         # The LLM writes: one summary takes the place of the five.
         content = "\n\n".join(dated(doc) for doc in group)
         summary = await agent.call_utility_model(
-            system=agent.read_prompt("fw.topic_summary.sys.md"),
+            system=agent.read_prompt("memory.episode_fold.sys.md"),
             message=agent.read_prompt("fw.topic_summary.msg.md", content=content),
             background=True,
         )
