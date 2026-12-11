@@ -26,6 +26,19 @@ SWITCHER = (
 SWITCHER_MIXIN = ROOT / "plugins" / "_model_config" / "webui" / "switcher-mixin.js"
 
 
+def _mobile_modal_css(path: Path) -> str:
+    css = path.read_text(encoding="utf-8")
+    start = css.index("@media (max-width: 760px)")
+    return css[start : css.index("}", css.index("height:", start))]
+
+
+def test_mobile_modals_use_the_visible_viewport_height() -> None:
+    mobile_css = _mobile_modal_css(MODAL)
+
+    assert "height:100dvh;" in mobile_css
+    assert "height:100vh;" not in mobile_css
+
+
 def test_global_editor_opens_from_the_manage_agents_header() -> None:
     modal = MODAL.read_text(encoding="utf-8")
     header_start = modal.index('class="agent-manager-list-header"')
