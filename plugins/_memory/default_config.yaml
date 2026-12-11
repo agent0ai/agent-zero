@@ -5,6 +5,7 @@ memory_recall_interval: 3
 memory_recall_history_len: 10000
 memory_recall_memories_max_search: 12
 memory_recall_memories_max_result: 5
+memory_recall_episodes_max_result: 3
 memory_recall_similarity_threshold: 0.7
 memory_recall_query_prep: false
 memory_recall_post_filter: false

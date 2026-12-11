@@ -15,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from agent import LoopData
 from helpers.history import History
+from plugins._memory.extensions.python.message_loop_prompts_after import _50_recall_memories as recall_module
 from plugins._memory.helpers import episodes
 from plugins._memory.helpers.memory import Memory
 from plugins._memory.helpers.native_store import NativeStore
@@ -358,3 +359,43 @@ def test_a_memory_scope_runs_one_fold_at_a_time(timeline):
     asyncio.run(two_folds())
 
     assert len(timeline.puts) == 1 and len(agent.summaries) == 1
+
+
+@pytest.mark.asyncio
+async def test_recall_returns_the_same_facts_with_episodes_present(timeline, monkeypatch):
+    # a config saved before the upgrade: no episodes setting, and the retired solutions keys
+    monkeypatch.setattr(recall_module.plugins, "get_plugin_config", lambda *_args: {
+        "memory_recall_history_len": 10000, "memory_recall_query_prep": False, "memory_recall_post_filter": False,
+        "memory_recall_memories_max_search": 12, "memory_recall_memories_max_result": 5,
+        "memory_recall_solutions_max_search": 8, "memory_recall_solutions_max_result": 3,
+        "memory_recall_similarity_threshold": 0.7,
+    })
+    embedded = []
+
+    async def embed(query):
+        embedded.append(query)
+        return [1., 0.]
+
+    timeline.db.embedding_function.aembed_query = embed
+    agent = SimpleNamespace(
+        read_prompt=lambda _name, **_kwargs: "prompt",
+        parse_prompt=lambda _name, **kwargs: next(iter(kwargs.values())),
+        history=SimpleNamespace(output_text=lambda: "what did we do about the release?"),
+    )
+
+    async def recall():
+        return await recall_module.RecallMemories(agent=agent).search_memories(
+            log_item=SimpleNamespace(update=lambda **_kwargs: None), loop_data=LoopData())
+
+    # facts sit at cosine 0.6 to the query, every episode at 1.0
+    timeline.db.put([Document(page_content=f"fact {i}", metadata={"id": f"fact{i}", "area": area})
+                     for i, area in enumerate(["main", "fragments", "main"])])
+    before = await recall()
+    timeline.db.put([episode(f"a{i:02d}", i) for i in range(30)])
+    after = await recall()
+
+    assert sorted(before["memories"].split("\n\n")) == ["fact 0", "fact 1", "fact 2"] and "episodes" not in before
+    assert sorted(after["memories"].split("\n\n")) == ["fact 0", "fact 1", "fact 2"]
+    recalled = after["episodes"].split("\n\n")
+    assert len(recalled) == 3 and all(" to " in entry.splitlines()[0] and entry.splitlines()[1].startswith("a") for entry in recalled)
+    assert len(embedded) == 2

@@ -32,6 +32,10 @@ def now() -> str:
     return _stamp(Localization.get().now())
 
 
+def dated(doc: Document) -> str:
+    return f"{doc.metadata['start']} to {doc.metadata['end']}\n{doc.page_content}"
+
+
 def _settings(agent: Agent) -> dict | None:
     settings = plugins.get_plugin_config("_memory", agent)
     # Subordinates are not recorded: their work reaches the superior as a tool result.
@@ -141,7 +145,7 @@ async def fold(agent: Agent):
         group = sorted([seed] + [doc for doc, _ in near], key=lambda doc: doc.metadata["start"])
 
         # The LLM writes: one summary takes the place of the five.
-        content = "\n\n".join(f"{doc.metadata['start']} to {doc.metadata['end']}\n{doc.page_content}" for doc in group)
+        content = "\n\n".join(dated(doc) for doc in group)
         summary = await agent.call_utility_model(
             system=agent.read_prompt("fw.topic_summary.sys.md"),
             message=agent.read_prompt("fw.topic_summary.msg.md", content=content),

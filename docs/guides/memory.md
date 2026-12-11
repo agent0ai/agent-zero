@@ -147,6 +147,9 @@ You can simply ask:
 - "When did we fix the login page?"
 - "What happened in this project last week?"
 
+Agent Zero is also reminded on its own: when past work relates to the current
+task, up to three related episodes appear in its context with their dates.
+
 Each project keeps its own timeline. Chats outside projects share one. Deleting
 a chat does not delete its episodes, the same way facts learned in a deleted
 chat stay.

@@ -26,7 +26,8 @@
 - Delayed recall results must survive `LoopData` replacement, stay scoped to the originating memory/profile/project, and be consumed once by the next prompt; do not persist live task objects into chat JSON.
 - The `load` action accepts numeric `threshold` and `limit` values as native numbers or numeric strings and coerces them before vector search.
 - The tool-prompt declaration must start with `args` so native Responses models receive the `memory` tool.
-- Auto-recall embeds each prepared query once and reuses that vector for every filtered search; manual `load` keeps the ordinary text-query path.
+- Auto-recall embeds each prepared query once and reuses that vector for the memory and episode filters; manual `load` keeps the ordinary text-query path.
+- Auto-recall keeps two buckets: memories (`main`, `fragments`) and up to `memory_recall_episodes_max_result` episodes, rendered with their `start` and `end` through `agent.system.episodes.md`. Episodes never take a slot from memories.
 - An episode is one `episodes` record per recorded stretch of a chat's top-level agent: at every `monologue_end`, and at `message_loop_end` once `memory_episodes_interval` messages are unrecorded. Subordinates record nothing. Recording runs in a background `DeferredTask`; an interval check skips while one runs, the recording at the response waits for it and records the rest.
 - The marker lives in persisted agent data: `episode_seq` (last recorded message sequence) and `episode_start` (when the unrecorded stretch began). `monologue_start` sets them when missing, so chats from before the upgrade start recording at their next turn. Only a stored episode advances the marker, and the chat is saved right after so a restart cannot record a stretch twice.
 - Episode metadata is `area`, `level` 0, `start`, `end`, `chat` (context ID) and `seq` (`[first, last]` message sequence), next to the standard `id` and `timestamp` (the save time). `start` and `end` are the user's local wall time without offset (`2026-12-02T09:10:00`), so string order is time order. AutoDream reads the area name, `chat` and `timestamp`; keep them as they are.
@@ -53,7 +54,7 @@
 ## Verification
 
 - Smoke-test save, recall, delete, dashboard search/update, and knowledge import/reindex after changes.
-- Run `tests/test_memory_episodes.py` for recording, the marker, interval and response recordings, `load` by filter, and folding (levels, ages, similarity grouping, single transaction, failures).
+- Run `tests/test_memory_episodes.py` for recording, the marker, interval and response recordings, `load` by filter, folding (levels, ages, similarity grouping, single transaction, failures), and recall of the same facts with episodes present.
 - Run `tests/test_memory_solutions_retired.py` for the solutions conversion, legacy stores, saved configs and preload folders.
 - Run `tests/test_tool_policy.py` and `tests/test_tool_compatibility.py` for action permissions and legacy calls, and `tests/test_webui_tool_compatibility.py` for saved-log rendering.
 

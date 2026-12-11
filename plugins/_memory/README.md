@@ -22,6 +22,7 @@ This plugin stores memories and knowledge embeddings in a FAISS-backed vector da
 - **Episodes**
   - Records what happened, and when, in the `episodes` area: one short dated note each time the agent responds, plus one every 12 messages during long work. Each project has its own timeline; chats outside projects share the default one. Subordinate agents are not recorded.
   - Episodes decay by folding: once episodes are older than `memory_episodes_detail_days` (10 by default), five related ones are replaced by one summary, and old summaries by a summary of those after five times as long. Recent time stays detailed, old time gets coarse. The replaced records are deleted for good.
+  - Auto-recall adds up to three related episodes, with their dates, next to the recalled memories.
   - The agent reads episodes with the ordinary `load` action: by meaning with a `query`, or for a period with a `filter` on `start` and `end` and no query.
 - **Retired `solutions` area**
   - Solutions are no longer extracted or recalled as their own kind; reusable procedures belong to skills. Stored solution records become ordinary `main` memories when their store is opened, and nothing is deleted.

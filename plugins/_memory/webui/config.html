@@ -191,6 +191,21 @@
 
                 <div class="field">
                     <div class="field-label">
+                        <div class="field-title">Memory auto-recall max episodes to use</div>
+                        <div class="field-description">
+                            The maximum number of related episodes, dated notes of past work, to inject into A0's
+                            context window. 0 turns episode recall off.
+                        </div>
+                    </div>
+                    <div class="field-control">
+                        <input type="number" min="0"
+                            x-model.number="config.memory_recall_episodes_max_result"
+                            x-init="config.memory_recall_episodes_max_result ??= 3" />
+                    </div>
+                </div>
+
+                <div class="field">
+                    <div class="field-label">
                         <div class="field-title">Auto-memorize enabled</div>
                         <div class="field-description">
                             A0 will automatically memorize facts from conversation history.
