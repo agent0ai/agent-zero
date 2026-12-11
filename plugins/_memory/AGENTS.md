@@ -6,7 +6,8 @@
 
 ## Ownership
 
-- `helpers/memory.py` owns the memory areas (`main`, `fragments`), FAISS store loading, embedding metadata, and knowledge preload.
+- `helpers/memory.py` owns the memory areas (`main`, `fragments`, `episodes`), FAISS store loading, embedding metadata, and knowledge preload.
+- `helpers/episodes.py` owns episodic memory: the per-chat marker, recording, and the size under which a stretch is stored without a model call. The `monologue_start`, `message_loop_end` and `monologue_end` extensions only call it.
 - `helpers/knowledge_import.py` and `helpers/memory_consolidation.py` own import and consolidation behavior.
 - `tools/memory.py` owns the single `memory` tool whose `action` arg selects load, save, delete or forget.
 - Legacy `tools/memory_{load,save,delete,forget}.py` files re-export that implementation for saved prompts/calls. Their names fix the action regardless of supplied arguments; only `memory` is advertised to models.
@@ -26,6 +27,12 @@
 - The `load` action accepts numeric `threshold` and `limit` values as native numbers or numeric strings and coerces them before vector search.
 - The tool-prompt declaration must start with `args` so native Responses models receive the `memory` tool.
 - Auto-recall embeds each prepared query once and reuses that vector for every filtered search; manual `load` keeps the ordinary text-query path.
+- An episode is one `episodes` record per recorded stretch of a chat's top-level agent: at every `monologue_end`, and at `message_loop_end` once `memory_episodes_interval` messages are unrecorded. Subordinates record nothing. Recording runs in a background `DeferredTask`; an interval check skips while one runs, the recording at the response waits for it and records the rest.
+- The marker lives in persisted agent data: `episode_seq` (last recorded message sequence) and `episode_start` (when the unrecorded stretch began). `monologue_start` sets them when missing, so chats from before the upgrade start recording at their next turn. Only a stored episode advances the marker, and the chat is saved right after so a restart cannot record a stretch twice.
+- Episode metadata is `area`, `level` 0, `start`, `end`, `chat` (context ID) and `seq` (`[first, last]` message sequence), next to the standard `id` and `timestamp` (the save time). `start` and `end` are the user's local wall time without offset (`2026-12-02T09:10:00`), so string order is time order. AutoDream reads the area name, `chat` and `timestamp`; keep them as they are.
+- The summary uses the core `fw.topic_summary.*` prompts and the utility model; a stretch of at most 600 characters is stored as is. A failed or empty summary stores nothing and the stretch joins the next episode. Messages that history compression already replaced with a summary are not part of `messages_since` and are missing from the episode.
+- Settings added after a user saved the plugin config are absent from it: read them with `.get(key, default)` and seed the settings field with `x-init`.
+- `load` with an empty `query` lists the records matching `filter`, newest first by `end` or `timestamp`, without embedding anything. A filter naming a field a record lacks excludes that record quietly.
 - The `solutions` area is retired without compatibility code. Opening a store, legacy migration included, sets `area` from `solutions` to `main` in one idempotent statement that leaves IDs, text, vectors, the index revision and the schema version alone. Saved configs may still carry the removed `memory_recall_solutions_*` keys; nothing reads them.
 - Knowledge preload imports root files and the `main/` and `fragments/` subfolders only, listed explicitly so a new area never gets an import folder. Files under a `solutions/` folder are no longer imported and their records leave the store on the next preload.
 - Keep auto-recall context capability-neutral; memory-tool routing belongs in
@@ -44,6 +51,7 @@
 ## Verification
 
 - Smoke-test save, recall, delete, dashboard search/update, and knowledge import/reindex after changes.
+- Run `tests/test_memory_episodes.py` for recording, the marker, interval and response recordings, and `load` by filter.
 - Run `tests/test_memory_solutions_retired.py` for the solutions conversion, legacy stores, saved configs and preload folders.
 - Run `tests/test_tool_policy.py` and `tests/test_tool_compatibility.py` for action permissions and legacy calls, and `tests/test_webui_tool_compatibility.py` for saved-log rendering.
 

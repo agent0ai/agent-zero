@@ -508,6 +508,7 @@ ${memory.content_full}
     const colors = {
       main: "#3b82f6",
       fragments: "#10b981",
+      episodes: "#8b5cf6",
       skills: "#f59e0b",
     };
     return colors[area] || "#6c757d";

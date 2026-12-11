@@ -31,7 +31,7 @@ Use the controls at the top to narrow what you are looking at.
 The most useful controls are:
 
 - **Memory Directory:** choose the memory store you want to inspect.
-- **Area:** filter between `main`, `fragments`, and `skills`.
+- **Area:** filter between `main`, `fragments`, `episodes`, and `skills`.
 - **Search:** find memories related to a phrase, behavior, project, tool, error, or preference.
 - **Threshold:** adjust how strict the similarity match should be.
 - **Limit:** control how many results are returned.
@@ -133,6 +133,27 @@ Before deleting many memories:
 
 Memory curation is not about making the database empty. It is about keeping the
 right signal and removing the noise that makes the agent less trustworthy.
+
+## Episodes: What Happened, And When
+
+Facts tell Agent Zero what is true. Episodes tell it what happened. Each time
+the agent responds, it saves a short dated note about that piece of work in the
+`episodes` area. During long work it also saves one every 12 messages, so a
+task that is stopped halfway still leaves a trace.
+
+You can simply ask:
+
+- "What did we do earlier today?"
+- "When did we fix the login page?"
+- "What happened in this project last week?"
+
+Each project keeps its own timeline. Chats outside projects share one. Deleting
+a chat does not delete its episodes, the same way facts learned in a deleted
+chat stay.
+
+Episodes show up in the Memory dashboard under the **Episodes** area, where you
+can read, edit, or delete them like any other entry. To turn recording off, or
+to change how often long work is recorded, open the Memory plugin settings.
 
 ## Solutions Became Ordinary Memories
 

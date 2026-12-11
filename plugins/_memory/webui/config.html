@@ -238,6 +238,39 @@
                             x-text="config.memory_memorize_replace_threshold"></span>
                     </div>
                 </div>
+
+                <div class="field">
+                    <div class="field-label">
+                        <div class="field-title">Episodes enabled</div>
+                        <div class="field-description">
+                            A0 will record a short dated note of what happened each time it responds. Adds about 1
+                            utility LLM call per turn.
+                        </div>
+                    </div>
+                    <div class="field-control">
+                        <label class="toggle">
+                            <input type="checkbox"
+                                x-model="config.memory_episodes_enabled"
+                                x-init="config.memory_episodes_enabled ??= true" />
+                            <span class="toggler"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="field">
+                    <div class="field-label">
+                        <div class="field-title">Episodes interval</div>
+                        <div class="field-description">
+                            During long work, record an episode every X messages instead of waiting for the response.
+                            Every tool call and every tool result is one message.
+                        </div>
+                    </div>
+                    <div class="field-control">
+                        <input type="number" min="2"
+                            x-model.number="config.memory_episodes_interval"
+                            x-init="config.memory_episodes_interval ??= 12" />
+                    </div>
+                </div>
             </div>
         </template>
     </div>

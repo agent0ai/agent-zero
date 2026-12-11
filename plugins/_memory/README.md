@@ -15,10 +15,13 @@ This plugin stores memories and knowledge embeddings in a FAISS-backed vector da
 - **Knowledge preloading**
   - Loads configured knowledge directories into memory when a database is initialized: files in the root and in `main/` go to the `main` area, files in `fragments/` to `fragments`.
 - **Memory tools**
-  - Uses one `memory` tool with `load`, `save`, `delete`, and `forget` actions.
+  - Uses one `memory` tool with `load`, `save`, `delete`, and `forget` actions. `load` without a query lists what matches the filter, newest first.
   - Old `memory_load`, `memory_save`, `memory_delete`, and `memory_forget` calls use the same implementation. Existing action permissions remain effective; permission to load memory does not grant permission to delete it.
 - **Automatic conversation memory**
   - Stores durable preferences, project facts, and recurring constraints while filtering transient action-history fragments before insertion.
+- **Episodes**
+  - Records what happened, and when, in the `episodes` area: one short dated note each time the agent responds, plus one every 12 messages during long work. Each project has its own timeline; chats outside projects share the default one. Subordinate agents are not recorded.
+  - The agent reads episodes with the ordinary `load` action: by meaning with a `query`, or for a period with a `filter` on `start` and `end` and no query.
 - **Retired `solutions` area**
   - Solutions are no longer extracted or recalled as their own kind; reusable procedures belong to skills. Stored solution records become ordinary `main` memories when their store is opened, and nothing is deleted.
   - `knowledge/*/solutions/` folders are no longer imported. Move files you keep there to `main/`.
@@ -33,6 +36,8 @@ This plugin stores memories and knowledge embeddings in a FAISS-backed vector da
   - `helpers/memory.py` implements FAISS storage, index loading, embedding configuration, and knowledge preload.
 - **Knowledge import**
   - `helpers/knowledge_import.py` imports external knowledge into memory storage.
+- **Episodes**
+  - `helpers/episodes.py` records episodes; small extensions under `monologue_start`, `message_loop_end` and `monologue_end` call it.
 - **Consolidation**
   - `helpers/memory_consolidation.py` contains memory consolidation logic.
 - **Tools**

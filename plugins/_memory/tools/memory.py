@@ -34,7 +34,11 @@ class MemoryTool(Tool):
         limit = int(limit)
 
         db = await Memory.get(self.agent)
-        docs = await db.search_similarity_threshold(query=query, limit=limit, threshold=threshold, filter=filter)
+        if str(query or "").strip():
+            docs = await db.search_similarity_threshold(query=query, limit=limit, threshold=threshold, filter=filter)
+        else:
+            # no query: list what matches the filter, newest first
+            docs = db.list_documents(filter)[:limit]
 
         if len(docs) == 0:
             result = self.agent.read_prompt("fw.memories_not_found.md", query=query)

@@ -1,0 +1,228 @@
+import asyncio
+import itertools
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from langchain_core.documents import Document
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from agent import LoopData
+from helpers.history import History
+from plugins._memory.helpers import episodes
+from plugins._memory.helpers.memory import Memory
+from plugins._memory.helpers.native_store import NativeStore
+from plugins._memory.tools.memory import MemoryTool
+
+LONG = "worked on the release notes and checked every link " * 8
+
+
+class FakeDb:
+    def __init__(self):
+        self.docs = []
+        self.fail = False
+
+    async def insert_text(self, text, metadata):
+        if self.fail:
+            raise RuntimeError("store unavailable")
+        self.docs.append((text, metadata))
+
+
+class FakeAgent:
+    def __init__(self, number=0):
+        self.number = number
+        self.data = {}
+        self.history = History(agent=self)
+        self.warnings = []
+        self.context = SimpleNamespace(id="chat-1", log=SimpleNamespace(log=self._log))
+        self.summaries = []
+        self.release = None
+        self.summarizing = threading.Event()
+
+    def _log(self, **entry):
+        if entry["type"] == "warning":
+            self.warnings.append(entry)
+
+    def get_data(self, key):
+        return self.data.get(key)
+
+    def set_data(self, key, value):
+        self.data[key] = value
+
+    def read_prompt(self, name, **kwargs):
+        return kwargs.get("content", name)
+
+    async def call_utility_model(self, system, message, background=False):
+        self.summarizing.set()
+        if self.release:
+            await asyncio.to_thread(self.release.wait, 5)
+        self.summaries.append(message)
+        return f"summary {len(self.summaries)}"
+
+    def say(self, ai, text=LONG):
+        return self.history.add_message(ai, text)
+
+    def start_turn(self, text=LONG):
+        episodes.start_turn(self, LoopData(user_message=self.say(False, text)))
+
+    def step(self, final=False):
+        episodes.memorize(self, final)
+        return self.get_data(episodes.DATA_NAME_TASK)
+
+
+@pytest.fixture
+def db(monkeypatch):
+    db = FakeDb()
+
+    async def get(_agent):
+        return db
+
+    clock = itertools.count(1)
+    monkeypatch.setattr(Memory, "get", staticmethod(get))
+    monkeypatch.setattr(episodes, "now", lambda: f"2026-12-02T09:{next(clock):02d}:00")
+    # a config saved before episodes existed: the new keys are missing
+    monkeypatch.setattr(episodes.plugins, "get_plugin_config", lambda *_args: {"memory_memorize_enabled": True})
+    return db
+
+
+def test_each_response_gives_one_episode_with_its_messages_and_span(db):
+    agent = FakeAgent()
+    for _ in range(4):
+        agent.say(True)  # a chat that existed before the upgrade
+
+    agent.start_turn()
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+    agent.start_turn()
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+
+    assert db.docs == [
+        ("summary 1", {"area": "episodes", "level": 0, "start": "2026-12-02T09:01:00",
+                       "end": "2026-12-02T09:02:00", "chat": "chat-1", "seq": [5, 6]}),
+        ("summary 2", {"area": "episodes", "level": 0, "start": "2026-12-02T09:03:00",
+                       "end": "2026-12-02T09:04:00", "chat": "chat-1", "seq": [7, 8]}),
+    ]
+    assert agent.data[episodes.DATA_NAME_SEQ] == 8
+
+
+def test_a_turn_of_30_messages_gives_two_episodes_while_it_runs_and_one_at_the_response(db):
+    agent = FakeAgent()
+    agent.start_turn()
+    for _ in range(14):
+        agent.say(True)
+        agent.say(False)
+        task = agent.step()
+        if task:
+            task.result_sync(5)
+    assert len(db.docs) == 2
+
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+
+    assert [metadata["seq"] for _, metadata in db.docs] == [[1, 13], [14, 25], [26, 30]]
+    assert [metadata["start"] for _, metadata in db.docs][1:] == [metadata["end"] for _, metadata in db.docs][:-1]
+
+
+def test_a_running_recording_makes_the_interval_check_skip_and_the_response_wait(db):
+    agent = FakeAgent()
+    agent.release = threading.Event()
+    agent.start_turn()
+    for _ in range(6):
+        agent.say(True)
+        agent.say(False)
+    running = agent.step()
+    assert agent.summarizing.wait(5)
+    for _ in range(8):
+        agent.say(True)
+        agent.say(False)
+        assert agent.step() is running
+    final = agent.step(final=True)
+    assert final is not running and not db.docs
+
+    agent.release.set()
+    final.result_sync(5)
+
+    assert [metadata["seq"] for _, metadata in db.docs] == [[1, 13], [14, 29]]
+
+
+def test_a_short_stretch_is_stored_as_is_without_a_model_call(db):
+    agent = FakeAgent()
+    agent.start_turn("What is 17 + 25?")
+    agent.say(True, "The sum is 42.")
+    agent.step(final=True).result_sync(5)
+
+    assert agent.summaries == []
+    assert [text for text, _ in db.docs] == ["user: What is 17 + 25?\nassistant: The sum is 42."]
+
+
+def test_a_failed_insert_leaves_the_marker_for_the_next_episode(db):
+    agent = FakeAgent()
+    agent.start_turn()
+    agent.say(True)
+    db.fail = True
+    agent.step(final=True).result_sync(5)
+
+    assert agent.data[episodes.DATA_NAME_SEQ] == 0 and len(agent.warnings) == 1
+    db.fail = False
+    agent.start_turn()
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+
+    assert [(metadata["seq"], metadata["start"]) for _, metadata in db.docs] == [([1, 4], "2026-12-02T09:01:00")]
+
+
+def test_subordinates_and_disabled_episodes_record_nothing(db, monkeypatch):
+    subordinate = FakeAgent(number=1)
+    subordinate.start_turn()
+    subordinate.say(True)
+    assert subordinate.step(final=True) is None
+
+    monkeypatch.setattr(episodes.plugins, "get_plugin_config", lambda *_args: {"memory_episodes_enabled": False})
+    agent = FakeAgent()
+    agent.start_turn()
+    agent.say(True)
+    assert agent.step(final=True) is None
+
+    assert db.docs == [] and subordinate.data == {} and agent.data == {}
+
+
+@pytest.mark.asyncio
+async def test_load_without_query_lists_matches_of_a_date_filter_newest_first(tmp_path, monkeypatch):
+    model = SimpleNamespace(embed_documents=lambda texts: [[1., 0.] for _ in texts])
+    store = NativeStore(tmp_path, model, ["fixture", "test"], "test", None)
+    store.initialize()
+    store.put([
+        Document(page_content=text, metadata={"id": text, "area": area, "timestamp": "2026-12-09T10:00:00+01:00", **span})
+        for text, area, span in [
+            ("dec 1", "episodes", {"start": "2026-12-01T09:00:00", "end": "2026-12-01T09:30:00"}),
+            ("dec 2 morning", "episodes", {"start": "2026-12-02T09:00:00", "end": "2026-12-02T09:30:00"}),
+            ("dec 4 into dec 5", "episodes", {"start": "2026-12-04T23:50:00", "end": "2026-12-05T00:10:00"}),
+            ("dec 5", "episodes", {"start": "2026-12-05T08:00:00", "end": "2026-12-05T08:10:00"}),
+            ("a fact", "main", {}),
+        ]
+    ])
+    model.embed_documents = lambda _texts: pytest.fail("listing must not embed")
+    errors = []
+    monkeypatch.setattr("plugins._memory.helpers.memory.PrintStyle.error", lambda *args: errors.append(args))
+
+    async def get(_agent):
+        return Memory(store, "test")
+
+    monkeypatch.setattr(Memory, "get", staticmethod(get))
+    agent = SimpleNamespace(read_prompt=lambda _name, **kwargs: "nothing found")
+    tool = MemoryTool(agent=agent, name="memory", method=None, args={}, message="", loop_data=None)
+
+    by_date = await tool.execute(action="load", filter="end>='2026-12-02' and start<'2026-12-05'")
+    newest = await tool.execute(action="load", query="", filter="area=='episodes'", limit=1)
+
+    assert [line for line in by_date.message.splitlines() if line.startswith("Content: ")] == [
+        "Content: dec 4 into dec 5", "Content: dec 2 morning"]
+    assert "start: 2026-12-02T09:00:00" in by_date.message
+    assert "Content: dec 5" in newest.message and newest.message.count("Content: ") == 1
+    assert errors == []

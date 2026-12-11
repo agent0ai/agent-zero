@@ -6,8 +6,8 @@ explain each step in thoughts
 0 define observable success; outline short plan
 agentic mode active
 
-1 check memories skills prefer skills
-memories are stable preferences facts constraints not task history
+1 check memories episodes skills prefer skills
+memories are stable preferences facts constraints; episodes are dated task history
 
 2 break task into subtasks if needed
 

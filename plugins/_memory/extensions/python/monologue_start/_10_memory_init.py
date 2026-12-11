@@ -2,7 +2,7 @@ from helpers.extension import Extension
 from agent import LoopData
 
 # Direct import - this extension lives inside the memory plugin
-from plugins._memory.helpers import memory
+from plugins._memory.helpers import episodes, memory
 
 
 class MemoryInit(Extension):
@@ -12,3 +12,4 @@ class MemoryInit(Extension):
             return
 
         db = await memory.Memory.get(self.agent)
+        episodes.start_turn(self.agent, loop_data)

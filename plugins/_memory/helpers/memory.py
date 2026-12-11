@@ -16,7 +16,7 @@ from .native_store import NativeStore
 from enum import Enum
 from agent import Agent, AgentContext
 import models
-from simpleeval import simple_eval
+from simpleeval import NameNotDefined, simple_eval
 
 
 class Memory:
@@ -24,6 +24,7 @@ class Memory:
     class Area(Enum):
         MAIN = "main"
         FRAGMENTS = "fragments"
+        EPISODES = "episodes"
 
     index: dict[str, "NativeStore"] = {}
 
@@ -225,6 +226,12 @@ class Memory:
         hits = await asyncio.to_thread(self.db.search, embedding, limit, predicate)
         return [(doc, score) for doc, raw in hits if (score := Memory._cosine_normalizer(raw)) >= threshold]
 
+    def list_documents(self, filter: str = "") -> list[Document]:
+        comparator = Memory._get_comparator(filter) if filter else None
+        docs = [doc for doc in self.db.get_all_docs().values() if not comparator or comparator(doc.metadata)]
+        # Episodes carry the time they cover in "end"; other memories the time they were saved.
+        return sorted(docs, key=lambda doc: str(doc.metadata.get("end") or doc.metadata.get("timestamp") or ""), reverse=True)
+
     async def delete_documents_by_query(
         self,
         query: str,
@@ -384,6 +391,8 @@ class Memory:
             try:
                 result = simple_eval(condition, names=data, functions={})
                 return result
+            except NameNotDefined:
+                return False  # the record lacks a field the filter names
             except Exception as e:
                 PrintStyle.error(f"Error evaluating condition: {e}")
                 return False

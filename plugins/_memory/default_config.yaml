@@ -11,4 +11,6 @@ memory_recall_post_filter: false
 memory_memorize_enabled: true
 memory_memorize_consolidation: true
 memory_memorize_replace_threshold: 0.9
+memory_episodes_enabled: true
+memory_episodes_interval: 12
 agent_memory_subdir: default
