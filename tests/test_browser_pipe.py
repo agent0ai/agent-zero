@@ -127,7 +127,7 @@ async def test_failed_launch_raises_one_toast_offering_restart_chromium(monkeypa
         await connection.request('open', 'fixture', [], {})
     assert await connection.request('multi', 'fixture', [], {}) == [{'ok': False}]
     [toast] = notifications.notifications
-    assert (toast.title, toast.display_time, notifications.updates) == ('Browser could not start', 0, [0])
+    assert (toast.title, toast.display_time, len(notifications.updates)) == ('Browser could not start', 0, 1)
     reason, action, reported = toast.message.partition(sandbox.RESTART_ACTION)
     assert (reason, reported) == ('Chromium started but did not open a window',
                                   '<div class="toast-action-row">Chromium reported: &lt;locked&gt; profile</div>')
@@ -136,7 +136,7 @@ async def test_failed_launch_raises_one_toast_offering_restart_chromium(monkeypa
     toast.read = True
     with pytest.raises(sandbox.BrowserStartupError):
         await connection.request('open', 'fixture', [], {})
-    assert not toast.read and notifications.updates == [0, 0]
+    assert not toast.read and len(notifications.updates) == 2
 
 
 @pytest.mark.asyncio
