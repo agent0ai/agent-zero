@@ -16,6 +16,7 @@
 - `api/` and `webui/` own memory dashboard and knowledge reindex/import flows.
 - `extensions/webui/` owns the welcome-screen Memory card and the quick-actions dropdown entries.
 - `prompts/`, `default_config.yaml`, and `plugin.yaml` own memory prompts, defaults, and metadata.
+- `extensions/python/monologue_end/_50_memorize_fragments.py` and `_51_memorize_solutions.py` own automatic fragment and solution extraction; they build native message history for the utility model via `call_utility_model(messages=...)`.
 
 ## Local Contracts
 
@@ -29,6 +30,7 @@
 - Keep auto-recall context capability-neutral; memory-tool routing belongs in
   the policy-filtered memory tool prompt.
 - Avoid storing transient action-history noise as durable memory.
+- The automatic extraction extensions always send native message history (`History.output_langchain()`) with the instruction as the final `HumanMessage`; they do not use a flattened text blob or the legacy system/message path. System prompt handling diverges by model identity: prepend the main system prompt (with JSON fences stripped via `files.remove_code_fences`) only when `chat_model.model_name == util_model.model_name`; otherwise omit it and protocol/extras. No fixed-length history clamp.
 
 - PDF and HTML knowledge import use the Document Query sandbox loader, preserving source/page metadata and host-side indexes. Text/CSV loaders remain local. Reusable parser code is available independently of the document tool toggle.
 
