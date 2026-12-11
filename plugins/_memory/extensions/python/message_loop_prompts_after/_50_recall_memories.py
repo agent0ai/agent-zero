@@ -218,13 +218,14 @@ class RecallMemories(Extension):
         )
 
         # search for episodes; the setting is newer than configs saved before it
-        # this chat's own unfolded episodes are skipped, its history already holds them
+        # this chat's own unfolded episodes are skipped while its history still holds their messages
+        held = next((int(message.sequence or 0) for message in self.agent.history.all_messages()), 0)
         episodes_max_result = set.get("memory_recall_episodes_max_result", 3)
         episodes = await db.search_similarity_threshold(
             query=query,
             limit=episodes_max_result,
             threshold=set["memory_recall_similarity_threshold"],
-            filter=f"area == '{Memory.Area.EPISODES.value}' and start <= end and (level > 0 or chat != '{self.agent.context.id}')",
+            filter=f"area == '{Memory.Area.EPISODES.value}' and start <= end and (level > 0 or chat != '{self.agent.context.id}' or seq[1] < {held})",
             embedding=embedding,
         )
 

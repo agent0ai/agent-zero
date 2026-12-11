@@ -15,6 +15,7 @@ AREA = Memory.Area.EPISODES.value
 DATA_NAME_SEQ = "episode_seq"  # last recorded message sequence, saved with the chat
 DATA_NAME_START = "episode_start"  # when the unrecorded stretch began, saved with the chat
 DATA_NAME_TASK = "_episode_task"
+DATA_NAME_LOCK = "_episode_lock"
 MAX_MSGS_CHARS = 80000  # same input cap as fragment memorization
 VERBATIM_CHARS = 600  # about 100 words: a stretch this short is stored as is
 FOLD_SIZE = 5  # records replaced by one summary; each level also lasts this many times longer
@@ -50,9 +51,11 @@ def start_turn(agent: Agent, loop_data: LoopData):
         if agent.get_data(DATA_NAME_SEQ) is not None:
             agent.set_data(DATA_NAME_SEQ, None)
         return
-    if agent.get_data(DATA_NAME_SEQ) is None:
-        user = loop_data.user_message
-        agent.set_data(DATA_NAME_SEQ, user.sequence - 1 if user else agent.history.counter)
+    user, marker = loop_data.user_message, agent.get_data(DATA_NAME_SEQ)
+    last = user.sequence - 1 if user else agent.history.counter
+    # A marker past the last message is left over from a history that compaction or branching rebuilt.
+    if marker is None or marker > last:
+        agent.set_data(DATA_NAME_SEQ, last)
     # A turn opens a new stretch unless older messages still wait to be recorded.
     if agent.history.counter - agent.get_data(DATA_NAME_SEQ) <= 1 or not agent.get_data(DATA_NAME_START):
         agent.set_data(DATA_NAME_START, now())
@@ -69,17 +72,18 @@ def memorize(agent: Agent, final: bool):
             return
         if agent.history.counter - marker < int(settings.get("memory_episodes_interval", 12)):
             return
+    lock = agent.get_data(DATA_NAME_LOCK) or asyncio.Lock()
+    agent.set_data(DATA_NAME_LOCK, lock)
     task = DeferredTask(thread_name=THREAD_BACKGROUND)
-    task.start_task(_memorize, agent, running)
+    task.start_task(_memorize, agent, lock)
     agent.set_data(DATA_NAME_TASK, task)
 
 
-async def _memorize(agent: Agent, running: DeferredTask | None):
+async def _memorize(agent: Agent, lock: asyncio.Lock):
     try:
-        if running:
-            await running.result()
-        if await record(agent):
-            await fold(agent)
+        async with lock:  # a chat's recordings run one after another, without parking a thread to wait
+            if await record(agent):
+                await fold(agent)
     except Exception as e:
         agent.context.log.log(
             type="warning", heading="Memorize episode extension error", content=errors.format_error(e)
@@ -107,7 +111,7 @@ async def record(agent: Agent):
     await db.insert_text(text, {
         "area": AREA,
         "level": 0,
-        "start": agent.get_data(DATA_NAME_START) or end,
+        "start": min(agent.get_data(DATA_NAME_START) or end, end),  # the wall clock can step back
         "end": end,
         "chat": agent.context.id,
         "seq": [messages[0].sequence, messages[-1].sequence],
@@ -142,11 +146,9 @@ async def fold(agent: Agent):
             return
 
         # Embeddings decide: the oldest record folds with its nearest neighbours, so a fold has one subject.
-        seed, window = old[0], {doc.metadata["id"] for doc in old[1:]}
-        near = await asyncio.to_thread(
-            db.db.search, db.db.get_vector(seed.metadata["id"]), FOLD_SIZE - 1, lambda metadata: metadata["id"] in window
-        )
-        group = sorted([seed] + [doc for doc, _ in near], key=lambda doc: doc.metadata["start"])
+        seed, vector = old[0], db.db.get_vector(old[0].metadata["id"])
+        near = sorted(old[1:], key=lambda doc: float(vector @ db.db.get_vector(doc.metadata["id"])), reverse=True)
+        group = sorted([seed] + near[:FOLD_SIZE - 1], key=lambda doc: doc.metadata["start"])
 
         # The LLM writes: one summary takes the place of the five.
         content = "\n\n".join(dated(doc) for doc in group)
@@ -164,7 +166,11 @@ async def fold(agent: Agent):
             "start": group[0].metadata["start"],
             "end": max(doc.metadata["end"] for doc in group),
         })
-        await db.insert_documents([fold_doc], delete_ids=[doc.metadata["id"] for doc in group])
+        ids = [doc.metadata["id"] for doc in group]
+        # A record forgotten or edited while the summary was written must not come back through it.
+        if [doc.page_content for doc in db.db.get_by_ids(ids)] != [doc.page_content for doc in group]:
+            return
+        await db.insert_documents([fold_doc], delete_ids=ids)
         agent.context.log.log(type="util", heading=f"{FOLD_SIZE} old episodes folded into one", content=summary)
     finally:
         _folding.discard(db.memory_subdir)

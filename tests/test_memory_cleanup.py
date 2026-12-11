@@ -56,7 +56,7 @@ class FakeVectorSearch:
         ]
         self.embeddings: list[list[float]] = []
 
-    def search(self, embedding, k, filter):
+    def search(self, embedding, k, filter, floor=None):
         self.embeddings.append(embedding)
         return [(doc, score) for doc, score in self.docs if filter(doc.metadata)][:k]
 

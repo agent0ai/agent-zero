@@ -223,7 +223,7 @@ class NativeStore:
             conn.executemany("DELETE FROM docs WHERE id=?", [(key,) for key in ids])
             conn.execute("UPDATE settings SET revision=revision+1")
 
-    def search(self, vector, limit, predicate=None):
+    def search(self, vector, limit, predicate=None, floor=None):
         if limit <= 0:
             return []
         with self._lock, closing(self._connect()) as conn:
@@ -247,6 +247,8 @@ class NativeStore:
             scores, positions = self._index.search(query, len(self._ids) if predicate else min(limit, len(self._ids)))
             hits = []
             for score, pos in zip(scores[0], positions[0]):
+                if floor is not None and score < floor:
+                    break  # ranked nearest first: nothing further can pass the caller's threshold
                 key = self._ids[pos]
                 text, metadata = conn.execute("SELECT text,metadata FROM docs WHERE id=?", (key,)).fetchone()
                 metadata = json.loads(metadata)

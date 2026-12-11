@@ -102,7 +102,7 @@ async def test_recall_with_a_saved_config_returns_a_former_solution_as_a_memory(
     agent = SimpleNamespace(
         read_prompt=lambda _name, **_kwargs: "prompt",
         parse_prompt=lambda _name, **kwargs: kwargs,
-        history=SimpleNamespace(output_text=lambda: "the port is busy again"),
+        history=SimpleNamespace(output_text=lambda: "the port is busy again", all_messages=lambda: []),
         context=SimpleNamespace(id="chat-1"),
     )
 

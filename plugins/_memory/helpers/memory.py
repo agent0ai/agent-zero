@@ -223,7 +223,8 @@ class Memory:
         if embedding is None:
             embedding = await self.embed_query(query)
         predicate = Memory._get_comparator(filter) if filter else None
-        hits = await asyncio.to_thread(self.db.search, embedding, limit, predicate)
+        floor = 2 * threshold - 1 - 1e-6  # the raw score at which _cosine_normalizer reaches the threshold
+        hits = await asyncio.to_thread(self.db.search, embedding, limit, predicate, floor)
         return [(doc, score) for doc, raw in hits if (score := Memory._cosine_normalizer(raw)) >= threshold]
 
     def list_documents(self, filter: str = "") -> list[Document]:

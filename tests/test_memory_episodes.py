@@ -184,6 +184,31 @@ def test_a_failed_insert_leaves_the_marker_for_the_next_episode(db):
     assert [(metadata["seq"], metadata["start"]) for _, metadata in db.docs] == [([1, 4], "2026-12-02T09:01:00")]
 
 
+def test_a_chat_keeps_recording_after_its_history_is_rebuilt(db):
+    agent = FakeAgent()
+    agent.start_turn()
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+
+    agent.history = History(agent=agent)  # what compaction does: sequences start over, agent data stays
+    agent.say(False, "## Context compacted")
+    agent.start_turn()
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+
+    assert [metadata["seq"] for _, metadata in db.docs] == [[1, 2], [2, 3]]
+
+
+def test_a_clock_that_steps_back_cannot_put_the_start_after_the_end(db, monkeypatch):
+    agent = FakeAgent()
+    agent.start_turn()
+    agent.say(True)
+    monkeypatch.setattr(episodes, "now", lambda: "2026-12-02T08:30:00")
+    agent.step(final=True).result_sync(5)
+
+    assert [(metadata["start"], metadata["end"]) for _, metadata in db.docs] == [("2026-12-02T08:30:00", "2026-12-02T08:30:00")]
+
+
 def test_subordinates_and_disabled_episodes_record_nothing(db, monkeypatch):
     subordinate = FakeAgent(number=1)
     subordinate.start_turn()
@@ -364,6 +389,20 @@ def test_a_crash_before_the_transaction_leaves_all_five_in_place(timeline):
     assert timeline.areas() == [(1, "summary 1")]
 
 
+def test_a_record_forgotten_while_the_summary_is_written_does_not_come_back_in_a_fold(timeline):
+    timeline.db.put([episode(f"a{i}", 20 + i) for i in range(5)])
+    agent = FakeAgent()
+
+    async def forget(**_kwargs):
+        timeline.db._delete(["a2"])
+        return "summary with a2 in it"
+
+    agent.call_utility_model = forget
+    asyncio.run(episodes.fold(agent))
+
+    assert timeline.areas() == [(0, "a0"), (0, "a1"), (0, "a3"), (0, "a4")]
+
+
 def test_a_memory_scope_runs_one_fold_at_a_time(timeline):
     timeline.db.put([episode(f"a{i}", 20 + i) for i in range(10)])
     timeline.puts.clear()
@@ -402,7 +441,7 @@ async def test_recall_returns_the_same_facts_with_episodes_present(timeline, mon
     agent = SimpleNamespace(
         read_prompt=lambda _name, **_kwargs: "prompt",
         parse_prompt=lambda _name, **kwargs: next(iter(kwargs.values())),
-        history=SimpleNamespace(output_text=lambda: "what did we do about the release?"),
+        history=SimpleNamespace(output_text=lambda: "what did we do about the release?", all_messages=lambda: [SimpleNamespace(sequence=7)]),
         context=SimpleNamespace(id="chat-2"),
     )
 
@@ -426,6 +465,9 @@ async def test_recall_returns_the_same_facts_with_episodes_present(timeline, mon
     agent.context.id = "chat-1"
     timeline.db.put([Document(page_content="a fold", metadata={
         "id": "fold", "area": "episodes", "level": 1, "start": days_ago(40), "end": days_ago(30)})])
+    # nor of those whose messages its history still holds (from sequence 7 on), only the older one
+    timeline.db.put([Document(page_content=text, metadata={**episode(text, 1).metadata, "seq": seq})
+                     for text, seq in [("a kept", [7, 9]), ("a dropped", [3, 6])]])
     own = await recall()
-    assert own["episodes"].split("\n")[1:] == ["a fold"]
+    assert sorted(entry.splitlines()[1] for entry in own["episodes"].split("\n\n")) == ["a dropped", "a fold"]
     assert len(embedded) == 3
