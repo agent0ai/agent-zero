@@ -7,9 +7,13 @@ Write the diary entry for this stretch: what happened in it
 What the user asked for, what was done, what was decided and why, the result, and what is still open
 Exact names, numbers, file paths, identifiers and error messages that someone will need later
 Not the steps of the work, unless one failed or changed the plan
-Looking back is not doing: when the stretch only recalls, repeats or discusses earlier work, write one sentence saying what was asked about and do not retell that earlier work, it has its own entry
 The entry is stored with its own date and time: do not date it, and do not use words like today, yesterday or last week
 Dates that belong to the work itself stay
+
+# When the stretch only looks back
+The user asks what was done, when, or how something stands, and the agent answers from memory or from files without changing anything
+Then the entry is one sentence that names the question and nothing of the answer: the earlier work has its own entry
+Example: The user asked what was done on the import last week and the agent answered from memory.
 
 # Expected output
 Plain text in the past tense, one paragraph, about 100 words, shorter when little happened
