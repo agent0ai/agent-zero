@@ -7,7 +7,7 @@
 ## Ownership
 
 - `helpers/memory.py` owns the memory areas (`main`, `fragments`, `episodes`), FAISS store loading, embedding metadata, and knowledge preload.
-- `helpers/episodes.py` owns episodic memory: the per-chat marker, recording, and the size under which a stretch is stored without a model call. The `monologue_start`, `message_loop_end` and `monologue_end` extensions only call it.
+- `helpers/episodes.py` owns episodic memory: the per-chat marker, recording, the size under which a stretch is stored without a model call, and folding with its group size (5) and similarity window (25). The `monologue_start`, `message_loop_end` and `monologue_end` extensions only call it.
 - `helpers/knowledge_import.py` and `helpers/memory_consolidation.py` own import and consolidation behavior.
 - `tools/memory.py` owns the single `memory` tool whose `action` arg selects load, save, delete or forget.
 - Legacy `tools/memory_{load,save,delete,forget}.py` files re-export that implementation for saved prompts/calls. Their names fix the action regardless of supplied arguments; only `memory` is advertised to models.
@@ -31,6 +31,8 @@
 - The marker lives in persisted agent data: `episode_seq` (last recorded message sequence) and `episode_start` (when the unrecorded stretch began). `monologue_start` sets them when missing, so chats from before the upgrade start recording at their next turn. Only a stored episode advances the marker, and the chat is saved right after so a restart cannot record a stretch twice.
 - Episode metadata is `area`, `level` 0, `start`, `end`, `chat` (context ID) and `seq` (`[first, last]` message sequence), next to the standard `id` and `timestamp` (the save time). `start` and `end` are the user's local wall time without offset (`2026-12-02T09:10:00`), so string order is time order. AutoDream reads the area name, `chat` and `timestamp`; keep them as they are.
 - The summary uses the core `fw.topic_summary.*` prompts and the utility model; a stretch of at most 600 characters is stored as is. A failed or empty summary stores nothing and the stretch joins the next episode. Messages that history compression already replaced with a summary are not part of `messages_since` and are missing from the episode.
+- Folding replaces five records of one level with one summary of level + 1. A record may fold once its `end` is older than `memory_episodes_detail_days × 5^level`. The oldest such record of the lowest level is the seed; its companions are the four nearest by stored vector among the 25 oldest foldable records of that level. One utility call writes the summary, then one `insert_documents(..., delete_ids=...)` transaction inserts the fold and deletes the five: no archive, no parent or child links. A fold has `start` and `end` spanning its records and no `chat` or `seq`.
+- At most one fold runs after each stored episode and one at a time per memory scope (an in-process set of busy subdirs; a second attempt returns). No timer, `job_loop` pass or chat scan may trigger folds. Fewer than five foldable records, an empty summary or a failed call change nothing.
 - Settings added after a user saved the plugin config are absent from it: read them with `.get(key, default)` and seed the settings field with `x-init`.
 - `load` with an empty `query` lists the records matching `filter`, newest first by `end` or `timestamp`, without embedding anything. A filter naming a field a record lacks excludes that record quietly.
 - The `solutions` area is retired without compatibility code. Opening a store, legacy migration included, sets `area` from `solutions` to `main` in one idempotent statement that leaves IDs, text, vectors, the index revision and the schema version alone. Saved configs may still carry the removed `memory_recall_solutions_*` keys; nothing reads them.
@@ -51,7 +53,7 @@
 ## Verification
 
 - Smoke-test save, recall, delete, dashboard search/update, and knowledge import/reindex after changes.
-- Run `tests/test_memory_episodes.py` for recording, the marker, interval and response recordings, and `load` by filter.
+- Run `tests/test_memory_episodes.py` for recording, the marker, interval and response recordings, `load` by filter, and folding (levels, ages, similarity grouping, single transaction, failures).
 - Run `tests/test_memory_solutions_retired.py` for the solutions conversion, legacy stores, saved configs and preload folders.
 - Run `tests/test_tool_policy.py` and `tests/test_tool_compatibility.py` for action permissions and legacy calls, and `tests/test_webui_tool_compatibility.py` for saved-log rendering.
 

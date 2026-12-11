@@ -151,6 +151,16 @@ Each project keeps its own timeline. Chats outside projects share one. Deleting
 a chat does not delete its episodes, the same way facts learned in a deleted
 chat stay.
 
+Episodes fade with age, like your own memory of last spring. For ten days
+every episode is kept in full. After that, five related episodes are replaced
+by one summary of them, and much later five summaries by one again. Recent work
+stays detailed and old work stays as the outline. The setting **Episodes detail
+days** controls how long full detail lasts.
+
+Merged episodes are deleted for good. Raising the setting later does not bring
+them back, so if you want a longer detailed period, set it before the episodes
+get old.
+
 Episodes show up in the Memory dashboard under the **Episodes** area, where you
 can read, edit, or delete them like any other entry. To turn recording off, or
 to change how often long work is recorded, open the Memory plugin settings.

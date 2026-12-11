@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta
 import itertools
 import sys
 import threading
@@ -23,6 +24,8 @@ LONG = "worked on the release notes and checked every link " * 8
 
 
 class FakeDb:
+    memory_subdir = "test"
+
     def __init__(self):
         self.docs = []
         self.fail = False
@@ -31,6 +34,9 @@ class FakeDb:
         if self.fail:
             raise RuntimeError("store unavailable")
         self.docs.append((text, metadata))
+
+    def list_documents(self, _filter):
+        return []
 
 
 class FakeAgent:
@@ -226,3 +232,129 @@ async def test_load_without_query_lists_matches_of_a_date_filter_newest_first(tm
     assert "start: 2026-12-02T09:00:00" in by_date.message
     assert "Content: dec 5" in newest.message and newest.message.count("Content: ") == 1
     assert errors == []
+
+
+def days_ago(days, minute=0):
+    return (datetime.now() - timedelta(days=days, minutes=minute)).isoformat(timespec="seconds")
+
+
+def episode(key, age, level=0):
+    # each record covers ten minutes; a higher minute offset means older
+    return Document(page_content=key, metadata={
+        "id": key, "area": "episodes", "level": level, "start": days_ago(age, 10), "end": days_ago(age), "chat": "chat-1"})
+
+
+@pytest.fixture
+def timeline(tmp_path, monkeypatch):
+    """A real store whose fake embeddings put texts starting with the same letter on one subject."""
+    subjects = {"a": [1., 0.], "b": [0., 1.]}
+    model = SimpleNamespace(embed_documents=lambda texts: [subjects.get(text[0], [0.6, 0.8]) for text in texts])
+    store = NativeStore(tmp_path, model, ["fixture", "test"], "test", None)
+    store.initialize()
+    memory = Memory(store, "test")
+    puts = []
+    put = store.put
+    store.put = lambda docs, **kwargs: (puts.append((len(docs), sorted(kwargs.get("delete_ids", ())))), put(docs, **kwargs))[1]
+
+    async def get(_agent):
+        return memory
+
+    monkeypatch.setattr(Memory, "get", staticmethod(get))
+    monkeypatch.setattr(episodes.plugins, "get_plugin_config", lambda *_args: {"memory_episodes_detail_days": 10})
+    memory.puts = puts
+    memory.areas = lambda: sorted((doc.metadata["level"], doc.page_content) for doc in store.get_all_docs().values())
+    return memory
+
+
+def test_five_old_records_become_one_fold_in_one_transaction(timeline):
+    old = [episode(f"a{i}", 20 + i) for i in range(5)]
+    timeline.db.put(old + [episode("a recent", 3)])
+    timeline.puts.clear()
+    agent = FakeAgent()
+
+    asyncio.run(episodes.fold(agent))
+
+    assert timeline.puts == [(1, ["a0", "a1", "a2", "a3", "a4"])]
+    assert timeline.areas() == [(0, "a recent"), (1, "summary 1")]
+    fold = next(doc for doc in timeline.db.get_all_docs().values() if doc.metadata["level"] == 1)
+    assert {key: fold.metadata.get(key) for key in ("area", "start", "end", "chat", "seq")} == {
+        "area": "episodes", "start": old[4].metadata["start"], "end": old[0].metadata["end"], "chat": None, "seq": None}
+    assert fold.metadata["timestamp"] > fold.metadata["end"]
+    assert [line for line in agent.summaries[0].splitlines() if line in {doc.page_content for doc in old}] == ["a4", "a3", "a2", "a1", "a0"]
+
+
+def test_the_seed_folds_with_its_own_subject_not_with_the_four_oldest(timeline):
+    timeline.db.put([episode("a seed", 40)] + [episode(f"b{i}", 30 + i) for i in range(4)]
+                    + [episode(f"a{i}", 20 + i) for i in range(4)])
+
+    asyncio.run(episodes.fold(FakeAgent()))
+
+    assert timeline.areas() == [(0, "b0"), (0, "b1"), (0, "b2"), (0, "b3"), (1, "summary 1")]
+
+
+def test_too_few_old_records_or_too_young_folds_change_nothing(timeline):
+    # four old episodes, and five first folds older than 10 days but not yet 50
+    timeline.db.put([episode(f"a{i}", 20 + i) for i in range(4)] + [episode(f"b{i}", 20 + i, level=1) for i in range(5)])
+    timeline.puts.clear()
+    agent = FakeAgent()
+
+    asyncio.run(episodes.fold(agent))
+
+    assert timeline.puts == [] and agent.summaries == []
+
+
+def test_old_folds_fold_again_once_they_are_five_times_older(timeline):
+    timeline.db.put([episode(f"b{i}", 60 + i, level=1) for i in range(5)])
+
+    asyncio.run(episodes.fold(FakeAgent()))
+
+    assert timeline.areas() == [(2, "summary 1")]
+
+
+def test_one_recording_triggers_at_most_one_fold(timeline):
+    timeline.db.put([episode(f"a{i}", 20 + i) for i in range(10)])
+    agent = FakeAgent()
+    agent.start_turn("What is 17 + 25?")
+    agent.say(True, "The sum is 42.")
+
+    agent.step(final=True).result_sync(5)
+
+    assert [level for level, _ in timeline.areas()] == [0] * 6 + [1]
+    assert agent.warnings == []
+
+
+def test_a_crash_before_the_transaction_leaves_all_five_in_place(timeline):
+    timeline.db.put([episode(f"a{i}", 20 + i) for i in range(5)])
+    before = timeline.areas()
+    agent = FakeAgent()
+
+    async def crash(**_kwargs):
+        raise RuntimeError("model unavailable")
+
+    agent.call_utility_model = crash
+    with pytest.raises(RuntimeError):
+        asyncio.run(episodes.fold(agent))
+    assert timeline.areas() == before
+
+    del agent.call_utility_model
+    asyncio.run(episodes.fold(agent))
+    assert timeline.areas() == [(1, "summary 1")]
+
+
+def test_a_memory_scope_runs_one_fold_at_a_time(timeline):
+    timeline.db.put([episode(f"a{i}", 20 + i) for i in range(10)])
+    timeline.puts.clear()
+    agent = FakeAgent()
+    agent.release = threading.Event()
+
+    async def two_folds():
+        first = asyncio.create_task(episodes.fold(agent))
+        await asyncio.to_thread(agent.summarizing.wait, 5)
+        await episodes.fold(agent)
+        assert timeline.puts == []
+        agent.release.set()
+        await first
+
+    asyncio.run(two_folds())
+
+    assert len(timeline.puts) == 1 and len(agent.summaries) == 1

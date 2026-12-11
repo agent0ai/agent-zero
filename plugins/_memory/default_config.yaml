@@ -13,4 +13,5 @@ memory_memorize_consolidation: true
 memory_memorize_replace_threshold: 0.9
 memory_episodes_enabled: true
 memory_episodes_interval: 12
+memory_episodes_detail_days: 10
 agent_memory_subdir: default

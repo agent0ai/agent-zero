@@ -271,6 +271,22 @@
                             x-init="config.memory_episodes_interval ??= 12" />
                     </div>
                 </div>
+
+                <div class="field">
+                    <div class="field-label">
+                        <div class="field-title">Episodes detail days</div>
+                        <div class="field-description">
+                            Episodes older than this are merged five at a time into one summary, and old summaries
+                            again after five times as long. The merged episodes are deleted for good, so a longer
+                            period later does not bring them back.
+                        </div>
+                    </div>
+                    <div class="field-control">
+                        <input type="number" min="0"
+                            x-model.number="config.memory_episodes_detail_days"
+                            x-init="config.memory_episodes_detail_days ??= 10" />
+                    </div>
+                </div>
             </div>
         </template>
     </div>
