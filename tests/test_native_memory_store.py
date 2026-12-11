@@ -48,3 +48,17 @@ def test_unrecognized_legacy_record_aborts_and_preserves_source(tmp_path):
         with pytest.raises(ValueError, match="Unsupported legacy"):
             db.initialize()
         assert legacy.read_bytes() == original
+
+
+def test_filtered_search_looks_past_nearer_records_of_other_areas(tmp_path):
+    vectors = {"fact": [0.9, 0.19 ** 0.5]}
+    db = store(tmp_path, "test", lambda texts: [vectors.get(text, [1., 0.]) for text in texts])
+    db.initialize()
+    db.put([Document(page_content=f"episode {i}", metadata={"id": f"e{i}", "area": "episodes"}) for i in range(30)])
+    db.put([Document(page_content="fact", metadata={"id": "fact", "area": "main"})])
+
+    hits = db.search([1., 0.], 5, lambda metadata: metadata["area"] == "main")
+
+    assert [doc.page_content for doc, _ in hits] == ["fact"]
+    assert hits[0][1] == pytest.approx(0.9)
+    assert len(db.search([1., 0.], 5)) == 5

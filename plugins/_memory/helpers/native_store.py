@@ -234,7 +234,8 @@ class NativeStore:
             query = np.asarray([vector], dtype="float32")
             if query.shape != (1, self._index.d) or not np.isfinite(query).all():
                 raise ValueError("Query embedding dimension differs from the memory index")
-            scores, positions = self._index.search(query, min(20 if predicate else limit, len(self._ids)))
+            # A filter may reject any number of nearer records, so rank the whole (exact, flat) index.
+            scores, positions = self._index.search(query, len(self._ids) if predicate else min(limit, len(self._ids)))
             hits = []
             for score, pos in zip(scores[0], positions[0]):
                 key = self._ids[pos]
