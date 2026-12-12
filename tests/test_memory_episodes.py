@@ -471,3 +471,10 @@ async def test_recall_returns_the_same_facts_with_episodes_present(timeline, mon
     own = await recall()
     assert sorted(entry.splitlines()[1] for entry in own["episodes"].split("\n\n")) == ["a dropped", "a fold"]
     assert len(embedded) == 3
+
+
+def test_the_episode_message_states_the_task_after_the_stretch():
+    # A weaker utility model continues the conversation unless the task is the last thing it reads.
+    template = (Path(episodes.__file__).parents[1] / "prompts" / "memory.episode.msg.md").read_text()
+
+    assert template.index("{{content}}") < template.index("# Task")

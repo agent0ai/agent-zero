@@ -100,7 +100,7 @@ async def record(agent: Agent):
     if len(text) > VERBATIM_CHARS:
         text = await agent.call_utility_model(
             system=agent.read_prompt("memory.episode.sys.md"),
-            message=agent.read_prompt("fw.topic_summary.msg.md", content=text[-MAX_MSGS_CHARS:]),
+            message=agent.read_prompt("memory.episode.msg.md", content=text[-MAX_MSGS_CHARS:]),
             background=True,
         )
     text = str(text or "").strip()
