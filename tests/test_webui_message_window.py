@@ -111,6 +111,52 @@ for (const type of ["code_exe", "text_editor", "custom_plugin_step"]) {{
     subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
 
 
+def test_message_window_keeps_following_after_paging_inside_the_last_group():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the message-window regression.")
+
+    source = MESSAGE_WINDOW_JS.read_bytes()
+    module_url = "data:text/javascript;base64," + base64.b64encode(source).decode("ascii")
+    script = f"""
+import {{ MessageWindow, classifyMessageRenderUnits }} from {module_url!r};
+
+function assert(condition, message) {{
+  if (!condition) throw new Error(message);
+}}
+
+const records = [];
+for (let index = 0; index < 220; index++) {{
+  records.push({{ no: index, id: "user-" + index, type: "user", content: "user row" }});
+}}
+for (let index = 220; index < 300; index++) {{
+  records.push({{ no: index, id: "step-" + index, type: "agent", content: "step row" }});
+}}
+
+const messageWindow = new MessageWindow({{
+  getUnitKeys: (messages) => classifyMessageRenderUnits(messages).map((unit) => unit.key),
+}});
+messageWindow.reset(records);
+messageWindow.shiftOlder();
+messageWindow.shiftOlder();
+assert(messageWindow.isAtTail(), "the paged window still displays the newest unit");
+assert(!messageWindow.hasNewer, "a fully visible tail shows no newer indicator");
+assert(messageWindow.end < messageWindow.size, "the raw window end sits inside the last unit");
+
+messageWindow.merge(
+  [{{ no: 300, id: "new-user", type: "user", content: "fresh message" }}],
+  {{ followTail: messageWindow.isAtTail() }},
+);
+const visible = messageWindow.visibleMessages().some((message) => message.id === "new-user");
+assert(visible, "a new record must join a window that follows the tail");
+assert(!messageWindow.hasNewer, "following the tail keeps the newer indicator hidden");
+"""
+    subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        check=True,
+        text=True,
+    )
+
+
 def test_message_window_keeps_tail_and_pages_bidirectionally():
     if not shutil.which("node"):
         pytest.skip("Node.js is required to execute the message-window regression.")

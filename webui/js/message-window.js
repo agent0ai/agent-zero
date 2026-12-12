@@ -178,7 +178,8 @@ export class MessageWindow {
   merge(messages = [], { followTail = true } = {}) {
     const previousStartKey = this._records[this.start]?.key || null;
     const previousEndKey = this._records[this.end - 1]?.key || null;
-    const wasAtTail = followTail && this.end >= this._records.length;
+    // a raw end inside the last render unit still shows that unit, so follow the tail from its end
+    const wasAtTail = followTail && this.isAtTail();
     const addedKeys = new Set();
     let requiresSort = false;
 

@@ -28,7 +28,7 @@
 - `messages.js` owns `Scroller` smooth-scroll suppression for `GEN` process steps (live agent responses) to prevent streamed-content jumpiness; non-`GEN` steps keep smooth scrolling.
 - Process step DOM ids are type-scoped (`process-step-<type>-<id>`): backend records may share an id across types (a subordinate response intentionally shares its GEN record's id), and one type's update must never overwrite another type's step.
 - `message-collapse.js` owns the layout-safe overflow measurement shared by collapsible user messages and responses.
-- `message-window.js` owns the bounded, tail-first raw-log window used by message rendering.
+- `message-window.js` owns the bounded, tail-first raw-log window used by message rendering. Tail following is unit-aware: a raw window end inside the final render unit still counts as the tail, so a new user record joins the window instead of leaving a stale chat behind the newer indicator.
 - `loading-indicators.js` owns reusable DOM factories for shared loading visuals.
 - `scroller.js` owns bottom-following snapshots and cancellation of pending scroll effects.
 - Root response bodies grow with the chat viewport and must not create an inner `Scroller`; the message batch owns chat-level following. Other standalone message bodies retain their existing scrolling behavior.
