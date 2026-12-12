@@ -17,7 +17,7 @@
 
 - Folder view is enabled by default; config is instance-wide with a flat-view fallback. Register the optional view through the sidebar row-list extension contract, without replacing stores or moving row DOM.
 - Default sorting is creation time, newest first, in both views; message activity must not reorder chats unless recent-activity sorting is explicitly selected.
-- Reordering folders, chats, or tasks by drag and drop automatically selects and saves manual sorting.
+- Reordering folders saves the project order and preserves the selected thread sort. Reordering chats or tasks by drag and drop selects and saves manual sorting.
 - Neighboring folder/thread/task drops select the insertion edge that swaps their order; longer moves use the hovered row's midpoint for before/after placement.
 - Drag hover reuses the rendered sections and rows; do not regroup chat families on each pointer event or republish an unchanged drop target.
 - A grouping pass shares one root list and parent/child index across pins and folders. Filter passes share a child index across families; direct family lookups build a fresh index, preserving current nesting without a persistent cache.
