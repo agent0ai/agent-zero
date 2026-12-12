@@ -23,7 +23,7 @@
 - `_convert_v080_chats()`
 - `load_json_chats(jsons: list[str])`: Load contexts from JSON strings
 - `export_json_chat(context: AgentContext)`: Export context as JSON string
-- `remove_chat(ctxid)`: Remove a chat or task context
+- `remove_chat(ctxid)`: Remove a chat or task context together with its subordinate chats
 - `remove_msg_files(ctxid)`: Remove all message files for a chat or task context
 - `mark_chat_saved(context: AgentContext) -> None`
 - `saved_chat_ids() -> set[str]`
@@ -51,6 +51,7 @@
 - Contexts are marked with private `SAVED_CHAT_CONTEXT_DATA_KEY` only after a successful save or load from disk so snapshot code can detect deleted chat files without hiding fresh unsaved chats.
 - `chat_file_exists(ctxid)` reads the current `chat.json` path so snapshot pruning can confirm a missing file after taking an earlier directory listing.
 - Chat and message-file removal reject empty or whitespace-only context IDs before provider or filesystem deletion begins.
+- `remove_chat` first unregisters and removes every live context whose `parent_context_id` output data names the removed chat, recursively, so callers delete a chat tree with one call.
 
 ## Key Concepts
 
@@ -69,6 +70,7 @@
 - Related tests observed by source search:
   - `tests/test_api_chat_lifetime.py`
   - `tests/test_browser_agent_regressions.py`
+  - `tests/test_persist_chat_deletion_guards.py`
   - `tests/test_persist_chat_log_ids.py`
   - `tests/test_snapshot_parity.py`
   - `tests/test_subagent_profiles.py`

@@ -211,7 +211,7 @@ async def run_subordinate(
         subordinate.history.new_topic()
         return result
     finally:
-        if subordinate.context is not parent.context:
+        if subordinate.context is not parent.context and _is_live_context(subordinate.context):
             persist_chat.save_tmp_chat(subordinate.context)
 
 
