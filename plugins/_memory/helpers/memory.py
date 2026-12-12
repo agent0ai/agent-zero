@@ -108,7 +108,7 @@ class Memory:
         PrintStyle.standard("Initializing VectorDB...")
 
         if log_item:
-            log_item.stream(progress="\nInitializing VectorDB")
+            log_item.stream(progress="Initializing VectorDB")
 
         model = models.get_embedding_model(model_config.provider, model_config.name, **model_config.build_kwargs())
         identity = [model_config.provider, model_config.name]
