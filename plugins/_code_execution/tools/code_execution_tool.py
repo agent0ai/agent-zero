@@ -421,10 +421,14 @@ class CodeExecution(Tool):
                     heading = self.get_heading_from_output(response, done=True)
                     self.log.update(content=prefix + response, heading=heading)
                     return response
-            elif partial_output:
-                # Check for shell prompt at the end of output
+            elif got_output:
+                # Check for a shell prompt at the end of the accumulated buffer.
+                # This must not depend on this iteration producing new bytes: a poll
+                # that reads no fresh output can still be sitting on an already-printed
+                # prompt, and gating on ``partial_output`` would make completion
+                # undetectable until the timeout fires (the "stuck terminal" hang).
                 last_lines = (
-                    truncated_output.splitlines()[-3:] if truncated_output else []
+                    self.fix_full_output(full_output).splitlines()[-3:] if full_output else []
                 )
                 last_lines.reverse()
                 for idx, line in enumerate(last_lines):
