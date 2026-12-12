@@ -43,11 +43,11 @@ def test_index_discovery_example_handles_nulls_and_bounds_output(capsys):
     entries.update({f"search_{i}": {"tags": None} for i in range(25)})
     calls = []
 
-    def api(path, payload):
+    def local(path, payload):
         calls.append((path, payload))
         return {"success": True, "index": {"plugins": entries}, "installed_plugins": ["source_search"]}
 
-    namespace = {"api": api}
+    namespace = {"local": local}
     for block in blocks:
         exec(compile(block, "discovery.md", "exec"), namespace)
     assert calls == [("plugins/_plugin_installer/plugin_install", {"action": "fetch_index"})]

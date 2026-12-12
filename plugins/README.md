@@ -29,7 +29,20 @@ Plugins are automatically discovered based on the presence of a `plugin.yaml` fi
 
 Backend extension layouts:
 - `extensions/python/<point>/` for named lifecycle hooks
-- `extensions/python/_functions/<module>/<qualname>/<start|end>/` for implicit `@extensible` hooks
+- `extensions/python/_functions/<module>/<qualname>/<start|end|wrap>/` for implicit `@extensible` hooks
+
+Existing `start` and `end` extensions keep their mutable `data` dictionary. An optional `wrap` extension surrounds both hooks and the function. The first file in discovery order runs outermost. For an async target, a wrapper can hold a resource throughout the call and release it on cancellation.
+
+```python
+from helpers.extension import Call, Extension
+
+class LimitConcurrency(Extension):
+    async def execute(self, call: Call, proceed):
+        async with self.agent.get_data("my_plugin_semaphore"):
+            return await proceed()
+```
+
+This example assumes the plugin has initialized its semaphore. Use `def execute` and `return proceed()` for a synchronous target. Each invocation of `proceed()` repeats the enclosed hooks and function, so only retry operations that are safe to repeat. See [the function hook contract](../helpers/extension.py.dox.md).
 
 Do not use the retired flattened `extensions/python/<module>_<qualname>_<start|end>/` form.
 

@@ -1,4 +1,7 @@
+import codecs
 import asyncio, os, sys, platform, errno, signal
+
+from helpers.strings import bounded_terminal_output
 
 _IS_WIN = platform.system() == "Windows"
 if _IS_WIN:
@@ -24,8 +27,11 @@ _reconfigure_stream_errors(sys.stdout)
 
 
 class TTYSession:
-    def __init__(self, cmd, *, cwd=None, env=None, encoding="utf-8", echo=False):
-        self.cmd = cmd if isinstance(cmd, str) else " ".join(cmd)
+    def __init__(self, cmd, *, cwd=None, env=None, encoding="utf-8", echo=False, launcher=False):
+        if launcher and not isinstance(cmd, (list, tuple)):
+            raise TypeError("Sandbox launcher requires an argument list")
+        self.launcher = launcher
+        self.cmd = cmd if launcher or isinstance(cmd, str) else " ".join(cmd)
         self.cwd = cwd
         self.env = env or os.environ.copy()
         self.encoding = encoding
@@ -45,7 +51,7 @@ class TTYSession:
 
     # ── user-facing coroutines ────────────────────────────────────────
     async def start(self):
-        self._buf = asyncio.Queue()
+        self._buf = asyncio.Queue(maxsize=256)
         if _IS_WIN:
             self._proc = await _spawn_winpty(
                 self.cmd, self.cwd, self.env, self.echo
@@ -201,9 +207,15 @@ class TTYSession:
             # Already closed or never started – nothing to do
             return
 
+        if self._pump_task and not self._pump_task.done():
+            loop = self._pump_task.get_loop()
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(self._pump_task.cancel)
+
         # Only attempt to kill if the process is still running
         if getattr(self._proc, "returncode", None) is None:
-            self._signal_process(force=True)
+            # The sandbox launcher needs TERM to stop the guest in its own session.
+            self._signal_process(force=not self.launcher)
         self._release_pty_master()
 
     async def read(self, timeout=None):
@@ -216,18 +228,18 @@ class TTYSession:
     # backward-compat alias:
     readline = read
 
-    async def read_full_until_idle(self, idle_timeout, total_timeout):
+    async def read_full_until_idle(self, idle_timeout, total_timeout, *, first_timeout=None):
         # Collect child output using iter_until_idle to avoid duplicate logic
         return "".join(
             [
                 chunk
                 async for chunk in self.read_chunks_until_idle(
-                    idle_timeout, total_timeout
+                    idle_timeout, total_timeout, first_timeout=first_timeout
                 )
             ]
         )
 
-    async def read_chunks_until_idle(self, idle_timeout, total_timeout):
+    async def read_chunks_until_idle(self, idle_timeout, total_timeout, *, first_timeout=None):
         # Yield each chunk as soon as it arrives until idle or total timeout
         import time
 
@@ -235,7 +247,8 @@ class TTYSession:
         while True:
             if time.monotonic() - start > total_timeout:
                 break
-            chunk = await self.read(timeout=idle_timeout)
+            chunk = await self.read(timeout=first_timeout or idle_timeout)
+            first_timeout = None
             if chunk is None:
                 break
             yield chunk
@@ -245,11 +258,18 @@ class TTYSession:
         if self._proc is None:
             raise RuntimeError("TTYSpawn is not started")
         reader = self._proc.stdout
+        decode = codecs.getincrementaldecoder(self.encoding)("replace").decode
         while True:
-            chunk = await reader.read(4096)  # grab whatever is ready # type: ignore
+            chunk = await reader.read(4096)
+            text = decode(chunk, final=not chunk)
+            if text:
+                # A session may keep printing after the tool handed control back.
+                if self._buf.full():
+                    pending = "".join(self._buf.get_nowait() for _ in range(self._buf.qsize()))
+                    text = bounded_terminal_output(pending + text)
+                self._buf.put_nowait(text)
             if not chunk:
                 break
-            self._buf.put_nowait(chunk.decode(self.encoding, "replace"))
 
 
 # ──────────────────────────── POSIX IMPLEMENTATION ────────────────────
@@ -268,17 +288,18 @@ async def _spawn_posix_pty(cmd, cwd, env, echo):
         attrs[3] &= ~termios.ECHO  # lflag
         termios.tcsetattr(slave, termios.TCSANOW, attrs)
 
-    proc = await asyncio.create_subprocess_shell(
-        cmd,
-        stdin=slave,
-        stdout=slave,
-        stderr=slave,
-        cwd=cwd,
-        env=env,
-        close_fds=True,
-        start_new_session=True,
-    )
-    os.close(slave)
+    try:
+        options = dict(stdin=slave, stdout=slave, stderr=slave, cwd=cwd,
+                       env=env, close_fds=True, start_new_session=True)
+        if isinstance(cmd, str):
+            proc = await asyncio.create_subprocess_shell(cmd, **options)
+        else:
+            proc = await asyncio.create_subprocess_exec(*cmd, **options)
+    except BaseException:
+        os.close(master)
+        raise
+    finally:
+        os.close(slave)
 
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader()
@@ -467,13 +488,13 @@ if __name__ == "__main__":
             if user == "":
                 # Just read output, do not send empty line
                 async for chunk in term.read_chunks_until_idle(
-                    idle_timeout, total_timeout
+                    idle_timeout, total_timeout, first_timeout=first_timeout
                 ):
                     print(chunk, end="", flush=True)
             else:
                 await term.sendline(user)
                 async for chunk in term.read_chunks_until_idle(
-                    idle_timeout, total_timeout
+                    idle_timeout, total_timeout, first_timeout=first_timeout
                 ):
                     print(chunk, end="", flush=True)
 

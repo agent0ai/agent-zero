@@ -3,17 +3,17 @@
 ## Purpose
 
 - Own implicit `@extensible` backend hook implementations.
-- Preserve nested module, class/function, method, and `start`/`end` extension layout.
+- Preserve nested module, class/function, method, and `start`/`end`/`wrap` extension layout.
 
 ## Ownership
 
 - Each nested path mirrors a Python module and qualname segment.
-- Leaf `start/` and `end/` directories own ordered extension files for that extensible function point.
+- Leaf `start/`, `end/` and optional `wrap/` directories own ordered extension files for that extensible function point.
 
 ## Local Contracts
 
 - Do not flatten nested qualname paths into retired legacy folder names.
-- Extension functions must match the implicit hook's supplied arguments.
+- Start and end hooks receive `data`. Wrappers receive `call` and `proceed` as documented in `helpers/extension.py.dox.md`.
 - Preserve ordering prefixes where exception handling, watchdog registration, or cleanup depends on them.
 - Hooks that mirror persisted AI responses into UI logs must reuse existing stream log items and avoid duplicating live response-tool logs. Free text, native-call commentary, recovered reasoning and thoughts/headline-only JSON remain generation steps. `LogPlainResponses` displays unstructured Responses text as thoughts without creating a response bubble or closing a process group.
 - The `AgentContext.run_task/end` hook attaches integration callbacks to the returned `DeferredTask`; keep terminal side effects out of `agent.py`.

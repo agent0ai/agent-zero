@@ -23,7 +23,9 @@
 - Record the resolved destination and session in code execution logs for step details, including omitted session defaults. Connected-host output is written to the step's log content and heading while the host streams it, then replaced by the final result; both also pass through `set_progress`, so `tool_output_update` extensions see host output as they see local output. A `title` log value, set by a backend extension that knows what the code does, replaces the raw code in the step title.
 - Execution runtimes (`terminal`, `python`, `nodejs`) require a string `code` argument. Reject missing or non-string code with `RepairableException` before configuring or resetting shells; output polling and reset do not require code. Verify with `tests/test_code_execution_arguments.py`.
 - A direct parallel code job retains its worker and loop-bound shell until the command ends or is cancelled. Output timeouts publish model-facing progress to the registered job and continue polling; callers use parallel job IDs. Close parallel shells explicitly on that worker loop on completion or cancellation, including partially connected shells. Top-level sessions retain their ordinary timeout/output/reset behavior.
-- Execute multi-line terminal input as one current-shell compound so intermediate prompts cannot mark queued work complete; preserve `cd`, exports, and other shell state.
+- Tool-managed local and guest Bash sessions use a random prompt marker carrying the previous exit status. Parse it before cleaning, across reads and output polls. Only legacy sessions and PowerShell use prompt patterns. Keep dialog detection and raw keyboard input separate.
+- Run commands through one quoted Bash evaluation in the persistent destination shell. Encode long or multiline input in short continued lines. Preserve state, exit status, and strict-mode shell exit. Ctrl+C interrupts the running command without submitting a second line.
+- Decode incrementally through EOF. Bound unread PTY backlog and retained output, preserving the head and tail. Use monotonic deadlines and wait on the first output chunk before draining bursts.
 - Treat shell exit as command completion even when no final prompt appears. Recreate a terminated session before its next command.
 - Terminal reset/close must not hang on foreground commands or shells that ignore SIGTERM.
 - Every PTY starts at a fixed 80x25, matching winpty; a 0x0 size makes spinner CLIs loop forever.
@@ -44,6 +46,7 @@
 
 ## Verification
 
+- In a disposable v3 image, run `A0_PROOT_INTEGRATION=1 /usr/local/bin/python -m pytest tests/test_code_execution_bash.py tests/test_tty_session_io.py` for managed local and PRoot sessions.
 - Smoke-test terminal, Python, Node.js, output polling, and reset paths after tool changes.
 - Run `pytest tests/test_webui_plugin_process_types.py -q` for compact execution previews, full stored command copying, and streamed action updates.
 

@@ -29,7 +29,7 @@ def installed(monkeypatch):
 @pytest.mark.parametrize("package,old_version", [
     ("litellm", "1.88.1"), ("openai", "2.41.1"),
     ("aiohttp", "3.14.0"), ("filelock", None), ("onnxruntime", "1.23.2"),
-    ("faiss-cpu", "1.11.0"), ("numpy", "2.0.0"),
+    ("faiss-cpu", "1.11.0"), ("numpy", "2.0.0"), ("fasta2a", "0.5.0"),
 ])
 def test_self_update_installs_requirements_and_restarts_once(monkeypatch, installed, package, old_version):
     target = installed.copy()

@@ -21,6 +21,7 @@
 - Keep tests deterministic and isolated from existing chats, uploads, downloads, plugin state, and settings.
 - Prefer exercising public helper/API contracts over fragile implementation details when practical.
 - Security regression tests should assert the protected behavior directly.
+- Check secret masking and round trips against the installed dotenv parser. Supported versions differ on whether a spaced leading hash starts a comment.
 - `test_telegram_config_scope.py` covers scoped bot ownership, token conflicts, current access rules, activation, connection revocation, outbound delivery, and session isolation using temporary plugin configuration.
 - Launcher gateway tests must cover feature negotiation, authenticated and
   CSRF-protected control, acknowledgement timeout, identity lifecycle,
@@ -36,6 +37,8 @@
 - Multiprocess contention tests wait for child readiness before measuring lock behavior; cold imports must not consume the contention deadline. Always release and join children on assertion failure.
 
 ## Verification
+
+- `test_extension_wrap.py` covers optional wrappers, cancellation and legacy function hooks. `test_code_execution_bash.py` exercises real local Bash and adds a temporary sandbox with `A0_PROOT_INTEGRATION=1` in disposable Docker. `test_remote_input_policy.py` covers connector permissions, streams and optional status.
 
 - File destination changes need the tool, connector permission, and text freshness checks in `test_destination_files.py` and the real guest path and read-only mount check in `test_proot_runtime.py`.
 - Install root `requirements.txt` for application dependencies and suite tooling; plugin sandboxes still install their own runtime requirements. `test_browser_cdp.py` and `test_browser_cdp_actions.py` exercise the guest transport and captured form controls in a disposable profile. Set `CHROMIUM_BINARY` to the installed full executable when it is outside PATH. `test_browser_dom_security.py` uses the same native pipe and a loopback fixture for both origins. Keep Chromium site isolation enabled when checking page and isolated worlds.

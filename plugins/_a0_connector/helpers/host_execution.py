@@ -5,6 +5,7 @@ import asyncio
 import uuid
 from typing import Any
 
+from helpers.strings import bounded_terminal_output
 from helpers.tool import Response, coerce_bool
 from helpers.ws_manager import (
     ConnectionNotFoundError,
@@ -169,7 +170,7 @@ class HostExecution:
 
         async def on_output(output: str, append: bool) -> None:
             nonlocal streamed
-            streamed = streamed + output if append else output
+            streamed = bounded_terminal_output(streamed + output if append else output)
             await self._on_output(streamed)
 
         loop = asyncio.get_running_loop()
@@ -254,6 +255,10 @@ class HostExecution:
             parts.append(message)
         if output:
             parts.append(output)
+
+        exit_code = data.get("exit_code")
+        if not running and type(exit_code) is int and exit_code:
+            parts.append(f"[SYSTEM: Command exited with code {exit_code}.]")
 
         if not parts:
             state = "running" if running else "completed"

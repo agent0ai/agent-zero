@@ -197,9 +197,14 @@ def test_secret_comments_follow_dotenv_parsing(tmp_path, content, comment):
     manager = secrets.SecretsManager(str(path))
     original = manager.parse_env_content(content)
 
-    assert manager.get_secrets_for_prompt() == "§§secret(TOKEN)" + comment
     masked = manager.get_masked_secrets()
-    assert masked == 'TOKEN="***"' + comment
+    # Supported dotenv versions differ on whitespace before a leading hash.
+    if content == "TOKEN= #synthetic-tail" and original["TOKEN"] == "":
+        assert manager.get_secrets_for_prompt() == ""
+        assert masked == 'TOKEN="" #synthetic-tail'
+    else:
+        assert manager.get_secrets_for_prompt() == "§§secret(TOKEN)" + comment
+        assert masked == 'TOKEN="***"' + comment
     manager.save_secrets_with_merge(masked)
     assert manager.parse_env_content(path.read_text()) == original
 

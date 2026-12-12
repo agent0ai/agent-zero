@@ -253,3 +253,13 @@ async def test_host_execution_streams_output_from_the_executing_host_only(remote
     ).execute()
 
     assert seen == ["collec", "collecting", "redrawn"] and response.message == "done"
+
+
+def test_host_exit_code_is_optional_and_only_applies_to_finished_commands(remote_input):
+    tool = host_execution.HostExecution(remote_input.agent, {})
+
+    def result(**fields):
+        return tool._extract_result({"ok": True, "result": {"output": "log", **fields}}, "terminal", 0)
+
+    assert result() == result(exit_code=0) == result(running=True, exit_code=1) == "log"
+    assert result(exit_code=2) == "log\n\n[SYSTEM: Command exited with code 2.]"

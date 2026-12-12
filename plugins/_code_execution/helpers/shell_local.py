@@ -1,12 +1,11 @@
+import asyncio
 import os
-import platform
-import select
-import subprocess
-import time
-import sys
+import re
+import secrets
+import shlex
 from typing import Optional, Tuple
 from helpers import runtime
-from helpers.strings import clean_string
+from helpers.strings import bounded_terminal_output, clean_string
 from plugins._code_execution.helpers import tty_session
 
 
@@ -25,11 +24,29 @@ def disable_pagers_in_env(env: dict | None = None) -> dict:
     return env
 
 
+def bash_script(command: str) -> str:
+    """Parse as a single Bash input, including malformed scripts and long lines."""
+    raw = command.encode()
+    if b"\0" in raw:
+        raise ValueError("Shell commands cannot contain NUL bytes")
+    if len(raw) < 900 and command.isprintable():
+        return "builtin eval -- " + shlex.quote(command)
+    # Quoted bytes keep control characters out of the PTY and stay below MAX_CANON.
+    chunks = (raw[i:i+768] for i in range(0, len(raw), 768))
+    words = ("$'\\x" + part.hex(" ").replace(" ", "\\x") + "'" for part in chunks)
+    return "builtin eval -- " + "\\\n".join(words)
+
+
 class LocalInteractiveSession:
     def __init__(self, cwd: str|None = None):
         self.session: tty_session.TTYSession|None = None
         self.full_output = ''
         self.cwd = cwd
+        self._clean_output = ""
+        self.managed = False
+        self.marker = None
+        self.status = None
+        self._pending = ""
 
     def __del__(self):
         try:
@@ -48,13 +65,34 @@ class LocalInteractiveSession:
             pass
 
     async def connect(self):
+        executable = runtime.get_terminal_executable()
+        bash = self.managed and os.path.basename(executable) == "bash"
+        # Replace /bin/sh so its signal status cannot hide Bash's eventual exit code.
         self.session = tty_session.TTYSession(
-            runtime.get_terminal_executable(),
+            "exec " + shlex.quote(executable) if bash else executable,
             cwd=self.cwd,
             env=disable_pagers_in_env(),
         )
         await self.session.start()
-        await self.session.read_full_until_idle(idle_timeout=1, total_timeout=1)
+        if bash:
+            await self._start_bash()
+        else:
+            await self.session.read_full_until_idle(idle_timeout=1, total_timeout=1)
+
+    async def _start_bash(self):
+        # PROMPT_COMMAND survives changes to PS1 (e.g. activating a virtualenv).
+        token = secrets.token_hex(16)
+        self.marker = re.compile(r"\x1e" + token + r":(\d+)\x1f")
+        await self.session.sendline(
+            "set +o history; set +o emacs; set +o vi; PS2=; unset PROMPT_COMMAND; "
+            f"""PROMPT_COMMAND='builtin printf "\\036{token}:%d\\037" "$?"; PS1='"""
+        )
+        output = ""
+        async with asyncio.timeout(30):
+            while not self.marker.search(output):
+                if self.is_terminated():
+                    raise RuntimeError("Bash exited during startup")
+                output = (output + (await self.session.read(timeout=0.1) or ""))[-4096:]
 
     async def close(self):
         if self.session:
@@ -71,8 +109,13 @@ class LocalInteractiveSession:
     async def send_command(self, command: str):
         if not self.session:
             raise Exception("Shell not connected")
-        self.full_output = ""
-        await self.session.sendline(command)
+        self.full_output = self._clean_output = ""
+        self.status = None
+        if self.marker and command == "\x03":
+            # An extra newline would submit a second command after the interrupt.
+            await self.session.send(command)
+        else:
+            await self.session.sendline(command)
 
     def is_terminated(self) -> bool:
         return self.session is None or self.session.is_terminated()
@@ -87,16 +130,22 @@ class LocalInteractiveSession:
             raise Exception("Shell not connected")
 
         if reset_full_output:
-            self.full_output = ""
+            self.full_output = self._clean_output = ""
 
-        # get output from terminal
-        partial_output = await self.session.read_full_until_idle(idle_timeout=0.01, total_timeout=timeout)
-        self.full_output += partial_output
-
-        # clean output
-        partial_output = clean_string(partial_output)
-        clean_full_output = clean_string(self.full_output)
-
-        if not partial_output:
-            return clean_full_output, None
-        return clean_full_output, partial_output
+        partial = await self.session.read_full_until_idle(
+            idle_timeout=0.01, total_timeout=timeout, first_timeout=min(timeout, 0.1)
+        )
+        if self.marker:
+            partial = self._pending + partial
+            self._pending = ""
+            if match := self.marker.search(partial):
+                self.status = int(match[1])
+                partial = self.marker.sub("", partial)
+            # The marker can span reads, even across a timeout and an output poll.
+            pos = partial.rfind("\x1e")
+            if pos >= 0 and len(partial) - pos < 38:
+                self._pending, partial = partial[pos:], partial[:pos]
+        if partial:
+            self.full_output = bounded_terminal_output(self.full_output + partial)
+            self._clean_output = clean_string(self.full_output)
+        return self._clean_output, clean_string(partial) or None

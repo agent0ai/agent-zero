@@ -705,7 +705,7 @@ async def test_recovered_call_still_obeys_execution_time_tool_policy(monkeypatch
     agent = object.__new__(Agent)
     agent.data = {"responses_tool_name_map": {"x": "x"}}
     agent.config = SimpleNamespace(profile="restricted")
-    agent.context = SimpleNamespace(log=SimpleNamespace(log=lambda **kwargs: None))
+    agent.context = SimpleNamespace(get_data=lambda key: None, log=SimpleNamespace(log=lambda **kwargs: None))
     agent.loop_data = LoopData()
     agent.get_tool = lambda **kwargs: BlockedTool()
     agent.handle_intervention = no_op

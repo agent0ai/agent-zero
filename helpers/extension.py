@@ -1,9 +1,10 @@
 from abc import abstractmethod
-from typing import Any, Awaitable, Type, cast
+from typing import Any, Awaitable, Callable, Type, TypedDict, TYPE_CHECKING, cast
 from helpers import modules, files
 from helpers import cache
-from typing import TYPE_CHECKING
-from functools import wraps
+from functools import partial, wraps
+from dataclasses import dataclass, field
+import asyncio
 import inspect
 import os
 
@@ -53,55 +54,39 @@ def _log_extension_call(name: str):
             print(f"{str(count):<6} {key}")
 
 
-# decorator to enable implicit extension points in existing functions
+class CallData(TypedDict):
+    args: tuple
+    kwargs: dict
+    result: Any
+    exception: BaseException | None
+
+
+@dataclass
+class Call:
+    """Optional wrapper context. Legacy hooks receive the same plain data dict."""
+
+    func: Callable
+    data: CallData
+    extras: dict[str, Any] = field(default_factory=dict)
+
+
 def extensible(func):
-    """Make a function emit two implicit extension points around its execution.
+    """Run scoped _functions/<module>/<qualname>/{wrap,start,end} hooks.
 
-    The decorator derives two extension point folder paths from the wrapped
-    function:
-
-    - ``_functions/<module path>/<qualname path>/start``
-    - ``_functions/<module path>/<qualname path>/end``
-
-    Module path segments come from ``func.__module__`` split by ``.``.
-    Qualname path segments come from the full nested ``func.__qualname__`` split
-    by ``.``, excluding ``<locals>``.
-
-    Example:
-
-    - module ``helpers.something``
-    - qualname ``Outer.Inner.__init__``
-
-    becomes:
-
-    - ``_functions/helpers/something/Outer/Inner/__init__/start``
-    - ``_functions/helpers/something/Outer/Inner/__init__/end``
-
-    When the wrapped function is called, the decorator builds a mutable ``data``
-    payload and passes it to both extension points:
-
-    - ``data["args"]``: positional args (extensions may replace/mutate)
-    - ``data["kwargs"]``: keyword args (extensions may replace/mutate)
-    - ``data["result"]``: initialized to an internal sentinel; extensions may set
-      this to short-circuit the wrapped function
-    - ``data["exception"]``: initialized to an internal sentinel; extensions may
-      set this to a ``BaseException`` instance to force-raise
-
-    Sync functions call ``call_extensions_sync``. Async functions call
-    ``call_extensions_async``.
-
-    Behavior:
-
-    - ``start`` extensions run first and may mutate inputs or set
-      ``data["result"]`` / ``data["exception"]``.
-    - If ``data["result"]`` is still unset, the decorator calls the wrapped
-      function using the possibly modified ``data["args"]`` / ``data["kwargs"]``.
-    - ``end`` extensions run last and may rewrite ``data["result"]`` or replace /
-      clear ``data["exception"]``.
-
-    Finally, if ``data["exception"]`` contains an exception it is raised;
-    otherwise ``data["result"]`` is returned.
+    A wrap extension's execute(call, proceed) surrounds start, original and
+    end. Return proceed() (await it for async targets) or a replacement.
+    Each proceed starts a fresh attempt with the current arguments.
+    Start and end still receive only data, with mutable args, kwargs, result
+    and exception. Setting a start result skips the original, including None.
     """
+    module = [part for part in (getattr(func, "__module__", "") or "").split(".") if part]
+    name = [part for part in getattr(func, "__qualname__", "").split(".") if part and part != "<locals>"]
+    if not module or not name:
+        return func
+    base = os.path.join("_functions", *module, *name)
+    start_point = os.path.join(base, "start")
+    end_point = os.path.join(base, "end")
+    wrap_point = os.path.join(base, "wrap")
 
     def _get_agent(args, kwargs):
         from agent import Agent
@@ -116,31 +101,26 @@ def extensible(func):
 
         return None
 
-    def _prepare_inputs(args, kwargs):
-        module_name = getattr(func, "__module__", "")
-        qual_name = getattr(func, "__qualname__", "")
-        if not module_name or not qual_name:
-            return None
-
-        module_parts = [part for part in module_name.split(".") if part]
-        qual_parts = [part for part in qual_name.split(".") if part and part != "<locals>"]
-        if not module_parts or not qual_parts:
-            return None
-
-        base_path = os.path.join("_functions", *module_parts, *qual_parts)
-        start_point = os.path.join(base_path, "start")
-        end_point = os.path.join(base_path, "end")
-
+    def _dispatch(run, args, kwargs):
         agent = _get_agent(args, kwargs)
+        data: CallData = {"args": args, "kwargs": kwargs, "result": _UNSET, "exception": None}
+        # A partial Agent has no plugin scope yet. Leave its existing dispatch intact.
+        if agent is not None and not hasattr(agent, "config"):
+            return run(agent, data)
+        wrappers = _get_extension_classes(wrap_point, agent=agent)
+        if not wrappers:
+            return run(agent, data)
+        call = Call(func, data)
 
-        data = {
-            "args": args,
-            "kwargs": kwargs,
-            "result": _UNSET,
-            "exception": None,
-        }
+        def proceed():
+            data["result"], data["exception"] = _UNSET, None
+            return run(agent, data)
 
-        return start_point, end_point, agent, data
+        for cls in reversed(wrappers):
+            if run is _run_sync and inspect.iscoroutinefunction(cls.execute):
+                raise ValueError(f"Async wrapper {cls.__name__} on sync function")
+            proceed = partial(cls(agent=agent).execute, call=call, proceed=proceed)
+        return proceed()
 
     def _process_result(data):
         exc = data.get("exception")
@@ -150,68 +130,52 @@ def extensible(func):
         return data.get("result")
 
     def _call_original(data):
-        call_args = data.get("args")
-        call_kwargs = data.get("kwargs")
+        args = data.get("args")
+        kwargs = data.get("kwargs")
+        if not isinstance(args, tuple):
+            args = (args,)
+        if not isinstance(kwargs, dict):
+            kwargs = {}
+        return func(*args, **kwargs)
 
-        if not isinstance(call_args, tuple):
-            call_args = (call_args,)
-        if not isinstance(call_kwargs, dict):
-            call_kwargs = {}
-
-        try:
-            data["result"] = func(*call_args, **call_kwargs)
-        except Exception as e:
-            data["exception"] = e
-            return _UNSET
-
-    async def _run_async(*args, **kwargs):
-        prepared = _prepare_inputs(args, kwargs)
-        if prepared is None:
-            return await func(*args, **kwargs)
-
-        start_point, end_point, agent, data = prepared
-
-        # call pre-extensions
+    async def _run_async(agent, data):
         await call_extensions_async(start_point, agent=agent, data=data)
-
-        # call the original if pre-extensions don't return a result
-        if (result := _process_result(data)) is _UNSET:
-            _call_original(data)
+        if _process_result(data) is _UNSET:
             try:
-                data["result"] = await data["result"]
-            except Exception as e:
-                data["exception"] = e
-
-        # call post-extensions
+                data["result"] = await _call_original(data)
+            except asyncio.CancelledError as exc:
+                data["exception"] = exc
+                try:
+                    await call_extensions_async(end_point, agent=agent, data=data)
+                finally:
+                    raise exc
+            except Exception as exc:
+                data["exception"] = exc
         await call_extensions_async(end_point, agent=agent, data=data)
-
         result = _process_result(data)
         return None if result is _UNSET else result
 
-    def _run_sync(*args, **kwargs):
-        prepared = _prepare_inputs(args, kwargs)
-        if prepared is None:
-            return func(*args, **kwargs)
-
-        start_point, end_point, agent, data = prepared
-
-        # call pre-extensions
+    def _run_sync(agent, data):
         call_extensions_sync(start_point, agent=agent, data=data)
-
-        # call the original if pre-extensions don't return a result
-        if (result := _process_result(data)) is _UNSET:
-            _call_original(data)
-
-        # call post-extensions
+        if _process_result(data) is _UNSET:
+            try:
+                data["result"] = _call_original(data)
+            except Exception as exc:
+                data["exception"] = exc
         call_extensions_sync(end_point, agent=agent, data=data)
-
         result = _process_result(data)
         return None if result is _UNSET else result
 
     if inspect.iscoroutinefunction(func):
-        return wraps(func)(_run_async)
-
-    return wraps(func)(_run_sync)
+        @wraps(func)
+        async def wrapped(*args, **kwargs):
+            result = _dispatch(_run_async, args, kwargs)
+            return await result if inspect.isawaitable(result) else result
+    else:
+        @wraps(func)
+        def wrapped(*args, **kwargs):
+            return _dispatch(_run_sync, args, kwargs)
+    return wrapped
 
 
 class Extension:
@@ -221,7 +185,7 @@ class Extension:
         self.kwargs = kwargs
 
     @abstractmethod
-    def execute(self, **kwargs) -> None | Awaitable[None]:
+    def execute(self, **kwargs) -> Any:
         pass
 
 
@@ -326,12 +290,12 @@ def get_webui_extension_manifest(
 def _get_extension_classes(
     extension_point: str, agent: "Agent|None" = None, **kwargs
 ) -> list[Type[Extension]]:
-    from helpers import subagents
-
     cache_key = cache.determine_cache_key(agent, extension_point)
     cached = cache.get(_CLASSES_CACHE_AREA, cache_key)
     if cached is not None:
         return cached
+
+    from helpers import subagents
 
     # search for extension folders in all agent's paths
     paths = subagents.get_paths(agent, "extensions/python", extension_point)

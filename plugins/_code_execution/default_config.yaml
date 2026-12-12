@@ -11,7 +11,7 @@ output_max_exec_timeout: 600
 output_dialog_timeout: 5
 
 # Shell prompt detection patterns (one regex per line)
-# When matched, output is returned immediately without waiting for timeout
+# Fallback for shells and connectors without managed Bash completion markers
 prompt_patterns: |
   (\(venv\)).+[$#] ?$
   root@[^:]+:[^#]+# ?$

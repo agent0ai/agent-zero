@@ -8,6 +8,10 @@ def sanitize_string(s: str, encoding: str = "utf-8") -> str:
         s = str(s)
     return s.encode(encoding, 'replace').decode(encoding, 'replace')
 
+def bounded_terminal_output(text: str) -> str:
+    return truncate_text_by_ratio(text, 1_000_000, "\n[... output shortened ...]\n")
+
+
 def clean_string(input_string: str) -> str:
     """Clean interactive terminal output for display."""
     # Remove ANSI escape codes

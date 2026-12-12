@@ -17,7 +17,7 @@ from helpers.strings import truncate_text as truncate_text_string
 from helpers.messages import truncate_text as truncate_text_agent
 from helpers import plugins
 
-from plugins._code_execution.helpers.shell_local import LocalInteractiveSession
+from plugins._code_execution.helpers.shell_local import LocalInteractiveSession, bash_script
 from plugins._code_execution.helpers.destinations import (
     ExecutionDestination,
     resolve_code_execution_destination,
@@ -233,6 +233,7 @@ class CodeExecution(Tool):
                 cwd = await self.ensure_cwd()
                 shell = LocalInteractiveSession(cwd=cwd)
 
+            shell.managed = True
             shells[key] = ShellWrap(id=session, session=shell, running=False)
             try:
                 await shell.connect()
@@ -270,7 +271,8 @@ class CodeExecution(Tool):
     ):
         powershell = self._destination().kind == "local" and runtime.is_windows()
         prefix = ("PS>" if powershell else "bash>") + self.format_command_for_output(command) + "\n\n"
-        command = _group_multiline_command(command, powershell=powershell)
+        if powershell:
+            command = _group_multiline_command(command, powershell=True)
         return await self.terminal_session(cfg, session, command, reset, prefix)
 
     async def terminal_session(
@@ -294,8 +296,11 @@ class CodeExecution(Tool):
         for i in range(2):
             try:
                 wrapper = self._shell_wrap(session)
+                sent = command
+                if getattr(wrapper.session, "marker", None) and not self.allow_running:
+                    sent = bash_script(command)
                 wrapper.running = True
-                await wrapper.session.send_command(command)
+                await wrapper.session.send_command(sent)
 
                 locl = f" ({self._destination().id})"
 
@@ -333,7 +338,7 @@ class CodeExecution(Tool):
         between_output_timeout=15,
         dialog_timeout=5,
         max_exec_timeout=240,
-        sleep_time=0.5,
+        sleep_time=0.1,
         prefix="",
         timeouts: dict | None = None,
     ):
@@ -349,7 +354,7 @@ class CodeExecution(Tool):
         prompt_patterns = cfg["prompt_patterns"]
         dialog_patterns = cfg["dialog_patterns"]
 
-        start_time = time.time()
+        start_time = time.monotonic()
         last_output_time = start_time
         full_output = ""
         truncated_output = ""
@@ -360,10 +365,9 @@ class CodeExecution(Tool):
             self.log.update(content=prefix)
 
         while True:
-            await asyncio.sleep(sleep_time)
             try:
                 full_output, partial_output = await self._shell_wrap(session).session.read_output(
-                    timeout=1, reset_full_output=reset_full_output
+                    timeout=sleep_time or 0.01, reset_full_output=reset_full_output
                 )
             except Exception as e:
                 if _is_closed_pty_error(e):
@@ -378,7 +382,7 @@ class CodeExecution(Tool):
 
             await self.agent.handle_intervention()
 
-            now = time.time()
+            now = time.monotonic()
             if partial_output:
                 PrintStyle(font_color="#85C1E9").stream(partial_output)
                 truncated_output = self.fix_full_output(full_output)
@@ -405,7 +409,17 @@ class CodeExecution(Tool):
                 self.mark_session_idle(session)
                 return response
 
-            if partial_output:
+            if getattr(shell, "marker", None):
+                if shell.status is not None:
+                    self.mark_session_idle(session)
+                    response = self.fix_full_output(full_output)
+                    if shell.status:
+                        info = self.agent.read_prompt("fw.code.info.md", info=f"Command exited with code {shell.status}.")
+                        response = (response + "\n\n" + info).strip()
+                    heading = self.get_heading_from_output(response, done=True)
+                    self.log.update(content=prefix + response, heading=heading)
+                    return response
+            elif partial_output:
                 # Check for shell prompt at the end of output
                 last_lines = (
                     truncated_output.splitlines()[-3:] if truncated_output else []
@@ -523,7 +537,14 @@ class CodeExecution(Tool):
         await self.set_progress(truncated_output)
         heading = self.get_heading_from_output(truncated_output, 0)
 
-        if self.state.shells[key].session.is_terminated():
+        shell = self.state.shells[key].session
+        if getattr(shell, "marker", None):
+            prompt_patterns = []
+            if shell.status is not None:
+                self.mark_session_idle(session)
+                return None
+
+        if shell.is_terminated():
             self.mark_session_idle(session)
             return None
 
