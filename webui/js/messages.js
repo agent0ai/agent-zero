@@ -11,12 +11,7 @@ import {
 } from "/components/messages/action-buttons/simple-action-buttons.js";
 import { store as stepDetailStore } from "/components/modals/process-step-detail/step-detail-store.js";
 import { store as preferencesStore } from "/components/sidebar/bottom/preferences/preferences-store.js";
-import {
-  formatDateTime,
-  formatDuration,
-  getUserHour12,
-  getUserTimezone,
-} from "./time-utils.js";
+import { formatDateTime, formatDuration } from "./time-utils.js";
 import { Scroller, cancelPendingScroll } from "./scroller.js";
 import {
   MessageWindow,
@@ -3293,15 +3288,9 @@ function updateProcessGroupHeader(group) {
   const startTimestamp = group.getAttribute("data-start-timestamp");
   if (timeMetricEl && startTimestamp) {
     const date = new Date(parseFloat(startTimestamp) * 1000);
-    const hour12 = getUserHour12();
-    timeMetricEl.textContent = new Intl.DateTimeFormat(undefined, {
-      hour: hour12 ? "numeric" : "2-digit",
-      minute: "2-digit",
-      hour12,
-      timeZone: getUserTimezone(),
-    }).format(date);
+    const fullDateTime = formatDateTime(date.toISOString(), "short");
+    timeMetricEl.textContent = fullDateTime;
     if (timeMetricContainerEl) {
-      const fullDateTime = formatDateTime(date.toISOString(), "short");
       timeMetricContainerEl.title =
         timeMetricContainerEl.dataset.bsOriginalTitle = fullDateTime;
     }
