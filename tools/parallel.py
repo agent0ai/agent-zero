@@ -66,28 +66,13 @@ class ParallelTool(Tool):
             if action in {"await", "wait"}:
                 wait = True
 
-            if not wait:
-                if not started_jobs and not job_ids:
-                    return Response(
-                        message="Error: `wait: false` requires `tool_calls` to start new jobs.",
-                        break_loop=False,
-                    )
-                if not job_ids:
-                    return Response(
-                        message=parallel_tools.format_started_jobs(started_jobs),
-                        break_loop=False,
-                    )
-                results = await parallel_tools.await_parallel_jobs(
+            if not wait and started_job_ids:
+                # Quick jobs finish within the grace, so their results return with this call.
+                await parallel_tools.await_parallel_jobs(
                     self.agent,
-                    all_job_ids,
-                    timeout=timeout,
+                    started_job_ids,
+                    timeout=parallel_tools.QUICK_RESULT_GRACE_SECONDS,
                     collect=False,
-                    wait=False,
-                )
-                self._collect_job_ids = [result["job_id"] for result in results]
-                return Response(
-                    message=parallel_tools.format_parallel_results(results),
-                    break_loop=False,
                 )
 
             results = await parallel_tools.await_parallel_jobs(
@@ -95,7 +80,7 @@ class ParallelTool(Tool):
                 all_job_ids,
                 timeout=timeout,
                 collect=False,
-                wait=True,
+                wait=wait,
             )
             self._collect_job_ids = [result["job_id"] for result in results]
             return Response(

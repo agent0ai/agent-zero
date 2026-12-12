@@ -53,6 +53,7 @@
 - The parent context stores in-flight jobs under a private data key; collected terminal jobs are removed from that registry.
 - `wait=True` starts jobs and awaits them before returning until all requested jobs finish or the wait timeout is reached; the timeout stops waiting but does not cancel running jobs.
 - `collect` returns already-finished job results without waiting; `await` waits for requested job IDs.
+- `QUICK_RESULT_GRACE_SECONDS` is how long a `wait=false` start lingers so quick jobs return inline instead of costing a second call.
 - Canceled jobs should be marked terminal and should stop their background `DeferredTask` when cancellation is possible. Direct-worker finally owns context cleanup on its event loop; collection/cancellation must not race it with a second context reset.
 - `queue_parallel_parent_history(...)` accepts messages only from registered direct tool workers. `collect_parallel_jobs(...)` optionally promotes those messages while collecting terminal jobs; arbitrary worker history is never copied.
 

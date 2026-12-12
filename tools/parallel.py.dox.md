@@ -26,6 +26,7 @@
 - `response` is excluded because a wrapped response cannot end the parent message loop; final responses must be top-level calls.
 - `skills_tool` load and callables from skills not yet loaded are excluded because a worker cannot change the parent chat's loaded skills.
 - `action="start"` starts calls and optionally waits according to `wait`.
+- `wait=false` gives newly started jobs `QUICK_RESULT_GRACE_SECONDS` to finish, then returns the same result payload as an await: finished jobs carry their results and are collected, the rest are listed as running without a wait-timeout flag.
 - `action="await"` waits for requested job IDs until completion or `timeout`; timeout returns running job handles without canceling them.
 - `action="collect"` returns completed job results without waiting.
 - `action="cancel"` requests cancellation for requested job IDs.

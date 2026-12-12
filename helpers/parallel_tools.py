@@ -33,6 +33,7 @@ CHILD_PARALLEL_TOOL_NAME_KEY = "parallel_tool_name"
 
 DEFAULT_MAX_CALLS = 8
 DEFAULT_TIMEOUT_SECONDS = 300
+QUICK_RESULT_GRACE_SECONDS = 3
 POLL_INTERVAL_SECONDS = 0.5
 DISALLOWED_PARALLEL_TOOLS = {"document_query", "response", "goal", "input", "input_remote"}
 
@@ -408,15 +409,6 @@ async def build_parallel_jobs_extras(agent: "Agent") -> str:
             )
     lines.append("call the `parallel` tool with `job_ids` to await/collect results or `action: \"cancel\"` to cancel.")
     return "\n".join(lines)
-
-
-def format_started_jobs(jobs: list[ParallelJob]) -> str:
-    payload = {
-        "status": "started",
-        "jobs": [_job_snapshot(job, include_result=False) for job in jobs],
-        "instruction": "Use the parallel tool with job_ids to await or cancel these background jobs.",
-    }
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 def format_parallel_results(results: list[dict[str, Any]]) -> str:

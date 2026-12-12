@@ -15,6 +15,7 @@ Rules:
 - Local code jobs keep their own terminal alive until the command finishes or the job is cancelled. Use `wait: false` for long-running servers; await or cancel them with `job_ids`, including after an output timeout.
 - Terminal session numbers are isolated per job. Do not send `input`, `runtime: output`, or `runtime: reset` as a new parallel call; use sequential terminal calls for persistent interactive sessions.
 - use `wait: false` only when you will collect results later with `job_ids`
+- `wait: false` still returns the results of jobs that finish within a few seconds; await only the jobs it lists as still running
 - if extras list running or ready parallel jobs, collect them before final synthesis
 - `timeout` only limits how long this call waits; running jobs continue and can be awaited again by `job_ids`
 

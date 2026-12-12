@@ -327,6 +327,55 @@ async def test_parallel_collect_returns_running_jobs_without_waiting_or_cancelin
 
 
 @pytest.mark.asyncio
+async def test_parallel_background_start_returns_quick_results_inline(monkeypatch) -> None:
+    from tools.parallel import ParallelTool
+
+    agent = _FakeAgent()
+    quick, slow = (
+        parallel_tools.ParallelJob(
+            id=job_id,
+            parent_context_id="ctx",
+            index=index,
+            tool_name="code_execution_tool",
+            tool_args={},
+            kind="tool",
+            state="running",
+            deferred_task=_FakeDeferredTask(alive=True),  # type: ignore[arg-type]
+        )
+        for index, job_id in enumerate(("quick", "slow"))
+    )
+
+    async def start(_agent, _calls):
+        agent.context.set_data(parallel_tools.PARALLEL_JOBS_KEY, {quick.id: quick, slow.id: slow})
+        return [quick, slow]
+
+    async def finish_quick(_seconds):
+        parallel_tools._finish_job(quick, "success", result="diff")
+
+    monkeypatch.setattr(parallel_tools, "start_parallel_jobs", start)
+    monkeypatch.setattr(parallel_tools.asyncio, "sleep", finish_quick)
+    monkeypatch.setattr(parallel_tools, "QUICK_RESULT_GRACE_SECONDS", 0.05)
+    tool = ParallelTool(
+        agent,  # type: ignore[arg-type]
+        "parallel",
+        None,
+        {"tool_calls": [{"tool_name": "code_execution_tool", "tool_args": {}}], "wait": False},
+        "",
+        None,
+    )
+
+    payload = json.loads((await tool.execute(**tool.args)).message)
+
+    assert payload["status"] == "running"
+    assert "wait_timeout" not in payload
+    assert [(job["state"], job.get("result")) for job in payload["jobs"]] == [
+        ("success", "diff"),
+        ("running", None),
+    ]
+    assert slow.deferred_task.killed == 0
+
+
+@pytest.mark.asyncio
 async def test_parallel_cancel_still_stops_and_removes_running_jobs() -> None:
     agent = _FakeAgent()
     task = _FakeDeferredTask(alive=True)
