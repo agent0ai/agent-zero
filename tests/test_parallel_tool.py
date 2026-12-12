@@ -1011,11 +1011,11 @@ async def test_parallel_code_execution_child_uses_code_exe_log_type(monkeypatch)
 
         def get_log_object(self):
             runtime = self.args.get("runtime", "unknown")
-            session = self.args.get("session", None)
-            session_text = f"[{session}] " if session or session == 0 else ""
+            destination = self.args.get("destination", "default")
+            session = self.args.get("session", 0)
             return self.agent.context.log.log(
                 type="code_exe",
-                heading=f"icon://terminal {session_text}code_execution_tool - {runtime}",
+                heading=f"icon://terminal [{destination}/{session}] code_execution_tool - {runtime}",
                 content="",
                 kvps=self.args,
             )
@@ -1045,7 +1045,7 @@ async def test_parallel_code_execution_child_uses_code_exe_log_type(monkeypatch)
 
     assert jobs[0].kind == "tool"
     assert agent.context.log.items[0].type == "code_exe"
-    assert agent.context.log.items[0].heading == "icon://terminal [0] code_execution_tool - terminal"
+    assert agent.context.log.items[0].heading == "icon://terminal [default/0] code_execution_tool - terminal"
     assert agent.context.log.items[0].kvps == {
         "runtime": "terminal",
         "session": 0,
