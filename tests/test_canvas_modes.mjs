@@ -25,7 +25,7 @@ function setup(mobile = false) {
     localStorage: { setItem() {}, getItem: () => null },
     sessionStorage: { setItem: (key, value) => storage.set(key, value), getItem: key => storage.get(key), removeItem: key => storage.delete(key) },
     performance: { getEntriesByType: () => [{ type: 'reload' }] },
-    document: { documentElement: { clientWidth: 1440 } },
+    document: { documentElement: { clientWidth: 1440 }, getElementById: () => null },
     openModal: (path, beforeClose) => new Promise(resolve => {
       const host = { moveBefore: node => { node.parentElement = host; moves.push(host); } };
       stack.push({ path, beforeClose, resolve, host });
@@ -221,6 +221,23 @@ test('all external surface opens use one modal even when the sidebar was open', 
     assert.equal(store.isDetached, true, 'closed programmatic opens default to modal');
     await store.close();
   }
+});
+
+test('a canvas dragged shut reopens at the default width', async () => {
+  const { store } = setup();
+  await store.openFromRail('files');
+  store.setWidth(0);
+  await store.close();
+  assert.equal(store.width, 0);
+  await store.openFromRail('files');
+  assert.equal(store.width, store.defaultWidth());
+  assert.equal(store.isOpen, true);
+  await store.close();
+  // a sliver left behind by an older release reopens at the default width too
+  store.setWidth(3);
+  await store.openFromRail('files');
+  assert.equal(store.width, store.defaultWidth());
+  assert.equal(store.isOpen, true);
 });
 
 test('close waiters survive mode changes and pending operations block every close control', async () => {
