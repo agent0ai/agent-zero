@@ -31,6 +31,7 @@
 - `message-window.js` owns the bounded, tail-first raw-log window used by message rendering. Tail following is unit-aware: a raw window end inside the final render unit still counts as the tail, so a new user record joins the window instead of leaving a stale chat behind the newer indicator.
 - `loading-indicators.js` owns reusable DOM factories for shared loading visuals.
 - `scroller.js` owns bottom-following snapshots and cancellation of pending scroll effects.
+- A pending bottom follow survives later batches that render while the view sits short, and late growth still follows after the reapply delay; a reader who moves away clears the in-flight smooth target and stops both, and message navigation or a resize recenter cancels it before moving.
 - Root response bodies grow with the chat viewport and must not create an inner `Scroller`; the message batch owns chat-level following. Other standalone message bodies retain their existing scrolling behavior.
 - Markdown re-rendering rebuilds table and code-block scroll boxes; `renderStandaloneMessageContent` carries each box's scroll offsets over by position so streaming updates never snap a reader back to the first column.
 - Local speech runs in plugin sandboxes; do not bundle an unused browser Transformers runtime.
