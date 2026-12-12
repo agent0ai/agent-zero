@@ -1,10 +1,11 @@
 import asyncio
-from helpers import errors, plugins
+from helpers import errors, files, plugins
 from helpers.extension import Extension
 from helpers.dirty_json import DirtyJson
 from agent import LoopData
 from helpers.log import LogItem
 from helpers.defer import DeferredTask, THREAD_BACKGROUND
+from langchain_core.messages import HumanMessage, SystemMessage
 
 # Direct import - this extension lives inside the memory plugin
 from plugins._memory.helpers.memory import Memory
@@ -48,13 +49,24 @@ class MemorizeSolutions(Extension):
 
             db = await Memory.get(self.agent)
 
-            # get system message and chat history for util llm
-            system = self.agent.read_prompt("memory.solutions_sum.sys.md")
-            msgs_text = self.agent.concat_messages(self.agent.history)
-            # Keep only recent context to avoid utility-model context-window overflow.
-            MAX_MSGS_CHARS = 80000
-            if len(msgs_text) > MAX_MSGS_CHARS:
-                msgs_text = msgs_text[-MAX_MSGS_CHARS:]
+            # build a native message list: optional system prompt, history, instruction last
+            instruction = self.agent.read_prompt("memory.solutions_sum.sys.md")
+            messages = self.agent.history.output_langchain()
+
+            # include the main system prompt only when the utility model matches
+            # the chat model, so the request prefix can reuse the provider cache
+            chat_model = self.agent.get_chat_model()
+            util_model = self.agent.get_utility_model()
+            chat_key = chat_model.model_name
+            util_key = util_model.model_name
+            if chat_key and util_key and chat_key == util_key:
+                system_text = files.remove_code_fences(
+                    "\n\n".join(loop_data.system), language="json"
+                )
+                if system_text:
+                    messages.insert(0, SystemMessage(content=system_text))
+
+            messages.append(HumanMessage(content=instruction))
 
             # log query streamed by LLM
             # async def log_callback(content):
@@ -62,8 +74,7 @@ class MemorizeSolutions(Extension):
 
             # call util llm to find solutions in history
             solutions_json = await self.agent.call_utility_model(
-                system=system,
-                message=msgs_text,
+                messages=messages,
                 # callback=log_callback,
                 background=True,
             )
