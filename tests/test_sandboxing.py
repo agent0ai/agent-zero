@@ -821,3 +821,20 @@ def test_exchange_cannot_adopt_private_storage(manager, tmp_path):
         config = dataclasses.replace(manager.config, user_dir=usr, shared_dir=shared)
         with pytest.raises(SandboxError, match="private sandbox state"):
             SandboxManager(config, manager.images)
+
+
+def test_sandbox_stays_manageable_after_its_bind_source_is_deleted(manager, monkeypatch, tmp_path):
+    from tests.test_sandbox_services import create_disk
+    project = tmp_path / "project"
+    project.mkdir()
+    metadata = create_disk(manager, monkeypatch, mounts=[SandboxMount(project, "/project", False)])
+    project.rmdir()
+    info = manager.inspect("service")
+    assert info.status == "broken" and str(project) in info.runtime_error
+    with pytest.raises(SandboxError, match="existing"):
+        manager.process_command("service", ["true"])
+    with pytest.raises(SandboxError, match="existing"):
+        manager._refresh_bundle("service", metadata)
+    monkeypatch.setattr(manager, "_stop_runtime", lambda *args: None)
+    assert manager.delete("service") is True
+    assert not (manager.config.instances_dir / "service").exists()

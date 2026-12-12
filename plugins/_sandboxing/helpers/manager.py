@@ -284,6 +284,18 @@ class SandboxManager:
                 image_error = f"base image will be restored on start: {exc}"
                 if status not in {"stopped", "recoverable"}:
                     status = "broken"
+        missing = [] if metadata.get("service") else [
+            str(mount.source)
+            for mount in self._normalize_mounts(metadata.get("mounts", []), allow_missing=True)
+            if not mount.source.is_dir()
+        ]
+        if missing:
+            return self._info(
+                name,
+                metadata,
+                "broken",
+                f"bound folder no longer exists; restore it or delete this sandbox: {', '.join(missing)}",
+            )
         return self._info(
             name,
             metadata,
@@ -868,7 +880,7 @@ class SandboxManager:
         mounts = value.get("mounts", [])
         if not isinstance(mounts, list):
             raise SandboxError(f"sandbox {name!r} has invalid mount metadata")
-        self._normalize_mounts(mounts, allow_missing=value.get("service") is True)
+        self._normalize_mounts(mounts, allow_missing=True)
         value["ownership"] = self._normalize_ownership(value.get("ownership"))
         return value
 
@@ -895,7 +907,7 @@ class SandboxManager:
         status: SandboxStatus,
         runtime_error: str | None,
     ) -> SandboxInfo:
-        mounts = self._normalize_mounts(metadata.get("mounts", []), allow_missing=metadata.get("service") is True)
+        mounts = self._normalize_mounts(metadata.get("mounts", []), allow_missing=True)
         workspace = self._managed_workspace(name, metadata)
         if workspace is not None:
             mounts = (SandboxMount(workspace, "/workspace", False), *mounts)
@@ -1552,8 +1564,7 @@ class SandboxManager:
         return "\n".join(content.splitlines()[-40:])
 
     def _process_command(self, name, metadata, args, cwd='/workspace'):
-        if metadata.get('service'):
-            self._normalize_mounts(metadata.get('mounts', []))
+        self._normalize_mounts(metadata.get('mounts', []))
         return [sys.executable, str(Path(processes.__file__)), '--cwd', cwd, 'execute',
                 str(self._instance_path(name) / 'bundle/config.json'), '--', *args]
 
