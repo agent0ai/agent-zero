@@ -34,6 +34,7 @@
 - The prompt estimate never guesses provider-specific image token costs or
   counts embedded image bytes as text.
 - Breakdown rows are listed only for buckets with nonzero token use, while the Free space row always stays with the breakdown; a breakdown with no used bucket shows the explanatory empty state.
+- The Images row is the last breakdown row and shows only the count of image parts in the history output, in the percentage column, with no token cost or percentage.
 - Provider price, cache hit, input/output tokens, and output speed form a flat
   summary without diagnostic detail rows and share the same regular-weight
   typography.

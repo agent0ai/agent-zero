@@ -108,6 +108,16 @@ function buildUsage(data = {}) {
       tokensLabel: formatTokens(freeTokens),
       percentLabel: formatPercent(freePercent),
     });
+    // the image count shares the percentage column and carries no token cost or percentage
+    const images = Math.max(Number(data.images) || 0, 0);
+    if (images > 0) {
+      rows.push({
+        key: "images",
+        label: "Images",
+        tokensLabel: "",
+        percentLabel: String(images),
+      });
+    }
   }
   const percentLabel = formatPercent(percent);
   return {
