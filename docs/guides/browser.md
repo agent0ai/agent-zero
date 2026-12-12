@@ -185,6 +185,20 @@ To upload a file from your computer, share its folder through the connector and 
 
 For setup details, profiles, and troubleshooting, see the [A0 CLI Connector guide](a0-cli-connector.md#host-browser).
 
+### Connect to a browser over WSS
+
+If you already run a dedicated Chromium browser on another machine, choose
+**Custom endpoint** and enter its full browser-level `wss://` URL. Keep any
+path and query string intact and make sure the URL is reachable from the
+machine running A0 CLI. The browser must already be running. For a hosted
+example, see [how to create a Cloudbrowser CDP URL](https://cloudbrowser.tv/virtual-browser).
+
+Test the connection in a disposable profile. Open a test page, check that the
+agent reads its title, disconnect A0 CLI, then reconnect with the same URL and
+check that the tab is still there. Disconnecting the connector releases its
+connection and leaves the browser running. Keep the endpoint private and
+revoke it when you finish testing if your provider supports revocation.
+
 ## Chrome Extensions
 
 Browser can load Chrome extensions into the Docker browser.
