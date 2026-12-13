@@ -107,21 +107,29 @@ const model = {
 
   topLevelContexts() {
     const parentIds = new Set(this.contexts.map((row) => row.id));
+    const taskIds = this.renderedTaskIds();
     return sidebarStore.sortRows(
       "chat",
-      this.contexts.filter((ctx) => !ctx?.parent_context_id || this.isOrphan(ctx, parentIds)),
+      this.contexts.filter((ctx) => !ctx?.parent_context_id || this.isOrphan(ctx, parentIds, taskIds)),
     );
   },
 
+  // Task rows render through the list filters, so a filtered-out task cannot host its children
+  renderedTaskIds() {
+    const rows = tasksStore.visibleTasks?.() ?? tasksStore.tasks;
+    return new Set((rows || []).map((task) => task?.id));
+  },
+
   // A child whose parent is neither a chat row nor a rendered task row has nowhere to nest
-  isOrphan(context, parentIds) {
+  isOrphan(context, parentIds, taskIds) {
     const parentId = context?.parent_context_id;
     if (!parentId) return false;
     const knownParents = parentIds ?? new Set(this.contexts.map((row) => row.id));
     if (knownParents.has(parentId)) return false;
     // A collapsed tasks section renders no task row, so its children surface at the top level.
     if (!sidebarStore.isSectionOpen?.("tasks")) return true;
-    return !tasksStore.tasks?.some((task) => task?.id === parentId);
+    const knownTasks = taskIds ?? this.renderedTaskIds();
+    return !knownTasks.has(parentId);
   },
 
   childContexts(parentId) {

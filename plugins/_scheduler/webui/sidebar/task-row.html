@@ -2,7 +2,16 @@
 <head></head>
 <body>
   <div x-data class="sidebar-row-content">
-    <div class="task-container" :class="{'task-selected': task.id === $store.tasks.selected}">
+    <div class="task-container" :class="{'task-selected': task.id === $store.tasks.selected, 'task-has-children': $store.chats.hasChildren(task.id)}">
+      <button class="chat-expand-btn"
+              x-show="$store.chats.hasChildren(task.id)"
+              :class="{ 'is-visible': $store.chats.hasChildren(task.id), 'is-expanded': $store.chats.isExpanded(task.id) }"
+              :aria-expanded="$store.chats.isExpanded(task.id)"
+              :aria-label="$store.chats.isExpanded(task.id) ? 'Collapse task chats' : 'Expand task chats'"
+              @click.stop="$store.chats.toggleChildren(task.id)">
+        <x-icon
+          :name="$store.chats.isExpanded(task.id) ? 'keyboard_arrow_down' : 'keyboard_arrow_right'"></x-icon>
+      </button>
       <div class="chat-list-button" @click="$store.tasks.selectTask(task.id)">
         <div class="task-container-vertical">
           <div class="task-title-line">
@@ -39,6 +48,17 @@
         </div>
       </div>
     </div>
+    <template x-if="$store.chats.isExpanded(task.id) && $store.chats.hasChildren(task.id)">
+      <ul class="chat-child-list task-child-list">
+        <template x-for="(child, childIndex) in $store.chats.childContexts(task.id)" :key="child.id">
+          <li :class="{ 'sidebar-list-divider': $store.sidebar.hasRowDividerBefore('chat', child, childIndex, $store.chats.childContexts(task.id)) }">
+            <div x-data="{ get context() { return child; } }">
+              <x-component path="sidebar/chats/chat-tree.html"></x-component>
+            </div>
+          </li>
+        </template>
+      </ul>
+    </template>
   </div>
 </body>
 </html>

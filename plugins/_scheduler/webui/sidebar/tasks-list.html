@@ -121,6 +121,20 @@
       overflow: hidden;
     }
 
+    /* Subordinate chats nested under a task reuse the chat row styles */
+    .tasks-config-list .task-list-item,
+    .tasks-config-list .chat-child-list > li {
+      display: block;
+    }
+
+    .tasks-config-list .chat-child-list > li {
+      padding: 0;
+    }
+
+    .task-container.task-has-children .chat-list-button {
+      padding-left: calc(var(--spacing-md) + var(--spacing-xs));
+    }
+
     /* a task row carries a status line under its title, so its expand control follows the title */
     .tasks-config-list .task-container > .chat-expand-btn {
       top: 0;
