@@ -1,5 +1,6 @@
 import asyncio
 from helpers import errors, plugins
+from helpers.history import output_text
 from helpers.extension import Extension
 from helpers.dirty_json import DirtyJson
 from agent import LoopData
@@ -10,6 +11,9 @@ from helpers.defer import DeferredTask, THREAD_BACKGROUND
 from plugins._memory.helpers.memory import Memory
 from plugins._memory.helpers.memory_quality import filter_auto_memory_fragments
 from plugins._memory.tools.memory import DEFAULT_THRESHOLD as DEFAULT_MEMORY_THRESHOLD
+
+
+DATA_NAME_SEQ = "_memorize_seq"  # last message read for fragments; not saved with the chat
 
 
 class MemorizeMemories(Extension):
@@ -50,7 +54,19 @@ class MemorizeMemories(Extension):
 
             # get system message and chat history for util llm
             system = self.agent.read_prompt("memory.memories_sum.sys.md")
-            msgs_text = self.agent.concat_messages(self.agent.history)
+            # Read only what is new. The whole chat again would find the same facts every turn,
+            # at the cost of the full history, and leave consolidation to remove the repeats.
+            history = self.agent.history
+            turn = loop_data.user_message.sequence - 1 if loop_data.user_message else 0
+            marker = self.agent.get_data(DATA_NAME_SEQ)
+            # Without a marker (after a restart) reading starts at this turn, and never later than
+            # that, whatever a rebuilt history left in the marker. A marker before this turn brings
+            # in a turn that was stopped before it ended.
+            messages = history.messages_since(turn if marker is None else min(marker, turn))
+            if not messages:
+                log_item.update(heading="No new messages to memorize.")
+                return
+            msgs_text = output_text([out for message in messages for out in message.output()], "assistant", "user")
             # Keep only recent context to avoid utility-model context-window overflow.
             MAX_MSGS_CHARS = 80000
             if len(msgs_text) > MAX_MSGS_CHARS:
@@ -67,6 +83,8 @@ class MemorizeMemories(Extension):
                 # callback=log_callback,
                 background=True,
             )
+
+            self.agent.set_data(DATA_NAME_SEQ, messages[-1].sequence)
 
             # log data < no need for streaming utility messages
             log_item.update(content=memories_json)

@@ -18,7 +18,7 @@ This plugin stores memories and knowledge embeddings in a FAISS-backed vector da
   - Uses one `memory` tool with `load`, `save`, `delete`, and `forget` actions. `load` without a query lists what matches the filter, newest first.
   - Old `memory_load`, `memory_save`, `memory_delete`, and `memory_forget` calls use the same implementation. Existing action permissions remain effective; permission to load memory does not grant permission to delete it.
 - **Automatic conversation memory**
-  - Stores durable preferences, project facts, and recurring constraints while filtering transient action-history fragments before insertion.
+  - Stores durable preferences, project facts, and recurring constraints while filtering transient action-history fragments before insertion. Each turn is read once, when it ends, not the whole chat again.
 - **Episodes**
   - Records what happened, and when, in the `episodes` area: one short dated note each time the agent responds, plus one every 12 messages during long work. A turn that only asked about earlier work leaves no note. Each project has its own timeline; chats outside projects share the default one. Subordinate agents are not recorded.
   - Episodes decay by folding: once episodes are older than `memory_episodes_detail_days` (10 by default), the five oldest are replaced by one summary, and old summaries by a summary of those after five times as long. Recent time stays detailed, old time gets coarse. The replaced records are deleted for good.
