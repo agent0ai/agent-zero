@@ -17,9 +17,8 @@ DATA_NAME_START = "episode_start"  # when the unrecorded stretch began, saved wi
 DATA_NAME_TASK = "_episode_task"
 DATA_NAME_LOCK = "_episode_lock"
 MAX_MSGS_CHARS = 80000  # same input cap as fragment memorization
-VERBATIM_CHARS = 600  # about 100 words: a stretch this short is stored as is
 FOLD_SIZE = 5  # records replaced by one summary; each level also lasts this many times longer
-FOLD_WINDOW = 25  # oldest foldable records the seed picks its companions from
+LOOKED_BACK = "-"  # the writer's answer for a stretch that only looked back at earlier work
 
 _folding: set[str] = set()  # memory scopes with a fold in progress
 
@@ -97,32 +96,38 @@ async def record(agent: Agent):
         return False
     end = now()
     text = history.output_text([out for message in messages for out in message.output()], "assistant", "user")
-    if len(text) > VERBATIM_CHARS:
-        text = await agent.call_utility_model(
-            system=agent.read_prompt("memory.episode.sys.md"),
-            message=agent.read_prompt("memory.episode.msg.md", content=text[-MAX_MSGS_CHARS:]),
-            background=True,
-        )
+    text = await agent.call_utility_model(
+        system=agent.read_prompt("memory.episode.sys.md"),
+        message=agent.read_prompt("memory.episode.msg.md", content=text[-MAX_MSGS_CHARS:]),
+        background=True,
+    )
     text = str(text or "").strip()
     if not text:
         return False
 
-    db = await Memory.get(agent)
-    await db.insert_text(text, {
-        "area": AREA,
-        "level": 0,
-        "start": min(agent.get_data(DATA_NAME_START) or end, end),  # the wall clock can step back
-        "end": end,
-        "chat": agent.context.id,
-        "seq": [messages[0].sequence, messages[-1].sequence],
-    })
-    # Only a stored episode moves the marker; a failed run is part of the next one.
+    # Asking about the past is not an event: the earlier work has its own entry, and a record
+    # of the question would be the nearest match the next time someone asks.
+    stored = text.strip("`\"'. ") != LOOKED_BACK
+    if stored:
+        db = await Memory.get(agent)
+        await db.insert_text(text, {
+            "area": AREA,
+            "level": 0,
+            "start": min(agent.get_data(DATA_NAME_START) or end, end),  # the wall clock can step back
+            "end": end,
+            "chat": agent.context.id,
+            "seq": [messages[0].sequence, messages[-1].sequence],
+        })
+    # Only a stretch that was dealt with moves the marker; a failed run is part of the next one.
     agent.set_data(DATA_NAME_SEQ, messages[-1].sequence)
     agent.set_data(DATA_NAME_START, end)
-    agent.context.log.log(type="util", heading="Episode memorized", content=text)
+    if stored:
+        agent.context.log.log(type="util", heading="Episode memorized", content=text)
+    else:
+        agent.context.log.log(type="util", heading="No episode: the turn only looked back at earlier work")
     if AgentContext.get(agent.context.id) is agent.context:
         persist_chat.save_tmp_chat(agent.context)
-    return True
+    return stored
 
 
 async def fold(agent: Agent):
@@ -139,16 +144,13 @@ async def fold(agent: Agent):
             levels.setdefault(doc.metadata["level"], []).append(doc)
         for level in sorted(levels):
             cutoff = _stamp(today - timedelta(days=days * FOLD_SIZE**level))
-            old = [doc for doc in levels[level] if doc.metadata["end"] < cutoff][:FOLD_WINDOW]
-            if len(old) >= FOLD_SIZE:
+            # The five oldest: a fold covers one unbroken stretch of time, so folds of a level never overlap.
+            old = [doc for doc in levels[level] if doc.metadata["end"] < cutoff][:FOLD_SIZE]
+            if len(old) == FOLD_SIZE:
                 break
         else:
             return
-
-        # Embeddings decide: the oldest record folds with its nearest neighbours, so a fold has one subject.
-        seed, vector = old[0], db.db.get_vector(old[0].metadata["id"])
-        near = sorted(old[1:], key=lambda doc: float(vector @ db.db.get_vector(doc.metadata["id"])), reverse=True)
-        group = sorted([seed] + near[:FOLD_SIZE - 1], key=lambda doc: doc.metadata["start"])
+        group = sorted(old, key=lambda doc: doc.metadata["start"])
 
         # The LLM writes: one summary takes the place of the five.
         content = "\n\n".join(dated(doc) for doc in group)

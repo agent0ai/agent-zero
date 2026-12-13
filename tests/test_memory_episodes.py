@@ -158,14 +158,37 @@ def test_a_running_recording_makes_the_interval_check_skip_and_the_response_wait
     assert [metadata["seq"] for _, metadata in db.docs] == [[1, 13], [14, 29]]
 
 
-def test_a_short_stretch_is_stored_as_is_without_a_model_call(db):
+def test_a_short_stretch_goes_through_the_writer_too(db):
+    # The writer is the one that can tell a short question about the past from a short piece of work.
     agent = FakeAgent()
     agent.start_turn("What is 17 + 25?")
     agent.say(True, "The sum is 42.")
     agent.step(final=True).result_sync(5)
 
-    assert agent.summaries == []
-    assert [text for text, _ in db.docs] == ["user: What is 17 + 25?\nassistant: The sum is 42."]
+    assert agent.summaries == ["user: What is 17 + 25?\nassistant: The sum is 42."]
+    assert [text for text, _ in db.docs] == ["summary 1"]
+
+
+@pytest.mark.parametrize("answer", ["-", " `-`\n"])
+def test_a_turn_that_only_looked_back_stores_no_episode_and_is_not_recorded_later(db, answer):
+    agent = FakeAgent()
+
+    async def writer(system, message, background=False):
+        agent.summaries.append(message)
+        return answer if len(agent.summaries) == 1 else "summary"
+
+    agent.call_utility_model = writer
+    agent.start_turn("what did we do last week? " * 30)
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+    assert db.docs == [] and agent.data[episodes.DATA_NAME_SEQ] == 2
+
+    agent.start_turn("and now the real work " * 40)
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+
+    assert [(text, meta["seq"]) for text, meta in db.docs] == [("summary", [3, 4])]
+    assert "last week" not in agent.summaries[1]
 
 
 def test_a_failed_insert_leaves_the_marker_for_the_next_episode(db):
@@ -294,9 +317,8 @@ def episode(key, age, level=0):
 
 @pytest.fixture
 def timeline(tmp_path, monkeypatch):
-    """A real store whose fake embeddings put texts starting with the same letter on one subject."""
-    subjects = {"a": [1., 0.], "b": [0., 1.]}
-    model = SimpleNamespace(embed_documents=lambda texts: [subjects.get(text[0], [0.6, 0.8]) for text in texts])
+    """A real store with fake embeddings."""
+    model = SimpleNamespace(embed_documents=lambda texts: [[0.6, 0.8] for _ in texts])
     store = NativeStore(tmp_path, model, ["fixture", "test"], "test", None)
     store.initialize()
     memory = Memory(store, "test")
@@ -331,13 +353,18 @@ def test_five_old_records_become_one_fold_in_one_transaction(timeline):
     assert [line for line in agent.summaries[0].splitlines() if line in {doc.page_content for doc in old}] == ["a4", "a3", "a2", "a1", "a0"]
 
 
-def test_the_seed_folds_with_its_own_subject_not_with_the_four_oldest(timeline):
-    timeline.db.put([episode("a seed", 40)] + [episode(f"b{i}", 30 + i) for i in range(4)]
-                    + [episode(f"a{i}", 20 + i) for i in range(4)])
+def test_folds_take_the_oldest_five_so_their_spans_never_overlap(timeline):
+    timeline.db.put([episode(f"a{i:02d}", 20 + i) for i in range(11)])
+    agent = FakeAgent()
 
-    asyncio.run(episodes.fold(FakeAgent()))
+    for _ in range(3):
+        asyncio.run(episodes.fold(agent))
 
-    assert timeline.areas() == [(0, "b0"), (0, "b1"), (0, "b2"), (0, "b3"), (1, "summary 1")]
+    spans = sorted((doc.metadata["start"], doc.metadata["end"]) for doc in timeline.db.get_all_docs().values()
+                   if doc.metadata["level"] == 1)
+    assert timeline.areas() == [(0, "a00"), (1, "summary 1"), (1, "summary 2")]
+    assert spans[0][1] < spans[1][0]
+    assert [line for line in agent.summaries[0].splitlines() if line.startswith("a")] == ["a10", "a09", "a08", "a07", "a06"]
 
 
 def test_too_few_old_records_or_too_young_folds_change_nothing(timeline):

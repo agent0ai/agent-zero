@@ -15,8 +15,10 @@ Dates that belong to the work itself stay
 # When the stretch only looks back
 The user asks what was done, when, or how something stands, and the agent answers from memory or from files without changing anything
 The same holds when the agent only sums up work already done
-Then the entry is one sentence that names the question and nothing of the answer: the earlier work has its own entry
-Example: The user asked what was done on the import last week and the agent answered from memory.
+Then nothing happened that needs an entry: the earlier work has its own
+Return a single dash (-) and nothing else
+It is not a look back when the user tells something new, decides something, or has the agent check, run or change something: that gets an entry, also when the check found nothing to change
+When in doubt, write the entry
 
 # Expected output
 Plain text in the past tense, one paragraph, at most 120 words, shorter when little happened

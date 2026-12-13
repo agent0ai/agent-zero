@@ -169,10 +169,6 @@ class NativeStore:
                     result.append(Document(id=key, page_content=row[0], metadata=json.loads(row[1])))
             return result
 
-    def get_vector(self, key):
-        with closing(self._connect()) as conn:
-            return np.frombuffer(conn.execute("SELECT vector FROM docs WHERE id=?", (key,)).fetchone()[0], dtype="<f4")
-
     def _check_model(self, conn):
         model, revision = conn.execute("SELECT model, revision FROM settings").fetchone()
         if model != self.identity:

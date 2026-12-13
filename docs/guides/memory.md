@@ -150,12 +150,15 @@ You can simply ask:
 Agent Zero is also reminded on its own: when past work relates to the current
 task, up to three related episodes appear in its context with their dates.
 
+A turn where you only ask about earlier work leaves no episode of its own:
+the work it asks about already has one.
+
 Each project keeps its own timeline. Chats outside projects share one. Deleting
 a chat does not delete its episodes, the same way facts learned in a deleted
 chat stay.
 
 Episodes fade with age, like your own memory of last spring. For ten days
-every episode is kept in full. After that, five related episodes are replaced
+every episode is kept in full. After that, the five oldest episodes are replaced
 by one summary of them, and much later five summaries by one again. Recent work
 stays detailed and old work stays as the outline. The setting **Episodes detail
 days** controls how long full detail lasts.
