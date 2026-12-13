@@ -696,9 +696,13 @@ async def test_off_screen_rows_skip_layout_in_long_lists(tmp_path) -> None:
 def test_empty_tasks_list_does_not_reserve_a_fixed_block() -> None:
     tasks = TASKS_LIST_HTML.read_text(encoding="utf-8")
     # component styles are global, so the tasks rule stays scoped and states the height to outrank the chats one
-    rule = _rule(tasks, ".tasks-list-container .empty-list-message")
+    rule = _rule(tasks, "#left-panel .tasks-list-container .empty-list-message")
     assert "height: auto;" in rule
     assert "height: 100px" not in rule
+    # the default list keeps the folder list's muted full-opacity message style
+    assert "color: var(--color-text-muted);" in rule
+    assert "opacity: 1;" in rule
     # the empty message binds to the same once-evaluated rows as the list, so it appears exactly when no row renders
     assert '<ul class="config-list tasks-config-list no-scrollbar" x-show="rows.length > 0">' in tasks
     assert '<div class="empty-list-message" x-show="rows.length === 0">' in tasks
+    assert "<p><i>No tasks to list.</i></p>" in tasks

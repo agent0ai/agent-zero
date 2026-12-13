@@ -71,6 +71,22 @@ test('No search clears results and late failures cannot disturb a newer query',a
   await store.search();assert.equal(pending.length,1,'hidden search never requests data');
 });
 
+test('empty list copy names search results only while a search is active',async()=>{
+  const {store,pending}=setup();
+  assert.equal(store.emptyMessage('task'),'No tasks to list.','an unfiltered empty list keeps the section wording');
+  assert.equal(store.emptyMessage('chat'),'No chats to list.');
+  store.searchQuery='needle';const request=store.search();
+  assert.equal(store.emptyMessage('task'),'Searching…','a pending query reports progress');
+  pending[0].resolve({matches:[]});await request;
+  assert.equal(store.emptyMessage('task'),'No matching tasks.','only an active search talks about matches');
+  assert.equal(store.emptyMessage('chat'),'No matching chats.');
+  store.clearSearch();
+  assert.equal(store.emptyMessage('task'),'No tasks to list.','clearing the search restores the section wording');
+  const list = readFileSync(new URL('../webui/folder-list.html', import.meta.url), 'utf8');
+  assert.ok(list.includes('emptyMessage(kind)'), 'the folder list renders the shared copy');
+  assert.ok(!list.includes('No matching'), 'the folder list hardcodes no search wording');
+});
+
 test('a keyboard height change keeps the open search popover while a width change dismisses it',async()=>{
   const {store,viewport}=setup();
   const trigger={getBoundingClientRect:()=>({right:200,bottom:100})};

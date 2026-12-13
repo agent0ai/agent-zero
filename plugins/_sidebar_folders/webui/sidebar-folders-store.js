@@ -114,6 +114,12 @@ export const store = createStore("sidebarFolders", {
   get searchActive() { return this.config.search_mode !== "none" && Boolean(this.searchQuery.trim()); },
   get searchPending() { return this.searchActive && (this.searching || this.searchedQuery !== this.searchQuery.trim()); },
 
+  emptyMessage(kind) {
+    if (this.searchPending) return "Searching…";
+    if (this.searchActive) return kind === "chat" ? "No matching chats." : "No matching tasks.";
+    return kind === "chat" ? "No chats to list." : "No tasks to list.";
+  },
+
   clearSearch() {
     this.searchRequest++;
     this.searchQuery = "";

@@ -169,9 +169,8 @@
     .light-mode .scheduler-status-disabled { background-color: rgba(108, 117, 125, 0.1); color: #495057; }
     .light-mode .scheduler-status-error { background-color: rgba(230, 57, 70, 0.1); color: #c5283d; }
   
-    /* component styles are global, so this stays scoped to outrank the chats empty-state height */
-    .tasks-list-container .empty-list-message { display: flex; justify-content: center; align-items: center; height: auto; padding: var(--spacing-sm) 0; color: var(--color-secondary); text-align: center; opacity: 0.7; font-style: italic; }
-    .light-mode .empty-list-message { color: var(--color-secondary-light); }
+    /* component styles are global, so this stays scoped to outrank the chats empty-state height and light-mode color */
+    #left-panel .tasks-list-container .empty-list-message { display: flex; justify-content: center; align-items: center; height: auto; padding: var(--spacing-sm) 0; color: var(--color-text-muted); text-align: center; opacity: 1; font-style: italic; }
   </style>
 </body>
 </html>
