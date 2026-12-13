@@ -31,6 +31,7 @@
 - Components that use polling directives may use `x-every-second`, `x-every-minute`, or `x-every-hour` only while mounted.
 - Use `$confirmClick` for destructive two-click confirmations where the existing UI pattern fits.
 - Name component files `feature-name.html` and stores `feature-store.js` or `feature-name-store.js`.
+- Rendered Markdown tables without a scroll wrapper (README, scan report, and Markdown viewer content) scroll sideways inside their own box (`display: block; width: max-content; max-width: 100%; overflow-x: auto`) instead of widening or being clipped by the modal.
 
 ## Work Guidance
 

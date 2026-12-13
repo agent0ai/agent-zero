@@ -1858,6 +1858,12 @@ function renderStandaloneMessageContent({
     }
     contentDiv.className = `msg-content ${contentClasses.join(" ")}`;
 
+    // Re-rendering rebuilds the scroll boxes; carry each one's position over.
+    const scrollBoxes = ".message-markdown-table-wrap, .code-block-wrapper";
+    const scrollOffsets = [...contentDiv.querySelectorAll(scrollBoxes)].map(
+      (el) => [el.scrollLeft, el.scrollTop],
+    );
+
     let processedContent = content;
     if (latex) processedContent = convertLatexDelimiters(processedContent);
     processedContent = convertImageTags(processedContent);
@@ -1876,6 +1882,10 @@ function renderStandaloneMessageContent({
 
     if (latex) renderLatexElements(contentDiv);
     adjustMarkdownRender(contentDiv);
+    contentDiv.querySelectorAll(scrollBoxes).forEach((el, i) => {
+      const [left, top] = scrollOffsets[i] || [];
+      if (left || top) el.scrollTo(left, top);
+    });
     return;
   }
 
