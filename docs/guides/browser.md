@@ -190,8 +190,7 @@ For setup details, profiles, and troubleshooting, see the [A0 CLI Connector guid
 If you already run a dedicated Chromium browser on another machine, choose
 **Custom endpoint** and enter its full browser-level `wss://` URL. Keep any
 path and query string intact and make sure the URL is reachable from the
-machine running A0 CLI. The browser must already be running. For a hosted
-example, see [how to create a Cloudbrowser CDP URL](https://cloudbrowser.tv/virtual-browser).
+machine running A0 CLI. The browser must already be running.
 
 Test the connection in a disposable profile. Open a test page, check that the
 agent reads its title, disconnect A0 CLI, then reconnect with the same URL and
