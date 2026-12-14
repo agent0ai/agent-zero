@@ -211,9 +211,6 @@ def test_chats_header_folds_without_its_action_cluster() -> None:
 def test_tasks_and_preferences_follow_the_shared_fold_store() -> None:
     sidebar = LEFT_SIDEBAR_HTML.read_text(encoding="utf-8")
     tasks = TASKS_LIST_HTML.read_text(encoding="utf-8")
-    # the tasks list still folds through Bootstrap, so its store wiring is not asserted here
-    if "syncSection('tasks'" not in tasks:
-        pytest.skip("the tasks list still folds through Bootstrap")
     preferences = PREFERENCES_PANEL_HTML.read_text(encoding="utf-8")
 
     assert "x-effect=\"$store.sidebar.syncSection('tasks', $el)\"" in tasks
@@ -298,14 +295,13 @@ def test_sections_fold_at_once_and_keep_their_chevrons_in_one_column() -> None:
     index_css = INDEX_CSS.read_text(encoding="utf-8")
     chats = CHATS_LIST_HTML.read_text(encoding="utf-8")
     tasks = TASKS_LIST_HTML.read_text(encoding="utf-8")
-    # the tasks list still folds through Bootstrap, so its store wiring is not asserted here
-    if "syncSection('tasks'" not in tasks:
-        pytest.skip("the tasks list still folds through Bootstrap")
     preferences = PREFERENCES_PANEL_HTML.read_text(encoding="utf-8")
 
     # no sidebar surface keeps bootstrap collapsing overrides; the fold is a single class change
     assert ".collapsing" not in sidebar
     assert ".collapsing" not in preferences
+    assert "x-effect=\"$store.sidebar.syncSection('tasks', $el)\"" in tasks
+    assert "data-bs-toggle=\"collapse\"" not in tasks
 
     # the chevron rotation follows the header's collapsed class instead of bootstrap's data-bs-toggle
     arrow = _grouped_rule(index_css, ".section-header-collapsible .arrow-icon")
@@ -703,4 +699,6 @@ def test_empty_tasks_list_does_not_reserve_a_fixed_block() -> None:
     rule = _rule(tasks, ".tasks-list-container .empty-list-message")
     assert "height: auto;" in rule
     assert "height: 100px" not in rule
-    assert '<div class="empty-list-message" x-show="$store.tasks.visibleTasks().length === 0">' in tasks
+    # the empty message binds to the same once-evaluated rows as the list, so it appears exactly when no row renders
+    assert '<ul class="config-list tasks-config-list no-scrollbar" x-show="rows.length > 0">' in tasks
+    assert '<div class="empty-list-message" x-show="rows.length === 0">' in tasks
