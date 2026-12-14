@@ -102,7 +102,9 @@ def test_agent_editor_surface_has_normative_entry_points_and_accessible_controls
     assert "No optional tools" not in modal
     assert 'class="agent-model-preset-picker"' in modal
     assert modal.count('x-model="$store.agentEditor.draft.modelPreset"') == 2
-    assert modal.count('$el.value = $store.agentEditor.draft.modelPreset') == 2
+    assert '$el.value = $store.agentEditor.draft.modelPreset' not in modal
+    assert modal.count(':selected="preset.name === $store.agentEditor.draft.modelPreset"') == 2
+    assert modal.count(':selected="$store.agentEditor.draft.modelPreset === \'\'"') == 2
     assert 'id="agent-editor-easy-model-preset"' in easy_surface
     easy_identity = easy_surface[easy_surface.index('<section class="agent-easy-identity"'):easy_surface.index('<section class="agent-easy-field"')]
     assert easy_identity.index('id="agent-editor-name"') < easy_identity.index('id="agent-editor-easy-model-preset"')

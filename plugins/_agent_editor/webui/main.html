@@ -157,10 +157,10 @@
             <div class="agent-field agent-model-preset">
               <label for="agent-editor-easy-model-preset" class="agent-field-label">Model preset</label>
               <div class="agent-model-preset-picker">
-                <select id="agent-editor-easy-model-preset" x-model="$store.agentEditor.draft.modelPreset" x-effect="$nextTick(() => { $el.value = $store.agentEditor.draft.modelPreset })">
-                  <option value="" x-text="`Use current preset (${$store.agentEditor.state.model_preset.effective})`"></option>
+                <select id="agent-editor-easy-model-preset" x-model="$store.agentEditor.draft.modelPreset">
+                  <option value="" :selected="$store.agentEditor.draft.modelPreset === ''" x-text="`Use current preset (${$store.agentEditor.state.model_preset.effective})`"></option>
                   <template x-for="preset in $store.agentEditor.state.model_presets" :key="preset.name">
-                    <option :value="preset.name" x-text="preset.name"></option>
+                    <option :value="preset.name" :selected="preset.name === $store.agentEditor.draft.modelPreset" x-text="preset.name"></option>
                   </template>
                 </select>
                 <button type="button" class="button" @click="$store.agentEditor.openPresetManager()"><x-icon class="icon" name="tune"></x-icon>Edit Presets</button>
@@ -267,10 +267,10 @@
                 <div class="agent-field wide agent-model-preset">
                   <label for="agent-editor-model-preset" class="agent-field-label">Model preset</label>
                   <div class="agent-model-preset-picker">
-                    <select id="agent-editor-model-preset" x-model="$store.agentEditor.draft.modelPreset" x-effect="$nextTick(() => { $el.value = $store.agentEditor.draft.modelPreset })">
-                      <option value="" x-text="`Use current preset (${$store.agentEditor.state.model_preset.effective})`"></option>
+                    <select id="agent-editor-model-preset" x-model="$store.agentEditor.draft.modelPreset">
+                      <option value="" :selected="$store.agentEditor.draft.modelPreset === ''" x-text="`Use current preset (${$store.agentEditor.state.model_preset.effective})`"></option>
                       <template x-for="preset in $store.agentEditor.state.model_presets" :key="preset.name">
-                        <option :value="preset.name" x-text="preset.name"></option>
+                        <option :value="preset.name" :selected="preset.name === $store.agentEditor.draft.modelPreset" x-text="preset.name"></option>
                       </template>
                     </select>
                     <button type="button" class="button" @click="$store.agentEditor.openPresetManager()"><x-icon class="icon" name="tune"></x-icon>Edit Presets</button>
