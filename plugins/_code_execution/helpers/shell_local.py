@@ -93,6 +93,8 @@ class LocalInteractiveSession:
                 if self.is_terminated():
                     raise RuntimeError("Bash exited during startup")
                 output = (output + (await self.session.read(timeout=0.1) or ""))[-4096:]
+        # A fresh shell has nothing to wait for; polls return at once.
+        self.status = int(self.marker.search(output)[1])
 
     async def close(self):
         if self.session:

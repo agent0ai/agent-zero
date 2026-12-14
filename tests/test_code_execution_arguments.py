@@ -71,3 +71,22 @@ async def test_valid_dispatch_keeps_code_and_session_controls(monkeypatch, runti
         dispatch.assert_awaited_once_with(**expected)
     else:
         dispatch.assert_awaited_once_with(cfg, **expected)
+
+
+@pytest.mark.asyncio
+async def test_output_poll_for_an_unopened_session_names_the_sessions_with_a_running_command():
+    tool = object.__new__(code.CodeExecution)
+    state = code.State(shells={0: code.ShellWrap(id=0, session=None, running=True)})
+    tool.agent = SimpleNamespace(
+        read_prompt=lambda name, **kwargs: kwargs.get("info") or f"{name} {kwargs}",
+    )
+    tool.log = SimpleNamespace(update=Mock())
+    tool.destination = code.ExecutionDestination("default", "sandbox", "Default sandbox", "")
+    tool.prepare_state = AsyncMock(return_value=state)
+
+    response = await tool.get_terminal_output(code._parse_config({}), session=0)
+
+    assert "fw.code.not_running.md" in response
+    assert "'destination': 'default'" in response
+    assert "destination=local session=0" in response
+    tool.prepare_state.assert_awaited_once_with()  # a session argument would open a shell

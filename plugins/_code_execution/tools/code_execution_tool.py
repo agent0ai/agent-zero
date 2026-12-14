@@ -342,6 +342,8 @@ class CodeExecution(Tool):
         prefix="",
         timeouts: dict | None = None,
     ):
+        if response := await self.unopened_session_response(session):
+            return response
         self.state = await self.prepare_state(session=session)
 
         # Override timeouts if a dict is provided
@@ -580,6 +582,26 @@ class CodeExecution(Tool):
             response = truncated_output + "\n\n" + response
         PrintStyle(font_color="#FFA500", bold=True).print(response)
         self.log.update(content=prefix + response, heading=heading)
+        return response
+
+    async def unopened_session_response(self, session: int) -> str | None:
+        """Answer a poll for a session this chat never opened, naming those with a running command."""
+        shells = (await self.prepare_state()).shells
+        if self._session_key(session) in shells:
+            return None
+        running = [
+            ("local", key) if isinstance(key, int) else key.rsplit(":", 1)
+            for key, wrap in shells.items()
+            if wrap.running
+        ]
+        sysinfo = self.agent.read_prompt(
+            "fw.code.not_running.md",
+            session=session,
+            destination=self._destination().id,
+            running=", ".join(f"destination={d} session={s}" for d, s in running) or "none",
+        )
+        response = self.agent.read_prompt("fw.code.info.md", info=sysinfo)
+        self.log.update(content=response)
         return response
 
     def mark_session_idle(self, session: int = 0):

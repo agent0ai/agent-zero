@@ -89,8 +89,15 @@ async def test_managed_bash(kind, tmp_path):
         if os.getenv("A0_PROOT_INTEGRATION") == "1":
             assert "py-ok" in await tool.execute_python_code(cfg, 0, "print('py-ok')")
             assert "js-ok" in await tool.execute_nodejs_code(cfg, 0, "console.log('js-ok')")
+        await run("(sleep 0.3; echo bg-late) &")
+        await asyncio.sleep(0.6)
+        assert "bg-late" in await tool.get_terminal_output(cfg, session=0)
+        assert "not_running" in await tool.get_terminal_output(cfg, session=1)
         await run("export X=old")
         await tool.reset_terminal()
+        polled = asyncio.get_running_loop().time()
+        assert await tool.get_terminal_output(cfg, session=0) == ""
+        assert asyncio.get_running_loop().time() - polled < 5
         assert await run("echo ${X-unset}") == "unset\n"
     finally:
         if state:

@@ -1,0 +1,1 @@
+This chat has no terminal session {{session}} at destination {{destination}}, so there is no output to wait for. Sessions with a running command: {{running}}. Poll with the destination and session that started the command.
