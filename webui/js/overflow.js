@@ -234,7 +234,7 @@ function mountOverflow(row) {
     for (const item of [...items].reverse()) {
       if (used <= available) break;
       const record = records.get(item);
-      if (!record) continue;
+      if (!record || item.matches("[data-overflow-keep]")) continue;
       const css = getComputedStyle(item);
       used -= item.getBoundingClientRect().width + (parseFloat(css.marginLeft) || 0) + (parseFloat(css.marginRight) || 0) + gap;
       overflowed.unshift(record);

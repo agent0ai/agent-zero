@@ -343,6 +343,7 @@ def test_editor_toolbar_keeps_preview_toggle_left_and_editor_actions_in_one_grou
     history_group = editor_history_group(toolbar)
     assert history_group.index('title="Undo"') < history_group.index('title="Redo"')
     assert action_group.index("editor-save-button") < action_group.index("editor-save-as-button")
+    assert 'editor-save-button" data-overflow-keep' in action_group
     assert action_group.index("editor-save-as-button") < action_group.index('title="Rename"')
     assert action_group.index('title="Rename"') < action_group.index('title="Close File"') < action_group.index('title="Close All"')
     assert "editor-file-menu-button" not in toolbar and "editor-file-menu" not in toolbar

@@ -432,3 +432,38 @@ def test_browser_zoom_does_not_create_false_overflow():
                 page.evaluate("document.getElementById('host').style.width = '600px'")
                 playwright.expect(more).to_be_hidden()
             assert page.evaluate("Alpine.$data(document.body).clicks") == 5
+
+
+def test_kept_control_stays_visible_while_earlier_controls_collapse():
+    html = """<!doctype html><html><head>
+      <link rel="stylesheet" href="/css/overflow.css">
+      <style>#row { display: flex; gap: 8px; width: 600px; } #row button { width: 100px; height: 32px; }</style>
+      <script type="module">
+        import { registerOverflow } from '/js/overflow.js';
+        document.addEventListener('alpine:init', () => registerOverflow(Alpine));
+        await import('/vendor/alpine/alpine.min.js');
+      </script>
+    </head><body x-data>
+      <div id="row" x-overflow>
+        <button id="open">Open</button><button id="tree">Tree</button>
+        <button id="save" data-overflow-keep>Save</button><button id="close">Close</button>
+      </div>
+    </body></html>"""
+
+    with playwright.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except playwright.Error as error:
+            if "Executable doesn't exist" in str(error):
+                pytest.skip("An installed Playwright Chromium browser is required.")
+            raise
+        page = browser.new_page(viewport={"width": 900, "height": 400})
+        serve_page(page, html)
+        page.goto("http://overflow.test/")
+        page.wait_for_selector("#save")
+        page.evaluate("document.getElementById('row').style.width = '260px'")
+        playwright.expect(page.get_by_role("button", name="More controls", exact=True)).to_be_visible()
+        playwright.expect(page.locator("#save")).to_be_visible()
+        hidden = page.evaluate("[...document.querySelectorAll('#row > button[id]')].filter(b => b.classList.contains('overflow-hidden')).map(b => b.id)")
+        assert hidden == ["tree", "close"]
+        browser.close()

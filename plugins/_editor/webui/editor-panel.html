@@ -154,7 +154,7 @@
               <div class="editor-tool-group surface-toolbar-group editor-file-tools" x-show="$store.editor.session" data-overflow-section="file">
               <button
                 type="button"
-                class="editor-icon-button surface-control editor-save-button"
+                class="editor-icon-button surface-control editor-save-button" data-overflow-keep
                 :class="{ 'is-primary': $store.editor.dirty || $store.editor.saving }"
                 :title="$store.editor.saving ? 'Saving' : 'Save'"
                 :aria-label="$store.editor.saving ? 'Saving' : 'Save'"
