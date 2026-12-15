@@ -23,7 +23,7 @@
 ## Local Contracts
 
 - Core model code such as `models.py` must stay provider-agnostic. Do not add Codex, GitHub Copilot, Gemini, xAI, or other OAuth provider knowledge outside plugin-owned config or plugin hooks.
-- Keep the Codex client version explicitly pinned in `default_config.yaml` and update the pin with each adopted version (currently `0.177.3`) for upstream version headers and catalog discovery without an installed CLI. Existing saved plugin settings take precedence; this default does not migrate blank or explicit overrides. A blank override probes `codex --version` and omits the version if no CLI is available; it does not discover new releases.
+- A blank `codex.codex_version` (the default) sends the npm `latest` version of `@openai/codex` for upstream version headers and catalog discovery, cached in-process for an hour; registry failures fall back to `CODEX_FALLBACK_VERSION` in `helpers/codex.py`. An explicit setting pins the version. `startup_migration/_10_codex_version_auto.py` resets saved values matching a previously shipped default pin to blank; extend its set only if a pin is ever shipped again.
 - Add OAuth model providers in `_oauth/conf/model_providers.yaml`, not `_model_config/provider_metadata.yaml`.
 - Provider cards and model slot actions must be driven by backend provider status. Do not reintroduce hardcoded frontend provider lists or fallback provider catalogs.
 - OAuth account surfaces in settings, discovery, and onboarding must use the provider registry/status summary rather than Codex-only frontend state.

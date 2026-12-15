@@ -8,7 +8,6 @@ import json
 import os
 import secrets
 import stat
-import subprocess
 import threading
 import time
 import uuid
@@ -42,6 +41,10 @@ ACCESS_EXPIRY_MARGIN = timedelta(minutes=5)
 REFRESH_INTERVAL = timedelta(minutes=55)
 DEFAULT_CODEX_MODEL = "gpt-5.5"
 CODEX_ORIGINATOR = "codex_cli_rs"
+# Auto mode follows the npm release channel of the Codex CLI.
+CODEX_LATEST_URL = "https://registry.npmjs.org/@openai/codex/latest"
+CODEX_FALLBACK_VERSION = "0.177.4"
+CODEX_VERSION_TTL_SECONDS = 3600
 CLIENT_METADATA_INSTALLATION_ID = "x-codex-installation-id"
 CLIENT_METADATA_WINDOW_ID = "x-codex-window-id"
 CLIENT_METADATA_KEYS = (
@@ -71,6 +74,7 @@ USAGE_ENDPOINT_PATHS = (
 _AUTH_THREAD_LOCK = threading.RLock()
 # keep-alive pool for upstream calls; cookies are not persisted, so requests keep their explicit shape
 _UPSTREAM_SESSION = requests.Session()
+_latest_codex_version = ("", float("-inf"))
 _UPSTREAM_SESSION.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
 
 
@@ -1208,20 +1212,16 @@ def resolve_codex_version() -> str:
     configured = codex_config()["codex_version"]
     if configured:
         return configured
-    try:
-        result = subprocess.run(
-            ["codex", "--version"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        version = _extract_semver(result.stdout) or _extract_semver(result.stderr)
-        if version:
-            return version
-    except Exception:
-        pass
-    return ""
+    global _latest_codex_version
+    version, checked_at = _latest_codex_version
+    if time.monotonic() - checked_at > CODEX_VERSION_TTL_SECONDS:
+        try:
+            response = requests.get(CODEX_LATEST_URL, timeout=3)
+            version = _extract_semver(response.json().get("version", "")) or version
+        except Exception:
+            pass
+        _latest_codex_version = (version or CODEX_FALLBACK_VERSION, time.monotonic())
+    return _latest_codex_version[0]
 
 
 def resolve_installation_id() -> str:

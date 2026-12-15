@@ -21,7 +21,8 @@ codex:
   forced_workspace_id: ""
 
   upstream_base_url: "https://chatgpt.com/backend-api/codex"
-  codex_version: "0.177.3"
+  # Empty follows the latest Codex CLI release; set a version to pin it.
+  codex_version: ""
   models: []
   request_timeout_seconds: 120
 
