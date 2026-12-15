@@ -44,3 +44,9 @@ def test_core_reaches_the_plugin_by_key_and_never_installs_it():
     store = (ROOT / "webui/components/chat/model-gate-store.js").read_text(encoding="utf-8")
     assert "$store.modelGate.openDirectChat()" in gate
     assert 'openPluginConfig("_a0_acp")' in store
+
+    wizard = (ROOT / "plugins/_onboarding/webui/onboarding.html").read_text(encoding="utf-8")
+    wizard_store = (ROOT / "plugins/_onboarding/webui/onboarding-store.js").read_text(encoding="utf-8")
+    assert "setProviderMode('agent')" in wizard and "$store.onboarding.openDirectChat()" in wizard
+    assert '["local", "account", "agent"].includes(mode)' in wizard_store
+    assert 'openPluginConfig("_a0_acp")' in wizard_store

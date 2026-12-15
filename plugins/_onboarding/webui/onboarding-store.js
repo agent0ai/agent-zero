@@ -313,7 +313,7 @@ export const store = createStore("onboarding", {
   },
 
   setProviderMode(mode) {
-    this.providerMode = ["local", "account"].includes(mode) ? mode : "cloud";
+    this.providerMode = ["local", "account", "agent"].includes(mode) ? mode : "cloud";
   },
 
   goBack() {
@@ -864,6 +864,13 @@ export const store = createStore("onboarding", {
     installer.setBrowseFilter("tag:provider");
     installer.initialBrowseFilter = "tag:provider";
     await plugins.open("pluginHub");
+  },
+
+  // The path without a model: a coding agent answers chats itself, through the community plugin ACP Direct Chat.
+  async openDirectChat() {
+    const { store: plugins } = await import("/components/plugins/list/pluginListStore.js");
+    await window.closeModal?.();
+    await plugins.openPluginConfig("_a0_acp");
   },
 
   async openAdvancedSettings() {
