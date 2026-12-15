@@ -39,6 +39,7 @@ def test_core_reaches_the_plugin_by_key_and_never_installs_it():
     # Agent Zero's profile and preset live in the other view, as dropdowns
     direct, lead = page.split("""<div x-show="view === 'direct'">""")[1].split("""<div x-show="view === 'lead'">""")
     assert "config." not in direct and "<select" not in direct
+    assert "a0 acp --host ${window.location.origin}" in page and "copyCommand()" in lead
     assert '<select x-model="config.agent_profile">' in lead and '<select x-model="config.model_preset">' in lead
     for forbidden in ("install_plugin", "toggle_plugin", "tag:"):
         assert forbidden not in page

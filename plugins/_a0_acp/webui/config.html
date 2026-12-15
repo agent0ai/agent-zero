@@ -12,6 +12,16 @@
              opening: false,
              profiles: [],
              presets: [],
+             command: `a0 acp --host ${window.location.origin}`,
+             copied: false,
+             async copyCommand() {
+               const { copyToClipboard } = await import('/components/messages/action-buttons/simple-action-buttons.js');
+               try {
+                 await copyToClipboard(this.command);
+                 this.copied = true;
+                 setTimeout(() => (this.copied = false), 3000);
+               } catch { globalThis.toastFrontendError?.('Could not copy the command. Select it and copy it by hand.', 'Agent Client Protocol'); }
+             },
              async load() {
                const { callJsonApi } = await import('/js/api.js');
                const [list, profiles, presets] = await Promise.all([
@@ -90,8 +100,19 @@
         </div>
 
         <div x-show="view === 'lead'">
-        <div class="section-title">Editors</div>
-        <div class="section-description">Use Agent Zero from an ACP-capable editor through the A0 CLI running on the editor computer.</div>
+        <div class="section-title">Use this Agent Zero in an editor or another agent</div>
+        <div class="section-description">This Agent Zero instance can work as an agent inside any ACP-capable editor or agent, such as Zed or a JetBrains IDE. Add this command there as a custom ACP agent. It needs A0 CLI on that computer, and an address that computer can reach.</div>
+
+        <div class="acp-command">
+          <code x-text="command"></code>
+          <button type="button" class="btn btn-field" @click="copyCommand()">
+            <x-icon aria-hidden="true" :name="copied ? 'check' : 'content_copy'"></x-icon>
+            <span x-text="copied ? 'Copied' : 'Copy'"></span>
+          </button>
+        </div>
+
+        <div class="section-title">Editor sessions</div>
+        <div class="section-description">Settings for the sessions those editors and agents open here.</div>
 
         <div class="field">
           <div class="field-label">
@@ -174,11 +195,6 @@
             </label>
           </div>
         </div>
-
-        <div class="field">
-          <div class="field-label"><div class="field-title">Editor command</div></div>
-          <div class="field-control"><code>a0 acp --host &lt;agent-zero-url&gt;</code></div>
-        </div>
         </div>
       </div>
     </template>
@@ -222,6 +238,20 @@
       white-space: nowrap;
     }
     .acp-mode-foot { margin-top: auto; padding-top: 0.25rem; font-size: 0.8rem; opacity: 0.8; }
+    .acp-command {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+      margin: 0.75rem 0 1.5rem;
+      padding: 0.6rem 0.6rem 0.6rem 1rem;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      background: var(--color-panel);
+    }
+    .acp-command code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+    .acp-command .btn { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0; }
+    .acp-command .btn x-icon { font-size: 1rem; }
     @media (prefers-reduced-motion: reduce) { .acp-mode { transition: none; } }
   </style>
 </body>
