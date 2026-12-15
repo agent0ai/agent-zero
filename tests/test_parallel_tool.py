@@ -1659,3 +1659,32 @@ async def test_parallel_await_failure_updates_pending_step_instead_of_lingering(
     assert steps[0].heading == "icon://error Parallel jobs failed"
     assert steps[0].content == response.message
     assert steps[0].kvps == {"action": "await"}
+
+
+@pytest.mark.asyncio
+async def test_parallel_await_intervention_stops_pending_step_without_error(monkeypatch) -> None:
+    from helpers.errors import InterventionException
+    from tools.parallel import ParallelTool
+
+    async def intervened_await(agent, job_ids, **kwargs):
+        raise InterventionException("user message")
+
+    monkeypatch.setattr(parallel_tools, "await_parallel_jobs", intervened_await)
+    agent = _FakeAgent()
+    tool = ParallelTool(
+        agent,  # type: ignore[arg-type]
+        "parallel",
+        None,
+        {"action": "await", "job_ids": ["job-7"]},
+        "",
+        None,
+    )
+
+    with pytest.raises(InterventionException):
+        await tool.execute(**tool.args)
+
+    steps = _parallel_steps(agent)
+    assert len(steps) == 1
+    assert steps[0].heading == "icon://pause Stopped awaiting parallel jobs"
+    assert steps[0].content == "The jobs keep running."
+    assert steps[0].kvps == {"action": "await", "job_ids": ["job-7"]}

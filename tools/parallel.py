@@ -3,6 +3,7 @@ import uuid
 
 from helpers.tool import Tool, Response, coerce_bool
 from helpers import parallel_tools
+from helpers.errors import InterventionException
 from helpers.log import LogItem
 from helpers.print_style import PrintStyle
 from helpers.strings import sanitize_string
@@ -170,6 +171,17 @@ class ParallelTool(Tool):
                 )
                 return Response(message=message, break_loop=False)
             return self._error_response(message, _action_kvps(action))
+        except InterventionException:
+            # a user message ends the wait, not the jobs, which keep running and can be awaited again
+            if pending_step is not None:
+                label = _action_label(action or "await").lower()
+                self._update_step(
+                    pending_step,
+                    f"icon://pause Stopped {label} parallel jobs",
+                    "The jobs keep running.",
+                    {"action": action or "await", "job_ids": all_job_ids},
+                )
+            raise
         except Exception as exc:
             # unexpected failures must not leave a pending row running forever
             if pending_step is not None:
