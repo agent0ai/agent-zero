@@ -666,6 +666,7 @@ const aceEditor = {
 };
 globalThis.ace = { edit: container => { aceState.container = container; return aceEditor; } };
 globalThis.window = globalThis;
+globalThis.confirm ??= () => (typeof confirmResult === "undefined" ? true : confirmResult);
 globalThis.document = {
   dispatchEvent: (event) => calls.push({ endpoint: "event", payload: event.type }),
   createElement: () => ({ textContent: "", get innerHTML() { return this.textContent; } }),
@@ -760,7 +761,7 @@ store.instructions.value = "Plain instructions";
 if (store.promptVariableExample !== "{{name}}") throw new Error("variable hint fallback missing");
 store.instructions.value = originalInstructions;
 store.state.model_preset = { has_override: false, effective: "Current" };
-if (store.draftPolicyState().modelPreset !== "Current") throw new Error("the model preset did not start on the preset in use");
+if (store.draftPolicyState().modelPreset !== "") throw new Error("an inherited preset did not start on Use current preset");
 store.state.model_preset = { has_override: true, override: "Codex", effective: "Codex" };
 if (store.draftPolicyState().modelPreset !== "Codex") throw new Error("an override preset did not start selected");
 store.state.model_preset.effective = "Current";
@@ -1214,11 +1215,9 @@ def test_global_editor_surface_is_folded_into_the_profile_editor() -> None:
     assert "Global settings" in store
     assert 'scope-picker' not in modal
     assert "Every profile, all projects" not in modal
-    assert "navItems" in modal and "navItems" in store
+    assert "item.id !== '1' || !$store.agentEditor.isGlobal" in modal
     assert 'get isGlobal()' in store
-    assert 'makeGlobalDraft()' in store
     assert 'buildGlobalPatch()' in store
-    assert 'reloadGlobalScope' in store
     assert 'action: "plan_global"' in store
     assert 'action: "save_global"' in store
 
@@ -1253,7 +1252,6 @@ const callJsonApi = async (endpoint, payload) => {
   if (payload?.action === "global_editor") return {
     ok: true,
     state: {
-      scope: { layer: payload.layer, project_name: payload.project_name },
       profile: { id: "", origin: "", built_in: false, deletable: false, metadata: { title: {}, description: {}, context: {}, avatar: {} }, avatar_url: "" },
       prompts: [
         { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Shared instructions", inherited: "Framework default", state: "Default", has_override: false, source_chain: [] },
@@ -1278,6 +1276,7 @@ const showConfirmDialog = async () => true;
 const chatsStore = { selected: "", selectedContext: null };
 const modelConfigStore = { loadAgentProfiles: async () => {} };
 globalThis.window = globalThis;
+globalThis.confirm ??= () => (typeof confirmResult === "undefined" ? true : confirmResult);
 globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
 globalThis.sessionStorage = { setItem: () => {}, getItem: () => "", removeItem: () => {} };
 globalThis.localStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
@@ -1286,12 +1285,10 @@ globalThis.justToast = (...args) => toasts.push(args);
 """
     checks = r"""
 const assert = (await import('node:assert/strict')).default;
-store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.intent = { view: "global", profileId: "", contextId: "", projectName: "" };
 store.view = "editor";
 store.mode = "easy";
 store.section = "2";
-store.layer = "user";
-store.scopeProject = "";
 await store.loadGlobal();
 assert.equal(store.promptDisplayState(store.instructions), "Default");
 
@@ -1343,7 +1340,6 @@ const callJsonApi = async (_endpoint, payload) => {
     return {
       ok: true,
       state: {
-        scope: { layer: payload.layer, project_name: payload.project_name },
         profile: { id: "", origin: "", built_in: false, deletable: false, metadata: { title: {}, description: {}, context: {}, avatar: {} }, avatar_url: "" },
         prompts: [
           { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Shared instructions", inherited: "Framework default", state: "Default", has_override: false, source_chain: [] },
@@ -1365,6 +1361,7 @@ const showConfirmDialog = async () => true;
 const chatsStore = { selected: "", selectedContext: null };
 const modelConfigStore = { loadAgentProfiles: async () => {} };
 globalThis.window = globalThis;
+globalThis.confirm ??= () => (typeof confirmResult === "undefined" ? true : confirmResult);
 globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
 globalThis.sessionStorage = { setItem: () => {}, getItem: () => "", removeItem: () => {} };
 globalThis.localStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
@@ -1373,18 +1370,17 @@ globalThis.justToast = () => {};
 """
     checks = r"""
 const assert = (await import('node:assert/strict')).default;
-store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.intent = { view: "global", profileId: "", contextId: "", projectName: "" };
 store.view = "editor";
 store.mode = "easy";
 store.section = "2";
-store.layer = "user";
-store.scopeProject = "";
 await store.loadGlobal();
 store.instructions.value = "Edit confirmed as discarded";
 
 let release;
 pendingLoad = new Promise((resolve) => { release = resolve; });
-const switching = store.reloadGlobalScope("project", "demo");
+store.projectName = "demo";
+const switching = store.onScopeChanged();
 await null; await null; await null; await null;
 assert.equal(store.loading, true);
 assert.equal(await store.save(), false, "a save during a scope load is refused");
@@ -1392,15 +1388,15 @@ assert.equal(calls.some(call => call.action === "save_global"), false, "the old 
 release();
 pendingLoad = null;
 await switching;
-assert.equal(store.layer, "project");
+assert.equal(store.intent.projectName, "demo");
 assert.equal(store.instructions.value, "Shared instructions");
 
 failLoad = true;
 store.instructions.value = "Edit kept by the failed switch";
-await store.reloadGlobalScope("user", "");
-assert.equal(store.layer, "project", "a failed load keeps the loaded layer");
-assert.equal(store.scopeProject, "demo");
-assert.equal(store.projectName, "demo");
+store.projectName = "";
+await store.onScopeChanged();
+assert.equal(store.intent.projectName, "demo", "a failed load keeps the loaded scope");
+assert.equal(store.projectName, "demo", "a failed load restores the selector");
 assert.equal(store.instructions.value, "Edit kept by the failed switch", "a failed load keeps the previous draft");
 assert.equal(calls.some(call => call.action === "plan_global"), false, "a failed load previews no plan");
 """
@@ -1427,7 +1423,6 @@ const callJsonApi = async (endpoint, payload) => {
   if (payload?.action === "global_editor") return {
     ok: true,
     state: {
-      scope: { layer: payload.layer, project_name: payload.project_name },
       profile: { id: "", origin: "", built_in: false, deletable: false, metadata: { title: {}, description: {}, context: {}, avatar: {} }, avatar_url: "" },
       prompts: [
         { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Shared instructions", inherited: "Framework default", state: "Default", has_override: false, source_chain: [] },
@@ -1452,6 +1447,7 @@ const showConfirmDialog = async options => { confirmations.push(options); return
 const chatsStore = { selected: "", selectedContext: null };
 const modelConfigStore = { loadAgentProfiles: async () => {} };
 globalThis.window = globalThis;
+globalThis.confirm ??= () => (typeof confirmResult === "undefined" ? true : confirmResult);
 globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
 globalThis.sessionStorage = { setItem: () => {}, getItem: () => "", removeItem: () => {} };
 globalThis.localStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
@@ -1460,20 +1456,15 @@ globalThis.justToast = (...args) => toasts.push(args);
 """
     checks = r"""
 const assert = (await import('node:assert/strict')).default;
-store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.intent = { view: "global", profileId: "", contextId: "", projectName: "" };
 store.mode = "advanced";
 store.section = "1";
-store.layer = "user";
-store.scopeProject = "";
 await store.mount({ isConnected: true, querySelector: () => null, closest: () => null });
 assert.equal(store.view, "editor");
 assert.equal(store.mode, "easy", "opening global settings starts in Easy mode");
 assert.equal(store.section, "2", "a stale saved Identity section moves to Prompt files");
 assert.equal(store.advancedLoaded, true);
-assert.equal(store.projectName, "", "the scope selector mirrors the loaded layer");
-assert.deepEqual(store.navItems.map(item => item.id), ["2", "3", "4", "5", "6"], "the global nav omits the identity section");
-assert.equal(store.navItems.some(item => item.label === "Identity"), false);
-assert.deepEqual(store.navItems.map(item => item.label), ["Prompt files", "Tools", "MCPs", "Skills", "Review"]);
+assert.equal(store.projectName, "", "global settings open on the Global scope");
 assert.equal(store.validationIssues().length, 0, "a loaded global draft starts valid");
 assert.equal(store.title, "Global settings");
 
@@ -1486,17 +1477,12 @@ assert.deepEqual(store.buildGlobalPatch().prompts.set, { [SPECIFICS]: "Rewritten
 
 store.projectName = "demo";
 await store.onScopeChanged();
-assert.deepEqual(
-  [store.layer, store.scopeProject, store.loadedLayer, store.loadedProject],
-  ["project", "demo", "project", "demo"],
-  "the topbar selector selects the project layer",
-);
+assert.deepEqual([store.projectName, store.intent.projectName], ["demo", "demo"], "the topbar selector loads the project scope");
 assert.equal(calls.some(call => call.payload?.action === "global_editor" && call.payload?.project_name === "demo"), true);
 assert.equal(store.projectName, "demo");
 store.projectName = "";
 await store.onScopeChanged();
-assert.equal(store.layer, "user", "the topbar selector returns to the user layer");
-assert.equal(store.scopeProject, "");
+assert.equal(store.intent.projectName, "", "the topbar selector returns to Global");
 assert.equal(store.projectName, "");
 assert.equal(store.dirty, false, "a scope reload starts clean");
 
@@ -1504,15 +1490,14 @@ store.instructions.value = "Unsaved layer edit";
 store.projectName = "demo";
 confirmResult = false;
 await store.onScopeChanged();
-assert.equal(store.layer, "user", "a cancelled scope change keeps the loaded layer");
+assert.equal(store.intent.projectName, "", "a cancelled scope change keeps the loaded scope");
 assert.equal(store.projectName, "", "a cancelled scope change reverts the selector");
 assert.equal(store.instructions.value, "Unsaved layer edit", "a cancelled scope change keeps the draft");
 assert.equal(store.dirty, true);
 confirmResult = true;
 store.projectName = "demo";
 await store.onScopeChanged();
-assert.equal(store.layer, "project", "a confirmed scope change reloads the draft");
-assert.equal(store.scopeProject, "demo");
+assert.equal(store.intent.projectName, "demo", "a confirmed scope change reloads the draft");
 assert.equal(store.instructions.value, "Shared instructions", "a scope reload discards unsaved edits");
 assert.equal(store.dirty, false);
 
@@ -1552,7 +1537,6 @@ const callJsonApi = async (_endpoint, payload) => {
   if (payload?.action === "global_editor") return {
     ok: true,
     state: {
-      scope: { layer: payload.layer, project_name: payload.project_name },
       profile: { id: "", origin: "", built_in: false, deletable: false, metadata: { title: {}, description: {}, context: {}, avatar: {} }, avatar_url: "" },
       prompts: [
         { filename: SPECIFICS, group: "2.1", group_label: "Agent instructions", effective: "Shared instructions", inherited: "Framework default", state: "Default", has_override: false, source_chain: [] },
@@ -1572,6 +1556,7 @@ const showConfirmDialog = async () => true;
 const chatsStore = { selected: "", selectedContext: null };
 const modelConfigStore = { loadAgentProfiles: async () => {} };
 globalThis.window = globalThis;
+globalThis.confirm ??= () => (typeof confirmResult === "undefined" ? true : confirmResult);
 globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
 globalThis.sessionStorage = { setItem: () => {}, getItem: () => "", removeItem: () => {} };
 globalThis.localStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
@@ -1583,7 +1568,7 @@ const assert = (await import('node:assert/strict')).default;
 const root = { isConnected: true, querySelector: () => null, closest: () => null };
 
 store.root = root;
-store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.intent = { view: "global", profileId: "", contextId: "", projectName: "" };
 store.mode = "advanced";
 store.section = "2";
 isModalOpenResult = true;
@@ -1607,24 +1592,22 @@ assert.equal(closeCount, 3, "the confirmed replacement tears the previous surfac
 assert.equal(openCount, 2, "a fresh entry point opens one surface");
 assert.equal(store.intent.view, "manage");
 
-store.intent = { view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" };
+store.intent = { view: "global", profileId: "", contextId: "", projectName: "" };
 store.mode = "advanced";
 store.section = "2";
-store.layer = "user";
-store.scopeProject = "";
 store.projectName = "";
 await store.loadGlobal();
 assert.equal(store.mode, "advanced", "a scope reload keeps the chosen editor mode");
 await store.setMode("advanced", "6", false);
 store.projectName = "demo";
 await store.onScopeChanged();
-assert.equal(store.layer, "project");
-assert.equal(store.mode, "advanced", "switching layers keeps the Advanced view");
+assert.equal(store.intent.projectName, "demo");
+assert.equal(store.mode, "advanced", "switching scopes keeps the Advanced view");
 assert.equal(store.section, "6");
-assert.deepEqual(calls.at(-1), { action: "plan_global", patch: store.buildGlobalPatch() }, "Review recomputes the plan for the new layer");
+assert.deepEqual(calls.at(-1), { action: "plan_global", patch: store.buildGlobalPatch() }, "Review recomputes the plan for the new scope");
 store.projectName = "";
 await store.onScopeChanged();
-assert.equal(store.layer, "user");
+assert.equal(store.intent.projectName, "");
 assert.equal(store.mode, "advanced", "switching back keeps the Advanced view");
 store.projectName = "demo";
 await store.onScopeChanged();

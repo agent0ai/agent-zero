@@ -34,7 +34,6 @@ USER_AGENTS_ROOT = Path(files.get_abs_path(subagents.USER_AGENTS_DIR))
 USER_PROMPTS_ROOT = Path(files.get_abs_path("usr", "prompts"))
 USER_PLUGINS_ROOT = Path(files.get_abs_path(files.USER_DIR, files.PLUGINS_DIR))
 FRAMEWORK_PROMPTS_ROOT = Path(files.get_abs_path("prompts"))
-GLOBAL_PROMPT_LAYERS = ("user", "project")
 STAGED_AVATAR_ROOT = Path(files.get_abs_path("tmp", "agent-editor"))
 _TOOL_POLICY_KEYS = ("mode", "default", "mcp_default", "allowed", "blocked")
 _MUTATION_LOCK = threading.RLock()
@@ -91,7 +90,6 @@ class ChangePlan:
     remove_empty_root: bool = False
     root: Path | None = None
     extra_roots: tuple[Path, ...] = ()
-    scope_layer: str = "user"
 
     def write(self, path: Path, content: str | bytes) -> None:
         payload = content.encode("utf-8") if isinstance(content, str) else content
@@ -357,34 +355,22 @@ def _editor_skill_catalog(
     return skill_catalog
 
 
-def _scope_config_path(plugin_name: str, layer: str, project_name: str) -> Path:
-    return _profile_config_path(
-        "",
-        plugin_name,
-        project_name if layer == "project" else "",
-    )
-
-
-def build_global_editor_state(layer: str, project_name: str = "") -> dict[str, Any]:
-    layer = validate_global_prompt_layer(layer, project_name)
-    if layer == "project":
+def build_global_editor_state(project_name: str = "") -> dict[str, Any]:
+    if project_name:
         project_name = projects.validate_project_name(project_name)
     from plugins._model_config.helpers import model_config
 
-    agent = EditorAgent("", _EditorContext(project_name if layer == "project" else ""))
+    agent = EditorAgent("", _EditorContext(project_name))
     skill_scope = _read_mapping(
-        _scope_config_path(skills.ACTIVE_SKILLS_PLUGIN_NAME, layer, project_name)
+        _profile_config_path("", skills.ACTIVE_SKILLS_PLUGIN_NAME, project_name)
     )
     skill_policy = skills.normalize_visibility_policy(
         skill_scope.get("visibility_policy")
     )
     effective_skill_policy = skills.get_visibility_policy(agent)
-    model_scope = _read_mapping(
-        _scope_config_path("_model_config", layer, project_name)
-    )
+    model_scope = _read_mapping(_profile_config_path("", "_model_config", project_name))
     # Neutral profile stub so the shared workspace renders without identity.
     return {
-        "scope": {"layer": layer, "project_name": project_name},
         "profile": {
             "id": "",
             "origin": "",
@@ -398,13 +384,11 @@ def build_global_editor_state(layer: str, project_name: str = "") -> dict[str, A
             },
             "avatar_url": "",
         },
-        "prompts": global_prompt_catalog(layer, project_name),
+        "prompts": global_prompt_catalog(project_name),
         "prompts_complete": True,
         "tools": _editor_tool_state(
             agent,
-            _read_mapping(
-                _scope_config_path(tool_policy.PLUGIN_NAME, layer, project_name)
-            ),
+            _read_mapping(_profile_config_path("", tool_policy.PLUGIN_NAME, project_name)),
         ),
         "skills": {
             "policy": skill_policy,
@@ -685,88 +669,47 @@ def _prompt_catalog_rows(
     return result
 
 
-def validate_global_prompt_layer(layer: Any, project_name: str) -> str:
-    value = str(layer or "").strip().lower()
-    if value not in GLOBAL_PROMPT_LAYERS:
-        raise ValueError("Global prompt layer must be user or project.")
-    if value == "project" and not project_name:
-        raise ValueError("Choose a project for project-level global prompts.")
-    return value
-
-
-def global_prompt_root(layer: str, project_name: str = "") -> Path:
-    if layer == "project":
+def global_prompt_root(project_name: str = "") -> Path:
+    if project_name:
         return Path(projects.get_project_meta(project_name, "prompts"))
     return USER_PROMPTS_ROOT
 
 
-def global_prompt_roots(layer: str, project_name: str = "") -> list[Path]:
-    agent = EditorAgent("", _EditorContext(project_name) if layer == "project" else None)
-    paths = subagents.get_paths(agent, "prompts", include_project=layer == "project")
-    return [Path(path) for path in paths]
-
-
 def global_prompt_catalog(
-    layer: str,
     project_name: str = "",
     *,
     names: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    layer = validate_global_prompt_layer(layer, project_name)
-    roots = global_prompt_roots(layer, project_name)
-    sources = {
-        root: _global_prompt_source(
-            root,
-            global_prompt_root(layer, project_name),
-            layer,
-            project_name,
-        )
-        for root in roots
-    }
+    agent = EditorAgent("", _EditorContext(project_name) if project_name else None)
+    roots = [
+        Path(path)
+        for path in subagents.get_paths(agent, "prompts", include_project=bool(project_name))
+    ]
+    project_root = Path(projects.get_project_meta(project_name)) if project_name else None
+    scope_root = global_prompt_root(project_name)
+    sources = {root: _prompt_source(root, scope_root, project_root) for root in roots}
     return _prompt_catalog_rows(roots, sources, names, force_names=set())
-
-
-def _global_prompt_source(
-    root: Path, scope_root: Path, layer: str, project_name: str
-) -> tuple[str, str]:
-    if root.resolve() == scope_root.resolve():
-        return "scope", f"Project · {project_name}" if layer == "project" else "Global"
-    project_root = (
-        Path(projects.get_project_meta(project_name, "prompts")) if project_name else None
-    )
-    if project_root and root.resolve() == project_root.resolve():
-        return "project", f"Project · {project_name}"
-    plugin = plugins.get_plugin_name_from_path(root)
-    if plugin:
-        return "plugin", f"Plugin · {plugin}"
-    if root.resolve() == FRAMEWORK_PROMPTS_ROOT.resolve():
-        return "framework", "Framework"
-    if root.resolve() == USER_PROMPTS_ROOT.resolve():
-        return "user", "Global"
-    return "global", "Global"
 
 
 def build_global_change_plan(patch: dict[str, Any]) -> ChangePlan:
     if not isinstance(patch, dict):
         raise ValueError("The save patch must be an object.")
-    layer = validate_global_prompt_layer(patch.get("layer"), patch.get("project_name") or "")
     project_name = str(patch.get("project_name") or "")
-    if layer == "project":
+    if project_name:
         project_name = projects.validate_project_name(project_name)
         if not Path(projects.get_project_folder(project_name)).is_dir():
             raise ValueError("Project not found.")
     plan = ChangePlan(
         project_name=project_name,
-        root=global_prompt_root(layer, project_name),
-        scope_layer=layer,
+        root=global_prompt_root(project_name),
         extra_roots=(
             (Path(projects.get_project_meta(project_name, files.PLUGINS_DIR)),)
-            if layer == "project"
+            if project_name
             else (USER_PLUGINS_ROOT,)
         ),
     )
     if patch.get("prompts") is not None:
-        _plan_global_prompts(plan, patch)
+        _plan_prompts(plan, patch.get("prompts"), None, creating=False, easy=True)
     if patch.get("tool_policy") is not None:
         _plan_tool_policy(plan, patch.get("tool_policy"))
     if patch.get("skill_policy") is not None:
@@ -774,56 +717,6 @@ def build_global_change_plan(patch: dict[str, Any]) -> ChangePlan:
     if patch.get("model_preset") is not None:
         _plan_model_preset(plan, patch.get("model_preset"))
     return plan
-
-
-def _plan_global_prompts(plan: ChangePlan, patch: dict[str, Any]) -> None:
-    layer = validate_global_prompt_layer(patch.get("layer"), plan.project_name)
-    section = _mapping(patch.get("prompts"), "prompts")
-    set_values = _mapping(section.get("set", {}), "prompts.set")
-    reset_values = _string_list(section.get("reset", []), "prompts.reset")
-    if set(set_values).intersection(reset_values):
-        raise ValueError("A prompt cannot be set and reset in one save.")
-
-    catalog = {
-        item["filename"]: item
-        for item in global_prompt_catalog(layer, plan.project_name)
-    }
-    root = plan.root or global_prompt_root(layer, plan.project_name)
-    total = 0
-    for filename, content in set_values.items():
-        item = _global_prompt_target(filename, catalog)
-        if not isinstance(content, str):
-            raise ValueError(f'Prompt file "{filename}" must contain UTF-8 text.')
-        if "\0" in content:
-            raise ValueError(f'Prompt file "{filename}" contains a NUL character.')
-        payload_size = len(content.encode("utf-8"))
-        if payload_size > MAX_PROMPT_BYTES:
-            raise ValueError(f'Prompt file "{filename}" is too large.')
-        total += payload_size
-        if filename == SPECIFICS_FILE and not content.strip():
-            raise ValueError(
-                "Instructions can’t be empty. To remove your changes, use "
-                "Reset to default."
-            )
-        if (
-            item.get("inherited_source")
-            and content == item.get("inherited", "")
-        ):
-            plan.delete(root / filename)
-        else:
-            plan.write(root / filename, content)
-    if total > MAX_PROMPTS_BYTES:
-        raise ValueError("The combined prompt changes are too large.")
-    for filename in reset_values:
-        _global_prompt_target(filename, catalog)
-        plan.delete(root / filename)
-
-
-def _global_prompt_target(filename: Any, catalog: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    value = str(filename or "")
-    if value not in catalog or not value.endswith(".md") or value in NON_PROMPT_MARKDOWN:
-        raise ValueError(f'Prompt file "{value}" is not in the editor catalog.')
-    return catalog[value]
 
 
 def effective_avatar_path(profile_id: str, context: Any | None = None) -> Path | None:
@@ -935,7 +828,7 @@ def _prompt_source(
     bundled_agents = Path(files.get_abs_path("agents"))
     if files.is_in_dir(str(root), str(bundled_agents)):
         return "profile", root.parent.name.replace("-", " ").title()
-    if root.resolve() == Path(files.get_abs_path("prompts")).resolve():
+    if root.resolve() == FRAMEWORK_PROMPTS_ROOT.resolve():
         return "framework", "Framework"
     return "global", "Global"
 
@@ -983,12 +876,6 @@ def _profile_config_path(
             plugins.CONFIG_FILE_NAME,
         )
     )
-
-
-def _plan_config_path(plan: ChangePlan, plugin_name: str) -> Path:
-    if plan.profile_id:
-        return _profile_config_path(plan.profile_id, plugin_name, plan.project_name)
-    return _scope_config_path(plugin_name, plan.scope_layer, plan.project_name)
 
 
 def _relative_source(path: Path | None) -> str:
@@ -1306,8 +1193,13 @@ def _plan_prompts(
     if set(set_values).intersection(reset_values):
         raise ValueError("A prompt cannot be set and reset in one save.")
 
-    agent = EditorAgent(plan.profile_id, context)
-    catalog = {item["filename"]: item for item in prompt_catalog(agent)}
+    if plan.profile_id:
+        rows = prompt_catalog(EditorAgent(plan.profile_id, context))
+        root = _profile_root(plan.profile_id, plan.project_name) / "prompts"
+    else:
+        rows = global_prompt_catalog(plan.project_name)
+        root = plan.root
+    catalog = {item["filename"]: item for item in rows}
     for filename in [*set_values, *reset_values]:
         if filename not in catalog:
             raise ValueError(f'Prompt file "{filename}" is not in the editor catalog.')
@@ -1325,10 +1217,10 @@ def _plan_prompts(
         if easy and filename == SPECIFICS_FILE and not content.strip():
             raise ValueError(
                 "Instructions can’t be empty. To remove your changes, use "
-                "Restore original instructions."
+                + ("Restore original instructions." if plan.profile_id else "Reset to default.")
             )
         item = catalog[filename]
-        path = _profile_root(plan.profile_id, plan.project_name) / "prompts" / filename
+        path = root / filename
         if (
             not creating
             and item.get("inherited_source")
@@ -1341,15 +1233,13 @@ def _plan_prompts(
     if total > MAX_PROMPTS_BYTES:
         raise ValueError("The combined prompt changes are too large.")
     for filename in reset_values:
-        plan.delete(
-            _profile_root(plan.profile_id, plan.project_name) / "prompts" / filename
-        )
+        plan.delete(root / filename)
 
 
 def _plan_model_preset(plan: ChangePlan, value: Any) -> None:
     section = _mapping(value, "model_preset")
     mode = str(section.get("mode") or "inherit").strip().lower()
-    path = _plan_config_path(plan, "_model_config")
+    path = _profile_config_path(plan.profile_id, "_model_config", plan.project_name)
     data = _read_mapping_strict(path, "model preset configuration")
 
     from plugins._model_config.helpers import model_config
@@ -1370,7 +1260,7 @@ def _plan_model_preset(plan: ChangePlan, value: Any) -> None:
 def _plan_tool_policy(plan: ChangePlan, value: Any) -> None:
     section = _mapping(value, "tool_policy")
     mode = str(section.get("mode") or "inherit").strip().lower()
-    path = _plan_config_path(plan, tool_policy.PLUGIN_NAME)
+    path = _profile_config_path(plan.profile_id, tool_policy.PLUGIN_NAME, plan.project_name)
     data = _read_mapping_strict(path, "tool policy configuration")
 
     if mode == "inherit":
@@ -1403,7 +1293,7 @@ def _plan_tool_policy(plan: ChangePlan, value: Any) -> None:
 def _plan_skill_policy(plan: ChangePlan, value: Any) -> None:
     section = _mapping(value, "skill_policy")
     mode = str(section.get("mode") or "inherit").strip().lower()
-    path = _plan_config_path(plan, skills.ACTIVE_SKILLS_PLUGIN_NAME)
+    path = _profile_config_path(plan.profile_id, skills.ACTIVE_SKILLS_PLUGIN_NAME, plan.project_name)
     data = _read_mapping_strict(path, "skill policy configuration")
 
     if mode == "inherit":

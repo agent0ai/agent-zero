@@ -12,15 +12,6 @@ const SPECIFICS = "agent.system.main.specifics.md";
 const LAST_SECTION_KEY = "agent-editor-last-section";
 const READY_NOTE_KEY = "agent-editor-ready-note";
 const PROFILE_ID = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/;
-const GLOBAL_PROFILE_ID = "__global__";
-const ADVANCED_SECTIONS = [
-  {id: "1", label: "Identity"},
-  {id: "2", label: "Prompt files"},
-  {id: "3", label: "Tools"},
-  {id: "4", label: "MCPs"},
-  {id: "5", label: "Skills"},
-  {id: "6", label: "Review"},
-];
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const unique = (values) => [...new Set((values || []).map(String).filter(Boolean))];
@@ -134,10 +125,6 @@ const model = {
   avatarUploading: false,
   error: "",
   state: null,
-  layer: "user",
-  scopeProject: "",
-  loadedLayer: "user",
-  loadedProject: "",
   projects: [],
   projectName: "",
   profiles: [],
@@ -252,8 +239,7 @@ const model = {
       return;
     }
     if (this.intent.view === "global") {
-      this.layer = "user";
-      this.scopeProject = "";
+      this.projectName = "";
       await this.loadGlobal();
       return;
     }
@@ -280,62 +266,27 @@ const model = {
   },
 
   async openGlobal() {
-    return await this.openSurface({ view: "global", profileId: GLOBAL_PROFILE_ID, contextId: "", projectName: "" });
+    return await this.openSurface({ view: "global", profileId: "", contextId: "", projectName: "" });
   },
 
   async loadGlobal() {
     this.loading = true;
     this.error = "";
     try {
-      const data = await callJsonApi(API, {
-        action: "global_editor",
-        layer: this.layer,
-        project_name: this.scopeProject,
-      });
+      const data = await callJsonApi(API, { action: "global_editor", project_name: this.projectName });
       this.state = data.state;
-      this.loadedLayer = this.layer;
-      this.loadedProject = this.scopeProject;
-      this.projectName = this.scopeProject;
-      this.intent = { ...this.intent, view: "global", profileId: GLOBAL_PROFILE_ID };
+      this.intent = { ...this.intent, projectName: this.projectName };
       this.view = "editor";
       this.makeDraft(false);
       this.setModalTitle("Global settings");
       if (this.section === "1") this.section = "2";
       this.syncSurface();
     } catch (error) {
+      this.projectName = this.intent.projectName || "";
       this.error = error.message || String(error);
     } finally {
       this.loading = false;
     }
-  },
-
-  async reloadGlobalScope(layer, projectName) {
-    const previous = { layer: this.loadedLayer, project: this.loadedProject };
-    const next = {
-      layer: layer === "project" ? "project" : "user",
-      project: layer === "project" ? (projectName || this.projects[0]?.key || "") : "",
-    };
-    if (previous.layer === next.layer && previous.project === next.project) return;
-    if (this.dirty
-      && !await showConfirmDialog({
-        title: "Change global scope?",
-        message: "<p>Changing scope will discard your unsaved changes.</p>",
-        confirmText: "Discard and change",
-        type: "danger",
-      })) {
-      this.layer = previous.layer;
-      this.scopeProject = previous.project;
-      this.projectName = previous.project;
-      return;
-    }
-    this.layer = next.layer;
-    this.scopeProject = next.project;
-    const reviewActive = this.mode === "advanced" && this.section === "6";
-    await this.loadGlobal();
-    if (reviewActive) await this.previewPlan();
-    this.layer = this.loadedLayer;
-    this.scopeProject = this.loadedProject;
-    this.projectName = this.loadedProject;
   },
 
   async loadProjects() {
@@ -359,16 +310,6 @@ const model = {
 
   get isGlobal() {
     return this.intent?.view === "global";
-  },
-
-  get scopeIsProject() {
-    return this.isGlobal ? this.layer === "project" : Boolean(this.projectName);
-  },
-
-  get navItems() {
-    return this.isGlobal
-      ? ADVANCED_SECTIONS.filter((item) => item.id !== "1")
-      : ADVANCED_SECTIONS;
   },
 
   get inheritedLabel() {
@@ -493,10 +434,6 @@ const model = {
   },
 
   async onScopeChanged() {
-    if (this.isGlobal) {
-      await this.reloadGlobalScope(this.projectName ? "project" : "user", this.projectName);
-      return;
-    }
     const previous = this.intent.projectName || "";
     const next = this.projectName || "";
     if (previous === next) return;
@@ -506,6 +443,11 @@ const model = {
       return;
     }
     const reviewActive = this.mode === "advanced" && this.section === "6";
+    if (this.isGlobal) {
+      await this.loadGlobal();
+      if (reviewActive) await this.previewPlan();
+      return;
+    }
     const creatingDraft = this.draft?.creating ? this.draft : null;
     const creatingInitial = creatingDraft ? this.initialDraft : null;
     const creatingState = creatingDraft ? this.state : null;
@@ -674,7 +616,9 @@ const model = {
 
   draftPolicyState() {
     return {
-      modelPreset: String(this.state.model_preset.effective || ""),
+      modelPreset: this.state.model_preset.has_override
+        ? String(this.state.model_preset.override || "")
+        : "",
       toolPolicy: policyFromState(this.state.tools.policy, this.state.tools.has_override, true),
       skillPolicy: policyFromState(this.state.skills.policy, this.state.skills.has_override),
     };
@@ -689,14 +633,6 @@ const model = {
     );
   },
 
-  finishDraft(prompts) {
-    this.initialDraft = clone(this.draft);
-    this.selectedPrompt = SPECIFICS;
-    this.planStatus = "idle";
-    this.setPromptEditBaselines(prompts);
-    this.schedulePromptEditor();
-  },
-
   // re-derive the saved draft rows in place so expanded lists and the selected file survive
   applyGlobalState(state) {
     this.state = state;
@@ -707,7 +643,6 @@ const model = {
   },
 
   makeDraft(creating) {
-    if (this.isGlobal) return this.makeGlobalDraft();
     this.advancedLoaded = this.state.prompts_complete !== false;
     this.advancedLoading = false;
     this.expandedTools = {};
@@ -727,28 +662,11 @@ const model = {
       prompts,
       ...this.draftPolicyState(),
     };
-    this.finishDraft(prompts);
-  },
-
-  makeGlobalDraft() {
-    this.advancedLoaded = true;
-    this.advancedLoading = false;
-    this.expandedTools = {};
-    const prompts = this.draftPromptRows(false);
-    this.draft = {
-      creating: false,
-      profileId: GLOBAL_PROFILE_ID,
-      title: "Global settings",
-      description: "",
-      context: "",
-      metadataResets: [],
-      avatar: null,
-      avatarToken: "",
-      avatarPreview: "",
-      prompts,
-      ...this.draftPolicyState(),
-    };
-    this.finishDraft(prompts);
+    this.initialDraft = clone(this.draft);
+    this.selectedPrompt = SPECIFICS;
+    this.planStatus = "idle";
+    this.setPromptEditBaselines(prompts);
+    this.schedulePromptEditor();
   },
 
   get dirty() {
@@ -1102,10 +1020,10 @@ const model = {
   },
 
   promptDisplayState(prompt) {
-    if (prompt?.reset) return this.scopeIsProject ? "Will use inherited" : "Will use the default";
+    if (prompt?.reset) return this.projectName ? "Will use inherited" : "Will use the default";
     if (prompt?.has_override || this.promptDirty(prompt)) return "Customized by you";
     if (prompt?.state === "Unavailable") return "Unavailable";
-    return this.scopeIsProject ? "Inherited" : "Default";
+    return this.projectName ? "Inherited" : "Default";
   },
 
   promptTitle(prompt) {
@@ -1198,8 +1116,8 @@ const model = {
 
   promptCustomizationPath() {
     if (this.isGlobal) {
-      return this.layer === "project"
-        ? `usr/projects/${this.scopeProject}/.a0proj/prompts/${this.selectedPrompt}`
+      return this.projectName
+        ? `usr/projects/${this.projectName}/.a0proj/prompts/${this.selectedPrompt}`
         : `usr/prompts/${this.selectedPrompt}`;
     }
     const root = this.projectName
@@ -1356,11 +1274,7 @@ const model = {
     await modelConfigStore.openPresetEditor(this.draft.modelPreset || this.state.model_preset.effective);
     try {
       if (this.isGlobal) {
-        const fresh = await callJsonApi(API, {
-          action: "global_editor",
-          layer: this.layer,
-          project_name: this.scopeProject,
-        });
+        const fresh = await callJsonApi(API, { action: "global_editor", project_name: this.projectName });
         this.state.model_presets = fresh.state.model_presets;
         return;
       }
@@ -1394,9 +1308,7 @@ const model = {
       && !instructions?.reset && !instructions?.value.trim()
       && (this.draft?.creating
         || (this.mode === "easy" && instructions?.value !== instructions?.initialValue))) {
-      const fallback = this.isGlobal
-        ? (this.layer === "project" ? "inherited" : "default")
-        : (this.projectName ? "inherited" : "default");
+      const fallback = this.projectName ? "inherited" : "default";
       const message = this.draft.creating
         ? "Instructions are required for a new agent."
         : `Instructions can’t be empty. Use ${fallback} instructions instead.`;
@@ -1487,7 +1399,7 @@ const model = {
   },
 
   buildGlobalPatch() {
-    const patch = { layer: this.layer, project_name: this.scopeProject };
+    const patch = { project_name: this.projectName };
     const prompts = { set: {}, reset: [] };
     for (const prompt of Object.values(this.draft.prompts)) {
       if (prompt.reset) prompts.reset.push(prompt.filename);
