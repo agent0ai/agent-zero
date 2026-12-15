@@ -35,13 +35,12 @@ You need two things on the same computer:
 | Pi | `pi` with a default model (in `/model`, press `Ctrl+S`) and Node.js |
 | OpenCode | `opencode` with a configured provider |
 | GitHub Copilot | `copilot`, signed in |
-| Grok Build | A Grok Build sign-in and Node.js |
+| Grok Build | `grok` version 2 or newer, signed in with `grok login` |
 | Antigravity | `agy`, signed in once in an interactive `agy` session |
 | Agent Zero | `a0` connected to another Agent Zero |
 
-Agent Zero starts Claude Code, Codex, Pi and Grok Build through small pinned
-adapters that `npx` downloads on first use. Your own `claude` and `pi` do the
-work.
+Agent Zero starts Claude Code, Codex and Pi through small pinned adapters that
+`npx` downloads on first use. Your own `claude` and `pi` do the work.
 
 ### Ask for it
 
