@@ -72,6 +72,7 @@ class SandboxConfig:
     max_output_bytes: int = 1_048_576
     instance_id: str = ""
     user_dir: Path | None = None
+    plugins_dir: Path | None = None
     default_sandbox: str = "default"
     default_type: SandboxType | Literal["auto"] = "auto"
 
@@ -419,6 +420,8 @@ class SandboxManager:
         network: NetworkMode = "host",
         sandbox_type: SandboxType | None = None,
         image: str = "",
+        mounts: Sequence[SandboxMount | Mapping[str, Any]] = (),
+        ownership: Mapping[str, str | None] | None = None,
     ) -> SandboxInfo:
         name = validate_name(name)
         path = self._instance_path(name)
@@ -428,6 +431,8 @@ class SandboxManager:
                 network=network,
                 sandbox_type=sandbox_type,
                 image=image,
+                mounts=mounts,
+                ownership=ownership,
             )
         info = self.inspect(name)
         if info.status == "running":
@@ -667,11 +672,14 @@ class SandboxManager:
                 handle.seek(max(0, info.st_size - limit))
                 return handle.read(limit).decode("utf-8", errors="replace")
 
-    def delete(self, name: str, *, missing_ok: bool = False) -> bool:
+    def delete(self, name: str, *, missing_ok: bool = False, purge_data: bool = False) -> bool:
         name = validate_name(name)
         self._ensure_layout()
         with self._name_thread_lock(name), self._index_lock(exclusive=True):
             path = self._instance_path(name)
+            if purge_data and self.config.user_dir is not None:
+                # The owner of this data is gone too; a later guest of the same name starts clean.
+                shutil.rmtree(self.config.user_dir / "sandbox_data" / name, ignore_errors=True)
             if not path.exists() and not path.is_symlink():
                 if missing_ok:
                     return False
@@ -1051,6 +1059,12 @@ class SandboxManager:
         if self.config.user_dir is not None and shared == self.config.user_dir / 'sandbox-shared':
             storage.migrate_shared_group(shared, shared_gid, registry, recursive=True)
         bindings.append((str(shared), '/shared'))
+        plugins = self.config.plugins_dir
+        if plugins is not None and plugins.is_dir() and not metadata.get('service'):
+            # Skill scripts keep the path the framework announces to the agent.
+            bindings.append((str(plugins), '/a0/plugins'))
+            readonly.append(str(plugins))
+        usr = self.config.user_dir
         for item in mounts:
             if item.source == Path('/'):
                 raise SandboxError('Host-root bindings are unavailable with PRoot; use explicit directories')
@@ -1060,6 +1074,9 @@ class SandboxManager:
             bindings.append((str(item.source), item.destination))
             if item.read_only:
                 readonly.append(str(item.source))
+            elif usr is not None and usr in item.source.parents and usr / 'sandbox_data' not in item.source.parents:
+                # A writable folder of Agent Zero's own user data, such as a project, is the guest's to edit.
+                storage.grant_binding(item.source, uid, root=usr)
             # Hide manager state even inside a broad user-directory binding.
             for hidden in private:
                 try:
@@ -1082,6 +1099,9 @@ class SandboxManager:
                            PIP_NO_CACHE_DIR='1', PIP_ROOT_USER_ACTION='ignore', PYTHONDONTWRITEBYTECODE='1',
                            A0_INSTANCE_ID=str(metadata.get('instance_id') or ''))
         environment.setdefault('PATH', '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin')
+        if 'GIT_CONFIG_COUNT' not in environment:
+            # Bound repositories belong to other Linux users; inside its own guest, git may use them all.
+            environment.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0='*')
         command = self._validate_command(metadata.get('command', [])) or ['/bin/sh', '-c', 'while :; do sleep 3600; done']
         config = dict(uid=uid, shared_gid=shared_gid, proot=str(self.config.proot), root=str(root), control=str(path / 'cow'),
                       temp=str(temp), bindings=bindings, readonly=readonly, network=metadata['network'],

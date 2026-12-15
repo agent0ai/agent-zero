@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import pwd
 import stat
+import struct
 import subprocess
 import sys
 
@@ -366,6 +367,94 @@ def grant_worker_input(path: Path, uid: int, *, root: Path) -> None:
         _visit_tree(fd, path, apply)
     finally:
         os.close(fd)
+
+
+def _has_grant(raw: bytes | None, uid: int, bits: int) -> bool:
+    entries = list(struct.iter_unpack('<HHI', raw[4:])) if raw else []  # tag 2 is a named user, 16 the mask
+    mask = next((perm for tag, perm, _ in entries if tag == 16), 7)
+    return any(tag == 2 and ident == uid and perm & mask & bits == bits for tag, perm, ident in entries)
+
+
+def _mode_acl(mode: int, grants: dict[int, int]) -> bytes:
+    """The ACL of an entry that has only mode bits, with named users added."""
+    group = mode >> 3 & 7
+    mask = group
+    for bits in grants.values():
+        mask |= bits
+    entries = [(1, mode >> 6 & 7, 0xFFFFFFFF), *((2, bits, uid) for uid, bits in sorted(grants.items())),
+               (4, group, 0xFFFFFFFF), (16, mask, 0xFFFFFFFF), (32, mode & 7, 0xFFFFFFFF)]
+    return struct.pack('<I', 2) + b''.join(struct.pack('<HHI', *entry) for entry in entries)
+
+
+def _grant(target: str, info: os.stat_result, grants: dict[int, int], kind: str) -> None:
+    name = 'system.posix_acl_' + kind
+    try:
+        raw = os.getxattr(target, name, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno != errno.ENODATA:
+            raise
+        # The common case needs no merge: write the mode bits and the grants in one call.
+        os.setxattr(target, name, _mode_acl(info.st_mode, grants), follow_symlinks=False)
+        return
+    missing = {uid: bits for uid, bits in grants.items() if not _has_grant(raw, uid, bits)}
+    if missing:
+        fd = os.open(target, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            for uid, bits in missing.items():
+                _acl(fd, uid, ''.join(c if bits & bit else '-' for c, bit in (('r', 4), ('w', 2), ('x', 1))),
+                     default=kind == 'default')
+        finally:
+            os.close(fd)
+
+
+def grant_binding(path: Path, uid: int, *, root: Path) -> None:
+    """Let a guest read and write a user folder, now and for files created there later.
+
+    The folder's owner keeps the same access, so host edits never need another user's files unlocked.
+    """
+    traverse(path.parent, uid, root=root)
+
+    def visit(directory):
+        base = f'/proc/self/fd/{directory}'
+        # Entry names resolve under the pinned directory; a swapped-in symlink is never followed.
+        with os.scandir(directory) as scan:
+            entries = list(scan)
+        for entry in entries:
+            info = entry.stat(follow_symlinks=False)
+            apply(f'{base}/{entry.name}', info)
+            if stat.S_ISDIR(info.st_mode):
+                try:
+                    fd = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                try:
+                    visit(fd)
+                finally:
+                    os.close(fd)
+
+    def apply(target, info):
+        is_dir = stat.S_ISDIR(info.st_mode)
+        if not is_dir and (not stat.S_ISREG(info.st_mode) or info.st_nlink > 1):
+            return
+        bits = 6 | int(is_dir or bool(info.st_mode & 0o111))
+        grants = {user: bits for user in users if user != info.st_uid}
+        if grants:
+            _grant(target, info, grants, 'access')
+        if is_dir:
+            _grant(target, info, dict.fromkeys(users, 7), 'default')
+
+    pinned = open_directory(path)
+    try:
+        info = os.fstat(pinned)
+        users = {uid} | ({info.st_uid} - {0})
+        apply(f'/proc/self/fd/{pinned}/.', info)
+        fd = os.open('.', os.O_RDONLY | os.O_DIRECTORY, dir_fd=pinned)
+        try:
+            visit(fd)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(pinned)
 
 
 def ensure_base(root: Path) -> None:

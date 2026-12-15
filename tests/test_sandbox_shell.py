@@ -10,13 +10,13 @@ def test_shell_waits_for_initial_prompt_before_first_command(tmp_path, monkeypat
     manager = SimpleNamespace(
         config=SimpleNamespace(instances_dir=tmp_path),
         ensure_running=lambda *args, **kwargs: None,
-        interactive_command=lambda name: [
+        interactive_command=lambda name, cwd: [
             "/bin/bash", "--noprofile", "--rcfile", str(rc), "-i"
         ],
         touch=lambda name: None,
     )
     monkeypatch.setattr(shell, "get_manager", lambda **kwargs: manager)
-    monkeypatch.setattr(shell, "defaults", lambda **kwargs: ("default", "temporary", "host"))
+    monkeypatch.setattr(shell, "ensure_running", lambda name, **kwargs: None)
 
     async def run():
         session = shell.SandboxInteractiveSession("test")

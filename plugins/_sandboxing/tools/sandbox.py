@@ -8,7 +8,7 @@ from helpers import projects
 from helpers.tool import Response, Tool
 from plugins._sandboxing.helpers.images import image_info_dict
 from plugins._sandboxing.helpers.manager import SandboxError, sandbox_info_dict
-from plugins._sandboxing.helpers.runtime import defaults, get_manager
+from plugins._sandboxing.helpers.runtime import defaults, get_manager, project_sandbox
 
 
 class Sandbox(Tool):
@@ -61,19 +61,20 @@ class Sandbox(Tool):
                     }
                 )
             if action in {"create", "new"}:
-                configured_name, _, configured_network = defaults(
+                configured_name, configured_type, configured_network = defaults(
                     agent=self.agent
                 )
                 if not name:
                     name = configured_name
                 network = str(network or configured_network)
+                project = project_sandbox(self.agent)
                 info = await asyncio.to_thread(
                     manager.create,
                     name,
                     network=network,
-                    sandbox_type=sandbox_type or None,
+                    sandbox_type=sandbox_type or (configured_type if name == configured_name else None),
                     image=image,
-                    mounts=self._mounts(mounts),
+                    mounts=[*self._mounts(mounts), *([project[1]] if project and name == project[0] else [])],
                     ownership=self._ownership(),
                 )
                 return self._json(sandbox_info_dict(info))

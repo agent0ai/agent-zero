@@ -36,7 +36,7 @@
 - Local sessions must synchronously release their owned process when discarded. `AgentContext` remove/reset start hooks kill every agent's persistent local and sandbox shells through the tool's `kill_context_shells`; verify with `tests/test_code_execution_shell_cleanup.py`.
 - The `input` tool logs a prefix-free `icon://keyboard Using tool 'input'` heading and forwards keyboard input through the code execution tool and its log.
 - The tool's `allow_running` flag is framework-set (for example by the `input` tool's terminal dispatch); it is not a model-facing arg and stays undocumented in prompts.
-- Keep `destination=default` isolated through registered destination extensions. Guide ordinary work to a sandbox and reserve `local` for tasks requiring direct access to the running framework or its operating system. Connected-host routing reuses the authenticated connector transport.
+- Resolve `destination=default` through registered destination extensions. Guide ordinary work to a sandbox, project work to the active project's own sandbox, and reserve `local` for tasks requiring direct access to the running framework or its operating system. Describe sandboxes as dependency separation, never as a security boundary. Connected-host routing reuses the authenticated connector transport.
 - Key persistent sessions by destination and session id so output, input, and reset cannot cross execution boundaries.
 - Do not hardcode secrets or local user paths.
 - Direct local POSIX Python snippets run IPython with the framework's `sys.executable`; Windows and sandbox sessions use the target's `ipython` command.

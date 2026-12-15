@@ -9,7 +9,9 @@ Arguments in `tool_args`:
 - `reset`: kill a session before running; `true` or `false`
 
 Rules:
-- For ad hoc work, development, and tests, create a named temporary sandbox and reuse it for the task. Honor an assigned destination.
+- With an active project, work in `default`: the project's own sandbox, where the project folder is writable.
+- For ad hoc work outside a project, create a named temporary sandbox and reuse it for the task. Honor an assigned destination.
+- In a sandbox `root` is simulated: `chmod` and `chown` on files it does not own report success and change nothing. To change such a file's mode, first replace it with your own copy: `cp f f.new && mv f.new f`.
 - Save needed results outside the sandbox before deleting it, or let it expire.
 - Use the same destination and session for commands, input, polling, and reset.
 - Put the command or script in `code`.

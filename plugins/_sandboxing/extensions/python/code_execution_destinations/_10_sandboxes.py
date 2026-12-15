@@ -4,7 +4,7 @@ import asyncio
 
 from helpers.extension import Extension
 from plugins._code_execution.helpers.destinations import ExecutionDestination
-from plugins._sandboxing.helpers.runtime import defaults, get_manager
+from plugins._sandboxing.helpers.runtime import defaults, get_manager, project_sandbox
 
 
 class IncludeSandboxDestinations(Extension):
@@ -12,6 +12,7 @@ class IncludeSandboxDestinations(Extension):
         self, destinations: list[ExecutionDestination], **kwargs
     ) -> None:
         default_name, _, _ = defaults(agent=self.agent)
+        project = project_sandbox(self.agent)
         destinations.insert(
             0,
             ExecutionDestination(
@@ -19,7 +20,12 @@ class IncludeSandboxDestinations(Extension):
                 kind="sandbox",
                 target=default_name,
                 label=f"Default sandbox ({default_name})",
-                description="Default isolated execution destination; created or woken automatically.",
+                description=(
+                    f"The active project's own sandbox; the project folder is writable at {project[1].destination} "
+                    "and commands start there. Created or woken automatically."
+                    if project
+                    else "Default sandbox for dependencies and code; created or woken automatically."
+                ),
                 status="default",
             ),
         )

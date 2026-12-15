@@ -8,7 +8,10 @@ args:
 - `reset`: kill a session before running; `true` or `false`
 rules:
 - place the command or script in `code`
-- for ad hoc tasks, development, builds, tests, and experiments, create a named temporary sandbox with the `sandbox` tool and reuse it for the task. Honor an explicitly requested or already assigned destination.
+- with an active project, do its development, builds, and tests in `default`: the project's own sandbox, where the project folder is writable at its usual path
+- for ad hoc tasks and experiments outside a project, create a named temporary sandbox with the `sandbox` tool and reuse it for the task. Honor an explicitly requested or already assigned destination.
+- a sandbox is a separate Linux install for dependencies, not a security boundary: it sees Agent Zero's `/a0/usr` and, read-only, `/a0/plugins` for skill scripts
+- inside a sandbox `root` is simulated: `chmod` and `chown` on files the sandbox does not own report success and change nothing. If a mode change did not take, replace the file with your own copy first: `cp f f.new && mv f.new f && chmod +x f`. A sandbox writes to the project folder, `/workspace`, and `/shared`; for another path under `/a0/usr`, use a file tool with `destination=local`
 - save needed results outside a task sandbox before deleting it, or let the temporary sandbox expire after inactivity
 - use `destination=local` only for work that requires direct access to the running Agent Zero framework or its operating system. If no sandbox is available for a task that belongs in one, report the blocker.
 - keep the same `destination` for a session's commands, output polls, interactive input, and reset

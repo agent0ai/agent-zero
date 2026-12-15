@@ -232,3 +232,31 @@ def test_host_execution_output_reaches_the_step_log(monkeypatch):
 
     assert live == [("collecting", "icon://terminal collecting")]
     assert tool.log.content == "4 tests passed"
+
+
+def test_project_chat_defaults_to_the_projects_own_sandbox(monkeypatch, tmp_path):
+    from plugins._sandboxing.helpers import runtime as sandbox_runtime
+
+    agent = SimpleNamespace(context=SimpleNamespace(get_data=lambda key: "My App"))
+    monkeypatch.setattr(sandbox_runtime.plugins, "get_plugin_config", lambda *args, **kwargs: {})
+    monkeypatch.setattr(sandbox_runtime.projects, "get_project_folder", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(sandbox_runtime.files, "normalize_a0_path", lambda path: "/a0/usr/projects/My App")
+
+    name, mount = sandbox_runtime.project_sandbox(agent)
+    assert name.startswith("project-My-App-")
+    assert sandbox_runtime.validate_name(name) == name
+    assert (mount.source, mount.destination, mount.read_only) == (tmp_path / "My App", "/a0/usr/projects/My App", False)
+    assert sandbox_runtime.defaults(agent=agent) == (name, "permanent", "host")
+    assert sandbox_runtime.defaults()[0] == "default"
+
+    calls = []
+    manager = SimpleNamespace(ensure_running=lambda sandbox, **kwargs: calls.append((sandbox, kwargs)))
+    monkeypatch.setattr(sandbox_runtime, "get_manager", lambda agent=None: manager)
+    sandbox_runtime.ensure_running(name, agent=agent)
+    sandbox_runtime.ensure_running("research", agent=agent)
+    assert calls == [
+        (name, dict(network="host", sandbox_type="permanent", mounts=[mount], ownership={"project_id": "My App"})),
+        ("research", dict(network="host", sandbox_type=None, mounts=(), ownership=None)),
+    ]
+    assert sandbox_runtime.workdir(name, agent=agent) == "/a0/usr/projects/My App"
+    assert sandbox_runtime.workdir("research", agent=agent) == "/workspace"

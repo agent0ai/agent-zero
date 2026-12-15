@@ -5,7 +5,7 @@ import secrets
 
 from plugins._code_execution.helpers.shell_local import LocalInteractiveSession
 from plugins._code_execution.helpers.tty_session import TTYSession
-from plugins._sandboxing.helpers.runtime import defaults, get_manager
+from plugins._sandboxing.helpers.runtime import ensure_running, get_manager, workdir
 
 
 class SandboxInteractiveSession(LocalInteractiveSession):
@@ -28,13 +28,10 @@ class SandboxInteractiveSession(LocalInteractiveSession):
         manager = get_manager(agent=self.agent)
         if (manager.config.instances_dir / self.name / "metadata.json").exists() and manager.inspect(self.name).service:
             raise RuntimeError("plugin service sandboxes are not agent execution destinations")
-        _, _, network = defaults(agent=self.agent)
-        await asyncio.to_thread(
-            manager.ensure_running,
-            self.name,
-            network=network,
+        await asyncio.to_thread(ensure_running, self.name, agent=self.agent)
+        argv = await asyncio.to_thread(
+            manager.interactive_command, self.name, cwd=workdir(self.name, agent=self.agent)
         )
-        argv = await asyncio.to_thread(manager.interactive_command, self.name)
         self.session = TTYSession(argv, launcher=True)
         await self.session.start()
         if self.managed:

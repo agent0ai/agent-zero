@@ -95,6 +95,7 @@ def validate_project_name(name: str | None) -> str:
     return files.validate_dir_name(name, "project name")
 
 
+@extension.extensible
 def delete_project(name: str):
     abs_path = files.get_abs_path(PROJECTS_PARENT_DIR, name)
     files.delete_dir(abs_path)
@@ -102,7 +103,16 @@ def delete_project(name: str):
     return name
 
 
+def _validate_new_project_name(name: str | None) -> str:
+    name = validate_project_name(name)
+    # A sandbox binding cannot carry these, so the project could never get its own sandbox.
+    if any(char in name for char in ":!\n\r"):
+        raise ValueError("Project name cannot contain ':', '!' or line breaks")
+    return name
+
+
 def create_project(name: str, data: BasicProjectData):
+    name = _validate_new_project_name(name)
     extended_data = _project_extended_data_for_save(data)
     mcp_servers = data.get("mcp_servers") if isinstance(data, dict) else None
     abs_path = files.create_dir_safe(
@@ -118,6 +128,7 @@ def create_project(name: str, data: BasicProjectData):
 
 def clone_git_project(name: str, git_url: str, git_token: str, data: BasicProjectData):
     """Clone a git repository as a new A0 project. Token is used only for cloning via http header."""
+    name = _validate_new_project_name(name)
     from helpers import git
 
     extended_data = _project_extended_data_for_save(data)

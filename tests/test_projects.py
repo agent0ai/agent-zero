@@ -755,3 +755,12 @@ def test_projects_list_skips_plain_folders_and_reports_broken_headers(monkeypatc
 
     assert [(p["name"], p["title"]) for p in projects.get_active_projects_list()] == [("real", "Real")]
     assert len(errors) == 1 and "broken" in errors[0][0]
+
+
+def test_new_project_names_must_be_usable_as_sandbox_bindings():
+    from helpers import projects
+
+    for name in ("a:b", "wow!", "line\nbreak", "../escape"):
+        with pytest.raises(ValueError):
+            projects._validate_new_project_name(name)
+    assert projects._validate_new_project_name("Project Showreel") == "Project Showreel"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import dataclasses
+import errno
 import json
 import io
 import os
@@ -627,7 +628,7 @@ def test_ensure_running_creates_missing_and_wakes_stopped(
     monkeypatch.setattr(manager, "create", created)
     assert manager.ensure_running("new").name == "new"
     created.assert_called_once_with(
-        "new", network="host", sandbox_type=None, image=""
+        "new", network="host", sandbox_type=None, image="", mounts=(), ownership=None
     )
 
     _metadata(manager, "sleeping", status="stopped")
@@ -838,3 +839,91 @@ def test_sandbox_stays_manageable_after_its_bind_source_is_deleted(manager, monk
     monkeypatch.setattr(manager, "_stop_runtime", lambda *args: None)
     assert manager.delete("service") is True
     assert not (manager.config.instances_dir / "service").exists()
+
+
+def test_writable_user_folder_mount_is_granted_and_plugins_are_shared(manager, tmp_path, monkeypatch):
+    from plugins._sandboxing.helpers import storage
+
+    usr, plugins, outside = tmp_path / "usr", tmp_path / "plugins", tmp_path / "outside"
+    project = usr / "projects/demo"
+    for folder in (project, usr / "reference", plugins, outside):
+        folder.mkdir(parents=True)
+    manager.config = dataclasses.replace(manager.config, user_dir=usr, plugins_dir=plugins, instance_id="instance")
+    granted = []
+    monkeypatch.setattr(storage, "grant_binding", lambda path, uid, *, root: granted.append((path, root)))
+    monkeypatch.setattr(manager, "_launch", lambda *args: None)
+    monkeypatch.setattr(manager, "_save_locked", lambda *args: None)
+    manager.create("project-demo", mounts=[
+        SandboxMount(project, "/a0/usr/projects/demo", False),
+        SandboxMount(usr / "reference", "/mnt/reference", True),
+        SandboxMount(outside, "/mnt/outside", False),
+    ])
+    # Only the writable folder of Agent Zero's user data: not the workspace, usr itself or a host folder.
+    assert granted == [(project, usr)]
+    config = json.loads((manager.config.instances_dir / "project-demo/bundle/config.json").read_text())
+    assert [str(plugins), "/a0/plugins"] in config["bindings"]
+    assert str(plugins) in config["readonly"]
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")
+def test_granted_folder_stays_writable_by_its_guest_and_its_owner(tmp_path, monkeypatch):
+    from plugins._sandboxing.helpers import storage
+
+    guest, owner = 20999, 20998
+    project = tmp_path / "usr/projects/demo"
+    (project / "src").mkdir(parents=True)
+    (project / "src/app.py").write_text("old")
+    for path in (project, project / "src", project / "src/app.py"):
+        path.chmod(path.stat().st_mode & ~0o022)
+        os.chown(path, owner, owner)
+    (project / "src/root.py").write_text("created by Agent Zero before the grant")
+    try:
+        storage.grant_binding(project, guest, root=Path(tmp_path.anchor))
+    except OSError as exc:
+        if exc.errno == errno.ENOTSUP:
+            pytest.skip("filesystem has no POSIX ACLs")
+        raise
+
+    def run(user, code):
+        return subprocess.run(
+            [sys.executable, "-I", "-c", code], user=user, group=user, extra_groups=[], cwd=project,
+        ).returncode
+
+    assert run(guest, "open('src/app.py', 'a').write('x'); open('src/new.py', 'w').write('guest')") == 0
+    (project / "src/later.py").write_text("written by Agent Zero after the grant")
+    assert run(guest, "open('src/later.py', 'a').write('x')") == 0
+    # The folder's owner can edit what the guest and Agent Zero created there.
+    assert run(owner, "[open(f'src/{name}.py', 'a').write('x') for name in ('new', 'later', 'root')]") == 0
+    assert (project / "src/app.py").stat().st_uid == owner
+    assert not (project / "src/app.py").stat().st_mode & 0o002
+    assert run(20997, "open('src/app.py', 'a')") != 0
+
+    # A relaunch finds every entry granted and writes nothing.
+    monkeypatch.setattr(storage, "_mode_acl", lambda *a: pytest.fail("entry was granted again"))
+    monkeypatch.setattr(storage, "_acl", lambda *a, augment=False, **kw: augment or pytest.fail("entry was granted again"))
+    storage.grant_binding(project, guest, root=Path(tmp_path.anchor))
+
+
+def test_deleting_a_project_removes_its_sandbox_and_data(manager, tmp_path, monkeypatch):
+    from plugins._sandboxing.extensions.python._functions.helpers.projects.delete_project.end import (
+        _10_delete_project_sandbox as extension,
+    )
+
+    usr = tmp_path / "usr"
+    manager.config = dataclasses.replace(manager.config, user_dir=usr, instance_id="instance")
+    monkeypatch.setattr(manager, "_launch", lambda *args: None)
+    monkeypatch.setattr(manager, "_save_locked", lambda *args: None)
+    monkeypatch.setattr(manager, "_force_runtime_delete", lambda *args: True)
+    monkeypatch.setattr(extension, "get_manager", lambda: manager)
+    for name in ("project-demo", "project-other"):
+        manager.create(name)
+        (usr / "sandbox_data" / name / "workspace/kept").write_text("data")
+
+    extension.DeleteProjectSandbox(agent=None).execute({"result": "demo", "exception": None})
+    assert not (manager.config.instances_dir / "project-demo").exists()
+    assert not (usr / "sandbox_data/project-demo").exists()
+    assert (usr / "sandbox_data/project-other/workspace/kept").exists()
+    # A project without a sandbox, or a failed deletion, changes nothing.
+    extension.DeleteProjectSandbox(agent=None).execute({"result": "never-used", "exception": None})
+    extension.DeleteProjectSandbox(agent=None).execute({"result": None, "exception": OSError()})
+    assert (manager.config.instances_dir / "project-other").exists()

@@ -9,6 +9,7 @@ SSH, a nested daemon, or KVM.
 `code_execution_tool` now accepts `destination`:
 
 - `default` creates or wakes the configured default sandbox. With the automatic type setting, this sandbox is permanent and other new sandboxes are temporary. You can choose a type explicitly at creation.
+- In a chat with an active project, `default` is that project's own sandbox, named `project-<name>`. The project folder is writable there at its usual path, such as `/a0/usr/projects/my-app`, and commands start in it. Dependencies you install stay with that project.
 - A listed sandbox name targets that sandbox; `sandbox:<name>` is always an
   unambiguous form.
 - `local` targets the operating system running Agent Zero and should be used
@@ -79,10 +80,19 @@ its access to retained private files. Agent Zero repairs traversal on the
 common `usr/sandbox_data` directory and converts recognized legacy permissions
 inside the built-in `/shared` exchange. Existing private workspaces and custom
 mounts retain their host permissions. Docker bind mounts use these same numeric IDs.
+A writable mount of a folder under Agent Zero's `usr/`, such as a project, is the
+exception: its sandbox receives read and write access to that folder through an
+access rule for the sandbox's own Linux user. Owners and other users' access stay
+as they were, the folder's owner keeps full access to what the sandbox creates,
+and files Agent Zero creates there later remain writable. Deleting a project
+also deletes its sandbox and that sandbox's data.
 The manager tracks and stops processes by their distinct Linux UIDs.
 
 Every sandbox receives `/shared` and, by default, Agent Zero's `usr/` at
-`/a0/usr`. Private manager state, image caches and the per-sandbox data directory are masked inside broad user-folder
+`/a0/usr`. Agent sandboxes also see Agent Zero's `plugins/` read-only at
+`/a0/plugins`, so skill scripts run from the paths the agent is given.
+Inside a sandbox, `root` is simulated: `chmod` and `chown` on files the sandbox
+does not own report success without changing anything. Private manager state, image caches and the per-sandbox data directory are masked inside broad user-folder
 mounts. Services can disable usr sharing while keeping the common exchange. Host-root bindings are
 unsupported; bind only the directories the sandbox needs.
 
