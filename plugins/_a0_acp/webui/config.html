@@ -100,19 +100,8 @@
         </div>
 
         <div x-show="view === 'lead'">
-        <div class="section-title">Use this Agent Zero in an editor or another agent</div>
-        <div class="section-description">This Agent Zero instance can work as an agent inside any ACP-capable editor or agent, such as Zed or a JetBrains IDE. Add this command there as a custom ACP agent. It needs A0 CLI on that computer, and an address that computer can reach.</div>
-
-        <div class="acp-command">
-          <code x-text="command"></code>
-          <button type="button" class="btn btn-field" @click="copyCommand()">
-            <x-icon aria-hidden="true" :name="copied ? 'check' : 'content_copy'"></x-icon>
-            <span x-text="copied ? 'Copied' : 'Copy'"></span>
-          </button>
-        </div>
-
         <div class="section-title">Editor sessions</div>
-        <div class="section-description">Settings for the sessions those editors and agents open here.</div>
+        <div class="section-description">Settings for the sessions that editors and other agents open in this Agent Zero.</div>
 
         <div class="field">
           <div class="field-label">
@@ -195,6 +184,17 @@
             </label>
           </div>
         </div>
+
+        <div class="section-title acp-connect">Use this Agent Zero in an editor or another agent</div>
+        <div class="section-description">This Agent Zero instance can work as an agent inside any ACP-capable editor or agent, such as Zed or a JetBrains IDE. Add this command there as a custom ACP agent. It needs A0 CLI on that computer, and an address that computer can reach.</div>
+
+        <div class="acp-command">
+          <code x-text="command"></code>
+          <button type="button" class="btn btn-field" @click="copyCommand()">
+            <x-icon aria-hidden="true" :name="copied ? 'check' : 'content_copy'"></x-icon>
+            <span x-text="copied ? 'Copied' : 'Copy'"></span>
+          </button>
+        </div>
         </div>
       </div>
     </template>
@@ -238,6 +238,7 @@
       white-space: nowrap;
     }
     .acp-mode-foot { margin-top: auto; padding-top: 0.25rem; font-size: 0.8rem; opacity: 0.8; }
+    .acp-connect { margin-top: 1.5rem; }
     .acp-command {
       display: flex;
       flex-wrap: wrap;

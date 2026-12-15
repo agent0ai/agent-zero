@@ -755,7 +755,7 @@
                                 </div>
                                 <div class="agent-path" x-show="$store.onboarding.providerMode === 'agent'" x-transition.opacity>
                                     <h2 class="section-title">Already use a coding agent?</h2>
-                                    <p>Let Claude Code, Codex, Pi, OpenCode and others answer your chats directly, on their own plan. No API key, no model to choose.</p>
+                                    <p>Run Claude Code, Codex, Pi, OpenCode or another harness inside Agent Zero. It answers your chats directly, on its own plan.</p>
                                     <div class="agent-path-route" aria-hidden="true">
                                         <span><x-icon name="chat_bubble"></x-icon>Your message</span>
                                         <x-icon name="arrow_forward"></x-icon>
@@ -763,7 +763,7 @@
                                         <x-icon name="arrow_forward"></x-icon>
                                         <span><x-icon name="forum"></x-icon>Its reply, in the chat</span>
                                     </div>
-                                    <p class="field-help">The coding agent works with its own tools. Agent Zero's tools and memory need a model, which you can connect here any time.</p>
+                                    <p class="field-help">Your harness sessions sit next to your Agent Zero chats, with the Tuxee desktop, the Browser and much more around them. Connect a model any time and turn on memory: it then keeps your Agent Zero chats and your harness sessions in one shared memory.</p>
                                     <button type="button" class="btn btn-ok" @click="$store.onboarding.openDirectChat()">Set up direct chat</button>
                                 </div>
                                 <button type="button" class="onboarding-provider-plugins" x-show="$store.onboarding.providerMode !== 'agent'" @click="$store.onboarding.openProviderPlugins()">
