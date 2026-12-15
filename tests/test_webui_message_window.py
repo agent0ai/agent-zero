@@ -953,3 +953,42 @@ assert.deepEqual(
 );
 """
     _run_node_script(tmp_path, script)
+
+
+def test_scrolling_away_during_a_smooth_follow_keeps_the_reader_in_place():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the scroller regression.")
+
+    module_url = "data:text/javascript;base64," + base64.b64encode(SCROLLER_JS.read_bytes()).decode("ascii")
+    script = f"""
+import assert from "node:assert/strict";
+import {{ Scroller }} from {module_url!r};
+
+globalThis.document = {{ documentElement: {{}} }};
+globalThis.getComputedStyle = () => ({{ fontSize: "16px" }});
+const listeners = new Set();
+const element = {{
+  dataset: {{}}, scrollHeight: 2000, clientHeight: 600, scrollTop: 1400,
+  addEventListener(type, fn) {{ if (type === "scroll") listeners.add(fn); }},
+  removeEventListener(type, fn) {{ if (type === "scroll") listeners.delete(fn); }},
+  scrollTo() {{}},
+}};
+const scrollTo = (top) => {{ element.scrollTop = top; for (const fn of [...listeners]) fn(); }};
+
+// a batch grows the chat and starts a smooth follow toward the new bottom
+const streaming = new Scroller(element, {{ smooth: true, reapplyDelayMs: 20 }});
+element.scrollHeight += 600;
+streaming.reApplyScroll();
+scrollTo(1500);
+// the reader scrolls up before the follow lands
+scrollTo(500);
+assert.equal(element.dataset.scrollingTo, undefined, "the abandoned target no longer stands for the position");
+
+// the next streamed chunk must leave the reader where they are
+const next = new Scroller(element, {{ smooth: true, reapplyDelayMs: 20 }});
+element.scrollHeight += 20;
+next.reApplyScroll();
+await new Promise((resolve) => setTimeout(resolve, 60));
+assert.equal(element.scrollTop, 500);
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)

@@ -31,7 +31,7 @@
 - `message-collapse.js` owns the layout-safe overflow measurement shared by collapsible user messages and responses.
 - `message-window.js` owns the bounded, tail-first raw-log window used by message rendering. Tail following is unit-aware: a raw window end inside the final render unit still counts as the tail, so a new user record joins the window instead of leaving a stale chat behind the newer indicator.
 - `loading-indicators.js` owns reusable DOM factories for shared loading visuals.
-- `scroller.js` owns bottom-following snapshots and cancellation of pending scroll effects.
+- `scroller.js` owns bottom-following snapshots and cancellation of pending scroll effects. A reader scrolling up during a smooth follow clears its target, so the next batch sees the reader's real position instead of the abandoned tail.
 - Root response bodies grow with the chat viewport and must not create an inner `Scroller`; the message batch owns chat-level following. Other standalone message bodies retain their existing scrolling behavior.
 - Markdown re-rendering rebuilds table and code-block scroll boxes; `renderStandaloneMessageContent` carries each box's scroll offsets over by position so streaming updates never snap a reader back to the first column.
 - Local speech runs in plugin sandboxes; do not bundle an unused browser Transformers runtime.
