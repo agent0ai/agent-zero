@@ -39,6 +39,7 @@
 - While the setup gate is open, the composer remains typeable but send is blocked until setup succeeds.
 - The setup gate must delegate Cloud/Local setup, account connections, and advanced model configuration to the existing onboarding and model-preset editor modals; do not duplicate provider/model/key forms inline.
 - Beneath the three setup choices, a neutral puzzle-icon text link with no underline opens Plugin Hub Browse with the exact `provider` tag filter and clears previous Hub searches. Opening the Hub must preserve the pending prompt and existing setup retry flow.
+- Below the provider-plugins link, the gate offers the no-key path: a link that opens the Agent Client Protocol settings, where direct chat with a coding agent is explained.
 - A connected OAuth account without Main/Utility model selection is its own gate state; route to model configuration and do not select models automatically.
 - Model setup surfaces that change readiness must notify the gate with `model-setup-changed`, `model-configured`, or an existing modal/onboarding completion signal so the pending prompt can retry automatically.
 - Rapid sends (clicks or Enter presses) cannot dispatch duplicate `/message_async` calls: the composer latch covers Welcome chat creation through dispatch and makes further sends or primary-button actions no-ops until it settles. The global send latch also protects direct and setup-gate dispatches before backend `running` state flips.

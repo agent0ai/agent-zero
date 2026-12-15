@@ -10,7 +10,7 @@
 - `skills/acp-agents/SKILL.md` owns delegation instructions and account rules; `skills/acp-agents/scripts/acp_agent.py` owns the ACP client, the agent table, permission policy and session continuation.
 - `helpers/agent_steps.py` owns how a delegation appears in the chat: the step title and the agent's actions and messages as steps. The `tool_execute_before` and `tool_output_update` extensions only call it; `extensions/webui/` owns the `ACP` and `MSG` step rendering and styles.
 - `default_config.yaml` owns editor-session defaults.
-- `webui/config.html` owns the settings screen.
+- `webui/config.html` owns the settings screen: the two ways to work with coding agents, then the editor-session settings.
 
 ## Local Contracts
 
@@ -25,6 +25,7 @@
 - A `code_execution_tool` call that includes `acp_agent.py` gets a `title` log value of `<agent title>: <brief>`, parsed from the logged code's first `run(...)` call; unparsable code keeps the default step title.
 - While that call's output arrives, each transcript item after the header becomes one flat process step, logged once and updated while it grows: `acp_action` for a `· <title>` line (title only) and `acp_message` for the agent's prose (full text as content). Parsing stops at the session line, so wrapper output is not logged. The transcript format and this parser change together.
 - Run state lives in the chat context's unsaved `_acp_agent_runs` data, keyed by destination and session. `runtime=output` polls keep following when their output still starts with the header (connected-host polls do; container polls return only new output, so their later steps are not logged). Any other command in that session ends the run.
+- The settings screen opens with two cards. "Agent Zero leads" (delegation) is the built-in, normal way. "Direct chat" belongs to the community plugin with the fixed key `acp_direct_chat`: read its state from `plugins_list`, and show a button that opens its Plugin Hub detail page by key when missing (with a forced Index refresh if a cached entry is missing), an enablement hint when installed but turned off, and where to pick an agent when on. Never install or enable it from this screen, never look it up by tag, and never claim Agent Zero's tools or memory work in a direct chat.
 - The skill's account rules (no sign-in, credentials, vendor calls or account switching; whole tasks only) bind every delegation.
 
 ## Work Guidance

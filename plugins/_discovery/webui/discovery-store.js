@@ -208,7 +208,7 @@ const model = {
   },
 
   get oauthAccountCards() {
-    return this.bottomHeroCards.filter((card) => card.id === "discovery-oauth-accounts");
+    return this.bottomHeroCards.filter((card) => card.id === "discovery-oauth-accounts" || card.id === "discovery-acp-direct-chat");
   },
 
   get heroCards() {

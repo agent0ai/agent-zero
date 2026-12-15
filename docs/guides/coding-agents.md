@@ -10,6 +10,12 @@ Agent Zero speaks the [Agent Client Protocol](https://agentclientprotocol.com)
 - **Use Agent Zero from your editor.** Editors that support ACP agents can
   chat with Agent Zero through A0 CLI.
 
+In both, Agent Zero's own model runs the chat. To let a coding agent answer a
+chat itself, with no Agent Zero model in between and no API key, install the
+community plugin **ACP Direct Chat** from the Plugin Hub. The Agent Client
+Protocol settings link to it. In a direct chat the agent works with its own
+tools, not Agent Zero's.
+
 ## Delegate to a coding agent
 
 ### Before you start

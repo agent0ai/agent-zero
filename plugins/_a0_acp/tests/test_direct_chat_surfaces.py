@@ -1,0 +1,46 @@
+"""Where core points to the community plugin ACP Direct Chat: by fixed key, through its Plugin Hub page."""
+import asyncio
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+CARD = "discovery-acp-direct-chat"
+
+
+def _cards(monkeypatch, installed: bool) -> list[dict]:
+    path = ROOT / "plugins/_discovery/extensions/python/banners/10_discovery_cards.py"
+    spec = importlib.util.spec_from_file_location("discovery_cards", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module.plugins, "get_plugin_config", lambda name: {})
+    monkeypatch.setattr(module.plugins, "find_plugin_dir", lambda name: "/a0/usr/plugins/" + name if installed else None)
+    monkeypatch.setattr(module.DiscoveryCardsExtension, "_oauth_summary", lambda self: {})
+    banners: list[dict] = []
+    asyncio.run(module.DiscoveryCardsExtension(agent=None).execute(banners=banners))
+    return banners
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_welcome_card_shows_until_the_plugin_is_installed(monkeypatch, installed):
+    cards = [card for card in _cards(monkeypatch, installed) if card["id"] == CARD]
+    assert bool(cards) is not installed
+    for card in cards:
+        assert card["cta_action"] == "open-plugin-config:_a0_acp"
+        assert not card.get("show_in_onboarding")
+
+
+def test_core_reaches_the_plugin_by_key_and_never_installs_it():
+    page = (ROOT / "plugins/_a0_acp/webui/config.html").read_text(encoding="utf-8")
+    assert "openPluginHubDetailByKey('acp_direct_chat')" in page
+    assert "plugin.name === 'acp_direct_chat'" in page
+    assert "plugin.toggle_state" in page
+    for forbidden in ("install_plugin", "toggle_plugin", "tag:"):
+        assert forbidden not in page
+
+    assert f'card.id === "{CARD}"' in (ROOT / "plugins/_discovery/webui/discovery-store.js").read_text(encoding="utf-8")
+    gate = (ROOT / "webui/components/chat/model-setup-gate.html").read_text(encoding="utf-8")
+    store = (ROOT / "webui/components/chat/model-gate-store.js").read_text(encoding="utf-8")
+    assert "$store.modelGate.openDirectChat()" in gate
+    assert 'openPluginConfig("_a0_acp")' in store

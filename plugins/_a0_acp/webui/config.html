@@ -7,8 +7,64 @@
   <div x-data>
     <template x-if="config">
       <div>
-        <div class="section-title">Agent Client Protocol</div>
-        <div class="section-description">Connect an ACP-capable editor through the A0 CLI running on the editor computer.</div>
+        <div class="section-title">Coding agents</div>
+        <div class="section-description">Two ways to work with Claude Code, Codex and other coding agents.</div>
+
+        <div class="acp-modes"
+             x-data="{
+               plugin: undefined, // ACP Direct Chat as installed here; null when it is not
+               opening: false,
+               async load() {
+                 const { callJsonApi } = await import('/js/api.js');
+                 const list = await callJsonApi('plugins_list', { filter: { custom: true, builtin: false } });
+                 this.plugin = (list.plugins || []).find(plugin => plugin.name === 'acp_direct_chat') || null;
+               },
+               async openHub() {
+                 this.opening = true;
+                 try {
+                   const { store: installer } = await import('/plugins/_plugin_installer/webui/pluginInstallStore.js');
+                   await installer.ensureIndexLoaded();
+                   if (!installer.getPluginHubPluginByKey('acp_direct_chat')) await installer.fetchIndex({ force: true });
+                   await installer.openPluginHubDetailByKey('acp_direct_chat');
+                 } finally { this.opening = false; }
+               },
+             }"
+             x-init="load()" @modal-closed.window="load()">
+          <div class="acp-mode is-default">
+            <div class="acp-mode-head">
+              <x-icon aria-hidden="true" name="hub"></x-icon>
+              <span class="acp-mode-title">Agent Zero leads</span>
+              <span class="acp-mode-chip">Built in</span>
+            </div>
+            <p>Agent Zero runs the chat and hands work to a coding agent when it helps. Its tools, memory and skills stay in play.</p>
+            <p class="acp-mode-foot">This is the normal way. Just ask in any chat, for example: Ask Claude Code to review this project.</p>
+          </div>
+
+          <div class="acp-mode">
+            <div class="acp-mode-head">
+              <x-icon aria-hidden="true" name="forum"></x-icon>
+              <span class="acp-mode-title">Direct chat</span>
+              <span class="acp-mode-chip" x-show="plugin !== undefined"
+                    x-text="!plugin ? 'Needs a plugin' : plugin.toggle_state === 'enabled' ? 'Ready' : 'Turned off'"></span>
+            </div>
+            <p>The coding agent answers the chat itself, on its own plan. No Agent Zero model sits in between, so no API key is needed. It works with its own tools, not Agent Zero's.</p>
+            <template x-if="plugin === null">
+              <div class="acp-mode-foot">
+                <button type="button" class="btn btn-ok" :disabled="opening" @click="openHub()">Get ACP Direct Chat</button>
+                <span>Opens its Plugin Hub page, where you can review and install it.</span>
+              </div>
+            </template>
+            <template x-if="plugin && plugin.toggle_state !== 'enabled'">
+              <p class="acp-mode-foot">ACP Direct Chat is installed but turned off. Turn it on in Plugins.</p>
+            </template>
+            <template x-if="plugin && plugin.toggle_state === 'enabled'">
+              <p class="acp-mode-foot">ACP Direct Chat is on. Choose who answers a chat with the Agents picker below the message box.</p>
+            </template>
+          </div>
+        </div>
+
+        <div class="section-title">Editors</div>
+        <div class="section-description">Use Agent Zero from an ACP-capable editor through the A0 CLI running on the editor computer.</div>
 
         <div class="field">
           <div class="field-label">
@@ -77,5 +133,45 @@
       </div>
     </template>
   </div>
+
+  <style>
+    .acp-modes {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+      gap: 0.75rem;
+      margin: 0.75rem 0 1.5rem;
+    }
+    .acp-mode {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      padding: 0.9rem 1rem;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      background: var(--color-panel);
+    }
+    .acp-mode.is-default { border-color: var(--color-primary); }
+    .acp-mode-head { display: flex; align-items: center; gap: 0.5rem; }
+    .acp-mode-head x-icon { font-size: 1.25rem; }
+    .acp-mode-title { flex: 1; font-weight: 700; }
+    .acp-mode-chip {
+      padding: 0.1rem 0.5rem;
+      border: 1px solid var(--color-border);
+      border-radius: 999px;
+      font-size: 0.72rem;
+      white-space: nowrap;
+    }
+    .acp-mode p { margin: 0; font-size: 0.85rem; line-height: 1.45; }
+    .acp-mode-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: auto;
+      padding-top: 0.25rem;
+      font-size: 0.8rem;
+      opacity: 0.8;
+    }
+  </style>
 </body>
 </html>

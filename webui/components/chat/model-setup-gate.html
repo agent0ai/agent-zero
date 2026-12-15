@@ -71,6 +71,13 @@
                 <x-icon aria-hidden="true" name="extension"></x-icon>
                 <span>or click here to browse provider plugins</span>
               </a>
+              <a href="#direct-chat"
+                 class="model-gate-provider-link"
+                 x-show="!$store.modelGate.accountConnected"
+                 @click.prevent="$store.modelGate.openDirectChat()">
+                <x-icon aria-hidden="true" name="forum"></x-icon>
+                <span>or let Claude Code or Codex answer on their own plan, no API key needed</span>
+              </a>
             </div>
 
             <p class="model-gate-footnote">
