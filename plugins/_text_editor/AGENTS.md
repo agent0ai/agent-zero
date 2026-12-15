@@ -23,6 +23,7 @@
 - The editor handler also receives saved `type="tool"` rows for `text_editor` and `text_editor_remote` through `get_tool_message_handler`. It keeps the recorded heading and action fields and displays counts from the completed result or confirmed write or patch inputs. Text and patch arguments stay in View details.
 - Plugin activation controls editor discovery for every destination.
 - Repository search runs in the terminal. Keep the editor's follow-up range reads on the same destination.
+- Local read, write and patch calls record the target's folder with `projects.remember_agents_md_target`, so the AGENTS.md protocol includes that folder's chain from the next step.
 - Preserve stale-read protection before patch operations.
 - Validate patch structures before applying edits.
 - Line-edit inserts past the last line start on a new line, even when the file has no trailing newline.

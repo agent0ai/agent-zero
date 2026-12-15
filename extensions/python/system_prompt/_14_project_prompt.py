@@ -30,7 +30,9 @@ async def build_prompt(agent: Agent, loop_data: LoopData | None = None) -> str:
     if project_name:
         project_vars = projects.build_system_prompt_vars(project_name)
         if loop_data and project_vars.get("include_agents_md", True):
-            agents_md_protocol = projects.build_agents_md_protocol(project_name)
+            agents_md_protocol = projects.build_agents_md_protocol(
+                project_name, agent.get_data(projects.AGENTS_MD_TARGETS_KEY) or ()
+            )
             if agents_md_protocol:
                 loop_data.protocol_persistent["agents_md_instructions"] = (
                     agents_md_protocol

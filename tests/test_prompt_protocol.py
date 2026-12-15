@@ -195,6 +195,9 @@ async def test_project_prompt_moves_project_instructions_to_protocol(monkeypatch
     class FakeAgent:
         context = FakeContext()
 
+        def get_data(self, field: str):
+            return ["/a0/usr/projects/demo/api"] if field == "agents_md_targets" else None
+
         def read_prompt(self, prompt_file: str, **kwargs) -> str:
             if prompt_file == "agent.system.projects.main.md":
                 return "project context may be active"
@@ -212,7 +215,7 @@ async def test_project_prompt_moves_project_instructions_to_protocol(monkeypatch
     monkeypatch.setattr(
         project_prompt.projects,
         "build_agents_md_protocol",
-        lambda _name: "AGENTS path rule.",
+        lambda _name, targets: "AGENTS path rule." if targets == ["/a0/usr/projects/demo/api"] else "",
     )
 
     prompt = await project_prompt.build_prompt.__wrapped__(  # type: ignore[attr-defined]

@@ -733,11 +733,42 @@ def test_agents_md_protocol_excludes_project_root_and_keeps_subdir(
 
     protocol = projects.build_agents_md_protocol(
         "demo",
-        target=str(api_dir / "handler.py"),
+        [str(api_dir / "handler.py")],
     )
 
     assert "framework doc" in protocol
     assert "api doc" in protocol
+    assert "project root doc" not in protocol
+
+
+def test_agents_md_protocol_adds_touched_folders_once(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    _prepare_project_tree(monkeypatch, tmp_path)
+    prompt_name = "agent.protocol.projects.agents_md.md"
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / prompt_name).write_text(
+        (Path(__file__).resolve().parents[1] / "prompts" / prompt_name).read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    projects.create_project("demo", {"title": "Demo"})
+    project_root = tmp_path / "usr" / "projects" / "demo"
+    (project_root / "AGENTS.md").write_text("project root doc", encoding="utf-8")
+    api_dir = project_root / "api" / "v1"
+    api_dir.mkdir(parents=True)
+    (project_root / "api" / "AGENTS.md").write_text("api doc", encoding="utf-8")
+    (api_dir / "AGENTS.md").write_text("v1 doc", encoding="utf-8")
+    data = {}
+    agent = SimpleNamespace(get_data=data.get, set_data=data.__setitem__)
+
+    for name in ("a.py", "b.py", "a.py"):
+        projects.remember_agents_md_target(agent, str(api_dir / name))
+    projects.remember_agents_md_target(agent, str(project_root / "api" / "c.py"))
+
+    assert data[projects.AGENTS_MD_TARGETS_KEY] == [str(api_dir), str(project_root / "api")]
+    protocol = projects.build_agents_md_protocol("demo", data[projects.AGENTS_MD_TARGETS_KEY])
+    assert protocol.count("api doc") == 1
+    assert protocol.index("api doc") < protocol.index("v1 doc")
     assert "project root doc" not in protocol
 
 

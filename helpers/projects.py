@@ -1,13 +1,13 @@
 import os
 from pathlib import Path
-from typing import NotRequired, TypedDict, TYPE_CHECKING, cast
+from typing import Iterable, NotRequired, TypedDict, TYPE_CHECKING, cast
 
 from helpers import files, dirty_json, persist_chat, file_tree, extension
 from helpers.print_style import PrintStyle
 
 
 if TYPE_CHECKING:
-    from agent import AgentContext
+    from agent import Agent, AgentContext
 
 PROJECTS_PARENT_DIR = "usr/projects"
 PROJECT_META_DIR = ".a0proj"
@@ -26,6 +26,7 @@ PROJECT_AGENTS_MD_FILES = (
 DEFAULT_MCP_SERVERS_CONFIG = '{\n    "mcpServers": {}\n}'
 
 CONTEXT_DATA_KEY_PROJECT = "project"
+AGENTS_MD_TARGETS_KEY = "agents_md_targets"
 
 
 class FileStructureInjectionSettings(TypedDict):
@@ -611,22 +612,29 @@ def get_agents_md_chain(root: str, target: str) -> list[tuple[str, str]]:
     return chain
 
 
-def build_agents_md_protocol(name: str, target: str | None = None) -> str:
-    project_folder = get_project_folder(name)
+def remember_agents_md_target(agent: "Agent", path: object) -> None:
+    if not isinstance(path, str) or not path:
+        return
+    target = os.path.realpath(files.fix_dev_path(str(Path(path).expanduser().absolute())))
+    folder = os.path.dirname(target)
+    targets = agent.get_data(AGENTS_MD_TARGETS_KEY) or []
+    if folder not in targets:
+        agent.set_data(AGENTS_MD_TARGETS_KEY, [*targets, folder])
+
+
+def build_agents_md_protocol(name: str, targets: Iterable[str] = ()) -> str:
     project_agents_md = get_project_agents_md_instruction_file(name)
-    project_agents_md_path = (
+    seen = {
         os.path.realpath(files.fix_dev_path(project_agents_md[0]))
         if project_agents_md
         else ""
-    )
-    entries = [
-        (path, content)
-        for path, content in get_agents_md_chain(
-            files.get_abs_path(""),
-            target or project_folder,
-        )
-        if os.path.realpath(path) != project_agents_md_path
-    ]
+    }
+    entries = []
+    for target in [get_project_folder(name), *targets]:
+        for path, content in get_agents_md_chain(files.get_abs_path(""), target):
+            if (real := os.path.realpath(path)) not in seen:
+                seen.add(real)
+                entries.append((path, content))
     if not entries:
         return ""
 
