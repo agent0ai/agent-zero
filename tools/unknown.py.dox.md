@@ -20,11 +20,12 @@
 - Update this file whenever tool arguments, output shape, `break_loop` behavior, intervention handling, prompt instructions, or side effects change.
 - `Unknown` is a `Tool`.
 - `Unknown` defines `execute(...)`.
-- Imported dependency areas include: `extensions.python.system_prompt._11_tools_prompt`, `helpers.tool`.
+- Imported dependency areas include: `helpers.tool`.
 
 ## Key Concepts
 
-- Important called helpers/classes observed in the source: `Response`, `build_tools_prompt`, `self.agent.read_prompt`.
+- Important called helpers/classes observed in the source: `Response`, `self.agent.read_prompt`.
+- `execute` renders `fw.tool_not_found.md` with only the tool name; it does not build or include the available-tools catalog.
 - Keep request/response, tool, or helper semantics documented here at the same time as source changes.
 
 ## Work Guidance

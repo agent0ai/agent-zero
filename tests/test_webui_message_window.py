@@ -1,5 +1,7 @@
 import base64
+import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -111,6 +113,52 @@ for (const type of ["code_exe", "text_editor", "custom_plugin_step"]) {{
     subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
 
 
+def test_message_window_keeps_following_after_paging_inside_the_last_group():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the message-window regression.")
+
+    source = MESSAGE_WINDOW_JS.read_bytes()
+    module_url = "data:text/javascript;base64," + base64.b64encode(source).decode("ascii")
+    script = f"""
+import {{ MessageWindow, classifyMessageRenderUnits }} from {module_url!r};
+
+function assert(condition, message) {{
+  if (!condition) throw new Error(message);
+}}
+
+const records = [];
+for (let index = 0; index < 220; index++) {{
+  records.push({{ no: index, id: "user-" + index, type: "user", content: "user row" }});
+}}
+for (let index = 220; index < 300; index++) {{
+  records.push({{ no: index, id: "step-" + index, type: "agent", content: "step row" }});
+}}
+
+const messageWindow = new MessageWindow({{
+  getUnitKeys: (messages) => classifyMessageRenderUnits(messages).map((unit) => unit.key),
+}});
+messageWindow.reset(records);
+messageWindow.shiftOlder();
+messageWindow.shiftOlder();
+assert(messageWindow.isAtTail(), "the paged window still displays the newest unit");
+assert(!messageWindow.hasNewer, "a fully visible tail shows no newer indicator");
+assert(messageWindow.end < messageWindow.size, "the raw window end sits inside the last unit");
+
+messageWindow.merge(
+  [{{ no: 300, id: "new-user", type: "user", content: "fresh message" }}],
+  {{ followTail: messageWindow.isAtTail() }},
+);
+const visible = messageWindow.visibleMessages().some((message) => message.id === "new-user");
+assert(visible, "a new record must join a window that follows the tail");
+assert(!messageWindow.hasNewer, "following the tail keeps the newer indicator hidden");
+"""
+    subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        check=True,
+        text=True,
+    )
+
+
 def test_message_window_keeps_tail_and_pages_bidirectionally():
     if not shutil.which("node"):
         pytest.skip("Node.js is required to execute the message-window regression.")
@@ -165,6 +213,27 @@ const utilityOnlyUnits = classifyMessageRenderUnits(utilityOnlyResponse);
 assert(
   utilityOnlyUnits.every((unit) => unit.group === null && !unit.isStep),
   "orphan utilities must not create or reopen a process group around a response",
+);
+
+const parallelUtilityUnits = classifyMessageRenderUnits([
+  {{ no: 40, type: "parallel" }},
+  {{ no: 41, type: "response", id: "response-after-parallel", agentno: 0 }},
+  {{ no: 42, type: "user", id: "next-user" }},
+], new Set([...PROCESS_STEP_TYPES, "parallel"]));
+assert(
+  parallelUtilityUnits.every((unit) => unit.group === null && !unit.isStep),
+  "parallel utility rows must not create or reopen a process group around a response",
+);
+
+const parallelStepUnits = classifyMessageRenderUnits([
+  {{ no: 50, type: "parallel" }},
+  {{ no: 51, type: "tool", id: "tool-after-parallel" }},
+], new Set([...PROCESS_STEP_TYPES, "parallel"]));
+assert(
+  parallelStepUnits.every(
+    (unit) => unit.group === parallelStepUnits[0].group && unit.isStep,
+  ),
+  "parallel utility rows must join the group when a substantive step follows",
 );
 
 const sharedIdGroup = new MessageWindow({{ initialLimit: 60 }});
@@ -435,7 +504,7 @@ def test_process_groups_are_atomic_and_page_steps_in_fifties():
     assert 'button.className = "process-group-show-more"' in messages
     assert "current + PROCESS_GROUP_STEP_PAGE_SIZE" in messages
     assert "group.dataset.fullStartTimestamp" in messages
-    assert 'else if (log.type === "util")' in messages
+    assert 'else if (UTILITY_LOG_TYPES.has(log.type))' in messages
     assert 'group?.classList.contains("utility-only")' in messages
     assert "allowCompletedGroup: false" in messages
     assert ".process-group.utility-only {" in group_css
@@ -597,6 +666,97 @@ assert(!("scrollingTo" in element.dataset), "smooth-scroll state must be cleared
         check=True,
         text=True,
     )
+
+
+def test_scroller_follows_late_growth_while_respecting_the_reader():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the scroller regression.")
+
+    source = SCROLLER_JS.read_bytes()
+    module_url = "data:text/javascript;base64," + base64.b64encode(source).decode(
+        "ascii"
+    )
+    script = f"""
+import {{ Scroller }} from {module_url!r};
+
+globalThis.document = {{ documentElement: {{}} }};
+globalThis.getComputedStyle = () => ({{ fontSize: "16px" }});
+
+function assert(condition, message) {{
+  if (!condition) throw new Error(message);
+}}
+
+function makeElement({{ scrollHeight, clientHeight, scrollTop }}) {{
+  const listeners = new Set();
+  return {{
+    dataset: {{}},
+    scrollHeight,
+    clientHeight,
+    scrollTop,
+    scrollCalls: [],
+    addEventListener(type, fn) {{ if (type === "scroll") listeners.add(fn); }},
+    removeEventListener(type, fn) {{ if (type === "scroll") listeners.delete(fn); }},
+    scrollTo(options) {{
+      this.scrollCalls.push({{ ...options }});
+      if (options.behavior === "instant") {{ this.scrollTop = options.top; return; }}
+      this.pendingSmooth = options.top;
+    }},
+    finishSmooth() {{ if (this.pendingSmooth != null) {{ this.scrollTop = this.pendingSmooth; this.pendingSmooth = null; }} }},
+    emitScroll() {{ for (const fn of listeners) fn(); }},
+    grow(by) {{ this.scrollHeight += by; }},
+  }};
+}}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const bottom = (element) => element.scrollHeight - element.clientHeight;
+
+// late process rows append after the delayed reapply was scheduled: it must still follow
+{{
+  const element = makeElement({{ scrollHeight: 2000, clientHeight: 600, scrollTop: 1400 }});
+  const scroller = new Scroller(element, {{ reapplyDelayMs: 40 }});
+  scroller.reApplyScroll();
+  element.grow(120);
+  await sleep(150);
+  assert(element.scrollTop === bottom(element), "late growth must keep the view at the tail");
+}}
+
+// a later batch that renders while the view sits short must not cancel the pending follow
+{{
+  const element = makeElement({{ scrollHeight: 2000, clientHeight: 600, scrollTop: 1400 }});
+  const responseBatch = new Scroller(element, {{ reapplyDelayMs: 60 }});
+  responseBatch.reApplyScroll();
+  element.grow(180);
+  const utilBatch = new Scroller(element, {{ reapplyDelayMs: 60 }});
+  utilBatch.reApplyScroll();
+  await sleep(220);
+  assert(element.scrollTop === bottom(element), "a later batch must not cancel the pending follow");
+}}
+
+// a smooth follow interrupted by a reader moving away is never re-armed
+{{
+  const element = makeElement({{ scrollHeight: 2000, clientHeight: 600, scrollTop: 1400 }});
+  const scroller = new Scroller(element, {{ smooth: true, reapplyDelayMs: 60 }});
+  element.grow(200);
+  scroller.reApplyScroll();
+  const calls = element.scrollCalls.length;
+  element.pendingSmooth = null;
+  element.scrollTop = 0;
+  element.emitScroll();
+  await sleep(150);
+  assert(element.scrollCalls.length === calls && element.scrollTop === 0, "an interrupted smooth follow must not be re-armed");
+}}
+
+// a reader who moved up during the batch keeps their position
+{{
+  const element = makeElement({{ scrollHeight: 2000, clientHeight: 600, scrollTop: 900 }});
+  const scroller = new Scroller(element, {{ reapplyDelayMs: 40 }});
+  element.grow(180);
+  scroller.reApplyScroll();
+  await sleep(150);
+  assert(element.scrollTop === 900, "a reader who moved away must not be pulled back");
+}}
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
 
 
 def test_virtual_window_preserves_live_and_navigation_contracts():
@@ -884,5 +1044,142 @@ assert.deepEqual(
   [],
   "other detail modes keep their own expansion rules",
 );
+"""
+    _run_node_script(tmp_path, script)
+
+
+def test_deliberate_chat_moves_cancel_a_pending_bottom_follow(tmp_path):
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the navigation regression.")
+
+    scroller_url = "data:text/javascript;base64," + base64.b64encode(
+        SCROLLER_JS.read_bytes()
+    ).decode("ascii")
+    components = PROJECT_ROOT / "webui" / "components"
+    navigation_source = (
+        components / "chat" / "navigation" / "chat-navigation-store.js"
+    ).read_text(encoding="utf-8")
+    resize_source = (
+        components / "messages" / "resize" / "message-resize-store.js"
+    ).read_text(encoding="utf-8")
+    navigation_body = re.sub(
+        r"^import[\s\S]*?;\n", "", navigation_source, flags=re.MULTILINE
+    )
+    resize_body = re.sub(r"^import[\s\S]*?;\n", "", resize_source, flags=re.MULTILINE)
+    navigation_sandbox_source = (
+        navigation_body.replace("export { store };", "") + "\nstore;"
+    )
+    resize_sandbox_source = resize_body.replace("export { store };", "") + "\nstore;"
+    script = f"""
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {{ cancelPendingScroll }} from {scroller_url!r};
+
+let current = null;
+const sandbox = vm.createContext({{
+  createStore: (_name, model) => model,
+  cancelPendingScroll,
+  getMessageWindowState: () => ({{ hasOlder: false, hasNewer: false }}),
+  loadAdjacentMessageWindow: async () => {{}},
+  scrollMessageWindowToEdge: async () => true,
+  document: {{ getElementById: () => current }},
+}});
+const store = vm.runInContext({json.dumps(navigation_sandbox_source)}, sandbox);
+
+let resizeHistory = null;
+const resizeSandbox = vm.createContext({{
+  createStore: (_name, model) => model,
+  cancelPendingScroll,
+  toggleCssProperty: () => {{}},
+  localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+  window: {{ innerHeight: 800 }},
+  document: {{
+    documentElement: {{ clientHeight: 800 }},
+    getElementById: () => resizeHistory,
+  }},
+}});
+const resizeStore = vm.runInContext({json.dumps(resize_sandbox_source)}, resizeSandbox);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function makeElement() {{
+  const makeMessage = (top) => ({{
+    top,
+    scrollIntoViewCalls: [],
+    getBoundingClientRect() {{ return {{ top: this.top }}; }},
+    scrollIntoView(options) {{ this.scrollIntoViewCalls.push(options); }},
+  }});
+  return {{
+    scrollTop: 0,
+    scrollHeight: 2400,
+    clientHeight: 600,
+    dataset: {{}},
+    scrollToCalls: [],
+    messages: [makeMessage(10), makeMessage(500)],
+    getBoundingClientRect() {{ return {{ top: 0 }}; }},
+    querySelectorAll() {{ return this.messages; }},
+    scrollTo(options) {{
+      this.scrollToCalls.push(options);
+      if (options.behavior === "instant") this.scrollTop = options.top;
+    }},
+  }};
+}}
+
+function armPendingFollow(element) {{
+  element.dataset.scrollingTo = "2400";
+  const timer = setTimeout(() => {{
+    element.followFired = true;
+    element.scrollTop = 2400;
+  }}, 40);
+  element.dataset.scrollerTimeout = String(timer);
+}}
+
+// control: an uncancelled follow still fires, so the deliberate-move cases can observe its absence
+{{
+  const element = makeElement();
+  armPendingFollow(element);
+  current = element;
+  await sleep(120);
+  assert.equal(element.followFired, true, "an uncancelled follow must still fire");
+}}
+
+// next-message navigation cancels the pending follow instead of being dragged to the tail
+{{
+  const element = makeElement();
+  armPendingFollow(element);
+  current = element;
+  await store.scrollToNextUserMessage();
+  await sleep(120);
+  assert.equal(element.messages[1].scrollIntoViewCalls.length, 1, "next-message navigation must reach its target");
+  assert.ok(!element.followFired, "a deliberate move down must stop the pending bottom follow");
+  assert.equal(element.dataset.scrollerTimeout, undefined, "the pending follow timer must be cleared");
+  assert.equal(element.dataset.scrollingTo, undefined, "the in-flight smooth target must be cleared");
+}}
+
+// previous-message navigation cancels the pending follow the same way
+{{
+  const element = makeElement();
+  armPendingFollow(element);
+  current = element;
+  await store.scrollToPrevUserMessage();
+  await sleep(120);
+  assert.equal(element.messages[0].scrollIntoViewCalls.length, 1, "previous-message navigation must reach its target");
+  assert.ok(!element.followFired, "a deliberate move up must stop the pending bottom follow");
+}}
+
+// a message resize toggle recenters the view and must not be overridden by the follow
+{{
+  const element = makeElement();
+  armPendingFollow(element);
+  resizeHistory = element;
+  resizeStore._applyScroll({{
+    target: {{ getBoundingClientRect: () => ({{ top: 100, height: 40 }}) }},
+    clientY: 200,
+  }});
+  await sleep(120);
+  assert.ok(!element.followFired, "a resize recenter must stop the pending bottom follow");
+  assert.equal(element.dataset.scrollerTimeout, undefined, "the pending follow timer must be cleared");
+  assert.ok(element.scrollToCalls.length > 0, "the resize recenter must still scroll");
+}}
 """
     _run_node_script(tmp_path, script)

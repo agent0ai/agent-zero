@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 function setup() {
-  const pending = [], selected = [], errors = [];
+  const pending = [], selected = [], errors = [], viewport = {width: 412, height: 915};
   const contexts = [{id:'parent',name:'Parent',project:{name:'project'}}, {id:'child',parent_context_id:'parent'}, {id:'other',name:'Other'}];
   const task = {id:'task',task_name:'Daily report'};
   const source = readFileSync(new URL('../webui/sidebar-folders-store.js', import.meta.url), 'utf8')
@@ -15,13 +15,15 @@ function setup() {
     createStore:(_,value)=>value,
     callJsonApi:(url)=>url.endsWith('/search') ? new Promise((resolve,reject)=>pending.push({resolve,reject})) : Promise.resolve({ok:true}),
     toastFrontendError:message=>errors.push(message), chats, tasks,
-    sidebar:{unregisterRowListExtension(){}}, projects:{projectList:[{name:'project',title:'Project'}]},
+    sidebar:{unregisterRowListExtension(){},rowMenuClose(){}}, projects:{projectList:[{name:'project',title:'Project'}]},
     pins:{isPinned:()=>false,isProjectPinned:()=>false,sortItems:(_,rows)=>rows},
-    document:{activeElement:null},clearTimeout,console,
+    document:{activeElement:null,querySelector:()=>null},clearTimeout,console,
+    window:{get innerWidth(){return viewport.width},get innerHeight(){return viewport.height}},
+    Alpine:{nextTick:callback=>callback()},
   });
   chats.topLevelContexts=()=>store.sortRows('chat',contexts.filter(row=>!row.parent_context_id));
   tasks.visibleTasks=()=>store.sortRows('task',tasks.tasks);
-  return {store,pending,selected,errors,contexts,task};
+  return {store,pending,selected,errors,contexts,task,viewport};
 }
 
 test('one query matches chat descendants and task logs without filtering Welcome sections',async()=>{
@@ -67,4 +69,37 @@ test('No search clears results and late failures cannot disturb a newer query',a
   await store.setConfig({search_mode:'none'});
   assert.equal(store.searchQuery,'');assert.equal(store.searchActive,false);
   await store.search();assert.equal(pending.length,1,'hidden search never requests data');
+});
+
+test('empty list copy names search results only while a search is active',async()=>{
+  const {store,pending}=setup();
+  assert.equal(store.emptyMessage('task'),'No tasks to list.','an unfiltered empty list keeps the section wording');
+  assert.equal(store.emptyMessage('chat'),'No chats to list.');
+  store.searchQuery='needle';const request=store.search();
+  assert.equal(store.emptyMessage('task'),'Searching…','a pending query reports progress');
+  pending[0].resolve({matches:[]});await request;
+  assert.equal(store.emptyMessage('task'),'No matching tasks.','only an active search talks about matches');
+  assert.equal(store.emptyMessage('chat'),'No matching chats.');
+  store.clearSearch();
+  assert.equal(store.emptyMessage('task'),'No tasks to list.','clearing the search restores the section wording');
+  const list = readFileSync(new URL('../webui/folder-list.html', import.meta.url), 'utf8');
+  assert.ok(list.includes('emptyMessage(kind)'), 'the folder list renders the shared copy');
+  assert.ok(!list.includes('No matching'), 'the folder list hardcodes no search wording');
+});
+
+test('a keyboard height change keeps the open search popover while a width change dismisses it',async()=>{
+  const {store,viewport}=setup();
+  const trigger={getBoundingClientRect:()=>({right:200,bottom:100})};
+  store.openMenu('search',trigger);
+  assert.equal(store.menu,'search');
+  viewport.height=520;
+  store.menuResize();
+  assert.equal(store.menu,'search','a phone keyboard shrinking the height keeps the popover');
+  viewport.width=800;
+  store.menuResize();
+  assert.equal(store.menu,'','a width change such as rotation still dismisses it');
+  store.openMenu('folder',trigger);
+  viewport.height=520;
+  store.menuResize();
+  assert.equal(store.menu,'','other menus keep dismissing on any resize');
 });

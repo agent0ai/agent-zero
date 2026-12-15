@@ -16,6 +16,7 @@ from plugins._search_engine.hooks import (
     get_provider,
     get_search_option,
     provider_label,
+    validate_query,
 )
 
 MAX_RESULTS = 10
@@ -148,8 +149,7 @@ def main(argv=None):
                 get_api_key(provider)
                 result = {'state': 'idle', 'busy': False}
             else:
-                if not args.query.strip() or len(args.query) > 8192:
-                    raise ValueError('Search query must contain between 1 and 8192 characters')
+                validate_query(args.query)
                 result = search_hosted(provider, args.query, get_api_key(provider), config)
     except (SandboxError, OSError, ValueError, Timeout) as exc:
         print(json.dumps({'error': str(exc)}), flush=True)

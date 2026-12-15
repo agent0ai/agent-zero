@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import threading
 import time
 import uuid
@@ -68,6 +69,8 @@ RESPONSE_CONTENT_MAX_LEN: int = 250_000
 KEY_MAX_LEN: int = 60
 VALUE_MAX_LEN: int = 5000
 PROGRESS_MAX_LEN: int = 120
+
+_STEP_COUNTER_RE = re.compile(r" \(\d+\)\Z")
 
 
 def _truncate_heading(text: str | None) -> str:
@@ -302,6 +305,7 @@ class Log:
         if kvps is not None:
             kvps_out_tmp = OrderedDict(copy.deepcopy(kvps))
             kvps_out_tmp = self._mask_recursive(kvps_out_tmp)
+            self._keep_step_counter(kvps, kvps_out_tmp)
             kvps_out_tmp = _truncate_value(kvps_out_tmp)
             kvps_out = OrderedDict(kvps_out_tmp)
 
@@ -309,6 +313,7 @@ class Log:
         if kwargs:
             kwargs_out = copy.deepcopy(kwargs)
             kwargs_out = self._mask_recursive(kwargs_out)
+            self._keep_step_counter(kwargs, kwargs_out)
             kwargs_out = _truncate_value(kwargs_out)
 
         with self._lock:
@@ -416,6 +421,23 @@ class Log:
             self.updates = []
             self.logs = []
         self.set_initial_progress()
+
+    def _keep_step_counter(self, source: dict, masked: dict) -> None:
+        text = source.get("step")
+        if not isinstance(text, str):
+            return
+        match = _STEP_COUNTER_RE.search(text)
+        if not match:
+            return
+        masked_text = masked.get("step")
+        if not isinstance(masked_text, str):
+            return
+        prefix, counter = text[: match.start()], match.group(0)
+        masked_prefix = self._mask_recursive(prefix)
+        # a secret spanning the counter boundary would be revealed by a raw counter
+        if f"{masked_prefix}{self._mask_recursive(counter)}" != masked_text:
+            return
+        masked["step"] = f"{masked_prefix}{counter}"
 
     def _mask_recursive(self, obj: T) -> T:
         """Recursively mask secrets in nested objects."""

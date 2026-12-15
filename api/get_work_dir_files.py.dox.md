@@ -33,7 +33,7 @@
 ## Key Concepts
 
 - Important called helpers/classes observed in the source: `FileBrowser`, `browser.get_files`.
-- Empty `path` requests and explicit `$WORK_DIR` requests resolve to `/a0` (the local checkout in development) before `FileBrowser` is called. Local listings translate `/a0` aliases and return local paths for subsequent mutations; remote-provider paths bypass that translation.
+- Empty `path` requests and explicit `$WORK_DIR` requests resolve to the configured `workdir_path` (default `usr/workdir`) through `files.fix_dev_path` before `FileBrowser` is called. Local listings translate `/a0` aliases and return local paths for subsequent mutations; remote-provider paths bypass that translation.
 - Keep request/response, tool, or helper semantics documented here at the same time as source changes.
 
 ## Work Guidance

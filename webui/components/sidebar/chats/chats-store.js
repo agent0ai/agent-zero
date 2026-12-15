@@ -59,10 +59,10 @@ const model = {
   applyContexts(contextsList) {
     const incomingContexts = Array.isArray(contextsList) ? contextsList : [];
 
-    // Sort by created_at time (newer first)
-    const nextContexts = incomingContexts
-      .filter((context) => !this.deletedContextIds[context?.id])
-      .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+    // Sort by created_at time (newer first); the backend already orders, this keeps rollbacks aligned
+    const nextContexts = sortByCreatedAt(
+      incomingContexts.filter((context) => !this.deletedContextIds[context?.id]),
+    );
     const contextsJson = JSON.stringify(nextContexts);
     if (contextsJson !== this.contextsJson) {
       this.contextsJson = contextsJson;
@@ -106,10 +106,30 @@ const model = {
   },
 
   topLevelContexts() {
+    const parentIds = new Set(this.contexts.map((row) => row.id));
+    const taskIds = this.renderedTaskIds();
     return sidebarStore.sortRows(
       "chat",
-      this.contexts.filter((ctx) => !ctx?.parent_context_id),
+      this.contexts.filter((ctx) => !ctx?.parent_context_id || this.isOrphan(ctx, parentIds, taskIds)),
     );
+  },
+
+  // Task rows render through the list filters, so a filtered-out task cannot host its children
+  renderedTaskIds() {
+    const rows = tasksStore.visibleTasks?.() ?? tasksStore.tasks;
+    return new Set((rows || []).map((task) => task?.id));
+  },
+
+  // A child whose parent is neither a chat row nor a rendered task row has nowhere to nest
+  isOrphan(context, parentIds, taskIds) {
+    const parentId = context?.parent_context_id;
+    if (!parentId) return false;
+    const knownParents = parentIds ?? new Set(this.contexts.map((row) => row.id));
+    if (knownParents.has(parentId)) return false;
+    // A collapsed tasks section renders no task row, so its children surface at the top level.
+    if (!sidebarStore.isSectionOpen?.("tasks")) return true;
+    const knownTasks = taskIds ?? this.renderedTaskIds();
+    return !knownTasks.has(parentId);
   },
 
   childContexts(parentId) {
@@ -130,6 +150,7 @@ const model = {
       seen.add(parentId);
       if (!this.expandedParents[parentId]) this.expandedParents[parentId] = true;
       context = this.contexts.find((row) => row.id === parentId);
+      if (!context) context = tasksStore.tasks?.find((task) => task?.id === parentId);
     }
   },
 
@@ -216,14 +237,16 @@ const model = {
       // Roll back the optimistic row removal without disturbing any chat the
       // user selected while the request was pending.
       if (removedContext && !this.contexts.some((context) => context.id === id)) {
-        this.contexts = [...this.contexts, removedContext].sort(
-          (a, b) => (b.created_at || 0) - (a.created_at || 0),
-        );
+        this.contexts = sortByCreatedAt([...this.contexts, removedContext]);
       }
 
       console.error("Error deleting chat:", e);
       toastFetchError("Error deleting chat", e);
     }
+
+    // a draft cleanup failure must never roll back a delete the server already accepted
+    if (!this.deletedContextIds[id]) return;
+    try { chatInputStore.forgetDraftContext?.(id); } catch (_e) { /* ignore */ }
   },
 
   // Switch from a context that's being deleted
@@ -481,6 +504,17 @@ const model = {
     }
   }
 };
+
+// Newest first; ISO strings cannot be subtracted, and malformed or missing values sort last
+export function sortByCreatedAt(rows) {
+  const time = (row) => {
+    const value = row?.created_at;
+    if (typeof value === "number") return value;
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? -Infinity : parsed;
+  };
+  return [...rows].sort((a, b) => time(b) - time(a));
+}
 
 const store = createStore("chats", model);
 

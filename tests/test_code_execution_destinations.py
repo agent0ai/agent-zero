@@ -196,6 +196,21 @@ def test_execution_logs_resolved_destination_and_session(monkeypatch, destinatio
     assert tool.log.kvps["code"] == "echo test"
 
 
+def test_heading_prefixes_every_step_with_destination_and_session():
+    from plugins._code_execution.tools import code_execution_tool
+
+    tool = object.__new__(code_execution_tool.CodeExecution)
+    tool.name = "code_execution_tool"
+    tool.args = {"runtime": "terminal", "code": "pwd"}
+
+    assert tool.get_heading() == "icon://terminal [default/0] code_execution_tool - terminal"
+
+    tool.args = {"runtime": "terminal", "session": 1042, "destination": "local", "code": "ls"}
+
+    assert tool.get_heading() == "icon://terminal [local/1042] code_execution_tool - terminal"
+    assert tool.get_heading("output line") == "icon://terminal [local/1042] output line"
+
+
 def test_host_execution_output_reaches_the_step_log(monkeypatch):
     from helpers import tool_policy
     from helpers.log import Log
@@ -230,7 +245,7 @@ def test_host_execution_output_reaches_the_step_log(monkeypatch):
 
     asyncio.run(tool._execute(None))
 
-    assert live == [("collecting", "icon://terminal collecting")]
+    assert live == [("collecting", "icon://terminal [host/0] collecting")]
     assert tool.log.content == "4 tests passed"
 
 

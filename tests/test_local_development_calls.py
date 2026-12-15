@@ -260,12 +260,14 @@ def test_advertised_chat_paths_support_local_file_operations(monkeypatch, tmp_pa
 @pytest.mark.parametrize("path", ["", "$WORK_DIR", "/a0", "/a0/usr/workdir"])
 def test_default_browser_and_saved_alias_open_local_directories(monkeypatch, tmp_path, path):
     from api import get_work_dir_files
+    from helpers import settings
     workdir = tmp_path / "usr/workdir"
     workdir.mkdir(parents=True)
     (workdir / "note.txt").write_text("local")
+    monkeypatch.setattr(settings, "get_settings", lambda: {"workdir_path": "/a0/usr/workdir"})
     result = asyncio.run(get_work_dir_files.GetWorkDirFiles(None, None).process(
         {}, SimpleNamespace(args={"path": path})))
-    expected = workdir if path.endswith("/usr/workdir") else tmp_path
+    expected = tmp_path if path == "/a0" else workdir
     assert "error" not in result["data"]
     assert result["data"]["current_path"] == str(expected)
     assert result["data"]["entries"][0]["name"] == ("note.txt" if expected == workdir else "usr")

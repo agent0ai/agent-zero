@@ -25,11 +25,14 @@ class _FakeLogItem:
         self.kvps.update(kwargs)
         self.id = id_
 
-    def update(self, content=None, kvps=None, **kwargs):
+    def update(self, content=None, kvps=None, heading=None, **kwargs):
+        if heading is not None:
+            self.heading = heading
         if content is not None:
             self.content = content
-        if kvps:
-            self.kvps.update(kvps)
+        if kvps is not None:
+            # the real log replaces kvps wholesale on item updates
+            self.kvps = dict(kvps)
         self.kvps.update(kwargs)
 
 
@@ -37,7 +40,8 @@ class _FakeLog:
     def __init__(self) -> None:
         self.items = []
 
-    def log(self, type, heading="", content="", kvps=None, id=None, **kwargs):
+    def log(self, type, heading="", content="", kvps=None, id=None, update_progress=None, **kwargs):
+        # update_progress is a log-control parameter in the real item, not kvps content
         item = _FakeLogItem(type, heading, content, kvps, id, **kwargs)
         self.items.append(item)
         return item
@@ -62,6 +66,10 @@ class _FakeAgent:
         self.context = _FakeContext()
         self.agent_name = "A0"
         self.number = 0
+        self.interventions = 0
+
+    async def handle_intervention(self) -> None:
+        self.interventions += 1
 
 
 @pytest.fixture(autouse=True)
@@ -288,6 +296,46 @@ async def test_parallel_await_timeout_keeps_running_jobs_awaitable(monkeypatch) 
     assert "await" in payload["instruction"]
     assert task.killed == 0
     assert agent.context.get_data(parallel_tools.PARALLEL_JOBS_KEY)[job.id] is job
+
+
+@pytest.mark.asyncio
+async def test_parallel_await_polls_interventions_while_jobs_run(monkeypatch) -> None:
+    agent = _FakeAgent()
+    task = _FakeDeferredTask(alive=True)
+    job = parallel_tools.ParallelJob(
+        id="wait-intervene",
+        parent_context_id="ctx",
+        index=0,
+        tool_name="wait",
+        tool_args={"seconds": 60},
+        kind="tool",
+        state="running",
+        deferred_task=task,  # type: ignore[arg-type]
+    )
+    agent.context.set_data(parallel_tools.PARALLEL_JOBS_KEY, {job.id: job})
+    times = iter([100.0, 100.0, 100.0, 103.0])
+    monkeypatch.setattr(
+        parallel_tools.time,
+        "time",
+        lambda: next(times, 103.0),
+    )
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(parallel_tools.asyncio, "sleep", fake_sleep)
+
+    results = await parallel_tools.await_parallel_jobs(  # type: ignore[arg-type]
+        agent,
+        [job.id],
+        timeout=1,
+        collect=False,
+        wait=True,
+    )
+
+    assert results[0]["state"] == "running"
+    assert agent.interventions == len(sleeps) >= 1
 
 
 @pytest.mark.asyncio
@@ -963,11 +1011,11 @@ async def test_parallel_code_execution_child_uses_code_exe_log_type(monkeypatch)
 
         def get_log_object(self):
             runtime = self.args.get("runtime", "unknown")
-            session = self.args.get("session", None)
-            session_text = f"[{session}] " if session or session == 0 else ""
+            destination = self.args.get("destination", "default")
+            session = self.args.get("session", 0)
             return self.agent.context.log.log(
                 type="code_exe",
-                heading=f"icon://terminal {session_text}code_execution_tool - {runtime}",
+                heading=f"icon://terminal [{destination}/{session}] code_execution_tool - {runtime}",
                 content="",
                 kvps=self.args,
             )
@@ -997,7 +1045,7 @@ async def test_parallel_code_execution_child_uses_code_exe_log_type(monkeypatch)
 
     assert jobs[0].kind == "tool"
     assert agent.context.log.items[0].type == "code_exe"
-    assert agent.context.log.items[0].heading == "icon://terminal [0] code_execution_tool - terminal"
+    assert agent.context.log.items[0].heading == "icon://terminal [default/0] code_execution_tool - terminal"
     assert agent.context.log.items[0].kvps == {
         "runtime": "terminal",
         "session": 0,
@@ -1325,3 +1373,289 @@ async def test_parallel_rejects_context_owned_tools_before_starting_any_job():
     assert not agent.context.get_data(parallel_tools.PARALLEL_JOBS_KEY)
     with pytest.raises(ValueError, match="goal.*sequentially"):
         await parallel_tools.execute_tool_call(agent, "goal", {"action": "get"})
+
+
+def _parallel_steps(agent) -> list:
+    return [item for item in agent.context.log.items if item.type == "parallel"]
+
+
+@pytest.mark.asyncio
+async def test_parallel_start_without_wait_logs_no_step(monkeypatch) -> None:
+    from tools.parallel import ParallelTool
+
+    class FakeDeferredTask:
+        def __init__(self, thread_name=None) -> None:
+            self.thread_name = thread_name
+
+        def start_task(self, func, *args):
+            return self
+
+        def is_ready(self):
+            return False
+
+        def is_alive(self):
+            return True
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(parallel_tools, "DeferredTask", FakeDeferredTask)
+    monkeypatch.setattr(parallel_tools, "QUICK_RESULT_GRACE_SECONDS", 0.05)
+    agent = _FakeAgent()
+    tool = ParallelTool(
+        agent,  # type: ignore[arg-type]
+        "parallel",
+        None,
+        {
+            "action": "start",
+            "wait": False,
+            "tool_calls": [
+                {"tool_name": "call_subordinate", "tool_args": {"message": "x", "reset": True}}
+            ],
+        },
+        "",
+        None,
+    )
+
+    response = await tool.execute(**tool.args)
+
+    assert json.loads(response.message)["status"] == "running"
+    assert _parallel_steps(agent) == []
+
+
+@pytest.mark.asyncio
+async def test_parallel_await_on_existing_jobs_logs_one_step(monkeypatch) -> None:
+    from tools.parallel import ParallelTool
+
+    async def fake_await(agent, job_ids, **kwargs):
+        return [{"job_id": job_ids[0], "tool_name": "wait", "state": "success"}]
+
+    monkeypatch.setattr(parallel_tools, "await_parallel_jobs", fake_await)
+    agent = _FakeAgent()
+    tool = ParallelTool(
+        agent,  # type: ignore[arg-type]
+        "parallel",
+        None,
+        {"action": "await", "job_ids": ["job-1"]},
+        "",
+        None,
+    )
+
+    await tool.execute(**tool.args)
+
+    steps = _parallel_steps(agent)
+    assert len(steps) == 1
+    assert "Awaiting parallel jobs" in steps[0].heading
+    assert steps[0].content == "job-1: success"
+    assert steps[0].kvps["action"] == "await"
+
+
+@pytest.mark.asyncio
+async def test_parallel_collect_on_existing_jobs_logs_one_step(monkeypatch) -> None:
+    from tools.parallel import ParallelTool
+
+    async def fake_await(agent, job_ids, **kwargs):
+        return [{"job_id": job_ids[0], "tool_name": "wait", "state": "running"}]
+
+    monkeypatch.setattr(parallel_tools, "await_parallel_jobs", fake_await)
+    agent = _FakeAgent()
+    tool = ParallelTool(
+        agent,  # type: ignore[arg-type]
+        "parallel",
+        None,
+        {"action": "collect", "job_ids": ["job-2"]},
+        "",
+        None,
+    )
+
+    await tool.execute(**tool.args)
+
+    steps = _parallel_steps(agent)
+    assert len(steps) == 1
+    assert "Collecting parallel jobs" in steps[0].heading
+
+
+@pytest.mark.asyncio
+async def test_parallel_cancel_logs_one_step(monkeypatch) -> None:
+    from tools.parallel import ParallelTool
+
+    async def fake_cancel(agent, job_ids):
+        return [{"job_id": job_ids[0], "tool_name": "wait", "state": "cancelled"}]
+
+    monkeypatch.setattr(parallel_tools, "cancel_parallel_jobs", fake_cancel)
+    agent = _FakeAgent()
+    tool = ParallelTool(
+        agent,  # type: ignore[arg-type]
+        "parallel",
+        None,
+        {"action": "cancel", "job_ids": ["job-3"]},
+        "",
+        None,
+    )
+
+    await tool.execute(**tool.args)
+
+    steps = _parallel_steps(agent)
+    assert len(steps) == 1
+    assert "Cancelling parallel jobs" in steps[0].heading
+    assert steps[0].content == "job-3: cancelled"
+
+
+@pytest.mark.asyncio
+async def test_parallel_missing_calls_and_job_ids_logs_error_step() -> None:
+    from tools.parallel import ParallelTool
+
+    agent = _FakeAgent()
+    tool = ParallelTool(agent, "parallel", None, {}, "", None)  # type: ignore[arg-type]
+
+    response = await tool.execute()
+
+    steps = _parallel_steps(agent)
+    assert response.message.startswith("Error:")
+    assert len(steps) == 1
+    assert "Parallel jobs failed" in steps[0].heading
+    assert steps[0].content == response.message
+    assert "action" not in steps[0].kvps
+
+
+@pytest.mark.asyncio
+async def test_parallel_disallowed_tool_logs_error_step() -> None:
+    from tools.parallel import ParallelTool
+
+    agent = _FakeAgent()
+    tool = ParallelTool(
+        agent,  # type: ignore[arg-type]
+        "parallel",
+        None,
+        {"tool_calls": [{"tool_name": "goal", "tool_args": {"action": "get"}}]},
+        "",
+        None,
+    )
+
+    response = await tool.execute(**tool.args)
+
+    steps = _parallel_steps(agent)
+    assert "sequentially" in response.message
+    assert len(steps) == 1
+    assert "Parallel jobs failed" in steps[0].heading
+
+
+@pytest.mark.asyncio
+async def test_parallel_step_log_failure_warns_without_breaking_the_tool(monkeypatch) -> None:
+    from tools import parallel as parallel_module
+    from tools.parallel import ParallelTool
+
+    warnings = []
+    monkeypatch.setattr(
+        parallel_module.PrintStyle, "warning", lambda message: warnings.append(message)
+    )
+
+    class BrokenLog:
+        def log(self, **_kwargs):
+            raise RuntimeError("log transport is down")
+
+    agent = _FakeAgent()
+    agent.context.log = BrokenLog()
+    tool = ParallelTool(agent, "parallel", None, {}, "", None)  # type: ignore[arg-type]
+
+    response = await tool.execute()
+
+    assert response.message.startswith("Error:")
+    assert len(warnings) == 1
+    assert "log transport is down" in warnings[0]
+
+
+def test_parallel_step_handler_renders_as_a_process_step() -> None:
+    handler = (
+        PROJECT_ROOT / "extensions/webui/get_message_handler/parallel-handler.js"
+    ).read_text(encoding="utf-8")
+    step_types = (
+        PROJECT_ROOT / "extensions/webui/get_process_step_types/parallel-types.js"
+    ).read_text(encoding="utf-8")
+    tool_handler = (
+        PROJECT_ROOT / "extensions/webui/get_tool_message_handler/parallel-handler.js"
+    ).read_text(encoding="utf-8")
+
+    group_css = (
+        PROJECT_ROOT / "webui/components/messages/process-group/process-group.css"
+    ).read_text(encoding="utf-8")
+
+    assert 'extData?.type === "parallel"' in handler
+    assert (
+        'drawMessageToolSimple({ ...log, code: "PRL", classes: ["message-util"] })' in handler
+    )
+    assert 'context.processStepTypes.add("parallel")' in step_types
+    assert 'export { default } from "../get_message_handler/parallel-handler.js";' in tool_handler
+    assert ".process-group .PRL {" in group_css
+    assert "--step-accent: #64748b;" in group_css
+
+
+@pytest.mark.asyncio
+async def test_parallel_await_logs_pending_step_then_finishes_it_in_place(monkeypatch) -> None:
+    from tools.parallel import ParallelTool
+
+    seen_states = []
+
+    async def fake_await(agent, job_ids, **kwargs):
+        seen_states.append(
+            [(item.heading, item.content, dict(item.kvps)) for item in _parallel_steps(agent)]
+        )
+        return [{"job_id": job_ids[0], "tool_name": "wait", "state": "success"}]
+
+    monkeypatch.setattr(parallel_tools, "await_parallel_jobs", fake_await)
+    agent = _FakeAgent()
+    tool = ParallelTool(
+        agent,  # type: ignore[arg-type]
+        "parallel",
+        None,
+        {"action": "await", "job_ids": ["job-9"]},
+        "",
+        None,
+    )
+
+    await tool.execute(**tool.args)
+
+    steps = _parallel_steps(agent)
+    assert len(steps) == 1
+    assert seen_states == [
+        [("icon://schedule Awaiting parallel jobs", "", {"action": "await", "job_ids": ["job-9"]})]
+    ]
+    assert steps[0].heading == "icon://check_circle Awaiting parallel jobs"
+    assert steps[0].content == "job-9: success"
+    assert steps[0].kvps == {"action": "await", "job_ids": ["job-9"]}
+
+
+@pytest.mark.asyncio
+async def test_parallel_await_failure_updates_pending_step_instead_of_lingering(monkeypatch) -> None:
+    from tools.parallel import ParallelTool
+
+    seen_states = []
+
+    async def failing_await(agent, job_ids, **kwargs):
+        seen_states.append(
+            [(item.heading, item.content, dict(item.kvps)) for item in _parallel_steps(agent)]
+        )
+        raise ValueError("Unknown parallel job id(s): job-x")
+
+    monkeypatch.setattr(parallel_tools, "await_parallel_jobs", failing_await)
+    agent = _FakeAgent()
+    tool = ParallelTool(
+        agent,  # type: ignore[arg-type]
+        "parallel",
+        None,
+        {"action": "await", "job_ids": ["job-x"]},
+        "",
+        None,
+    )
+
+    response = await tool.execute(**tool.args)
+
+    steps = _parallel_steps(agent)
+    assert response.message == "Error: Unknown parallel job id(s): job-x"
+    assert seen_states == [
+        [("icon://schedule Awaiting parallel jobs", "", {"action": "await", "job_ids": ["job-x"]})]
+    ]
+    assert len(steps) == 1
+    assert steps[0].heading == "icon://error Parallel jobs failed"
+    assert steps[0].content == response.message
+    assert steps[0].kvps == {"action": "await"}

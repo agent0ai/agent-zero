@@ -24,7 +24,14 @@
 - The shared composer can be mounted on the Welcome screen with no selected chat; sending from that state must create and select a chat context before dispatch.
 - The Welcome placeholder invites model setup or Settings while the existing `missing-api-key` banner is present; reuse Welcome's refreshed banner state without adding a readiness request or changing chat placeholders.
 - Text-only and attachment sends must render the first user turn immediately with the request message ID so the backend log merges into the same row.
-- Unsent composer text is kept as a separate browser-session draft for each selected chat and restored when switching contexts; a Welcome-screen prompt must follow the chat created for its first send. Preset changes and setup-gate retries must preserve any new unsent composer draft.
+- Unsent composer text is kept as a separate browser-session draft for each selected chat, and unsent composer attachments are kept per chat in memory for the current page.
+- Both are restored when switching contexts.
+- Welcome has no selected chat to store anything under, so leaving it releases its unsent files and cancels their pending batch.
+- A Welcome-screen prompt and its attachments, including files added while that chat is being created, must follow the chat created for its first send even when another chat is opened meanwhile.
+- Unsent files are never uploaded before the send or queue insertion.
+- Deleting a chat drops its unsent attachments and text draft.
+- A send that starts in one chat and finishes after another chat was opened clears only the chat it started in, by id, so the newly opened chat keeps its own unsent text and files.
+- Preset changes and setup-gate retries must preserve any new unsent composer draft.
 - The composer is a native textarea: typing, paste, and undo are the browser's own, with no paste interception or DOM builders. Do not reintroduce contenteditable machinery (custom insert commands, caret walkers, code-block elements) — it detaches edits from the native undo stack and conflicts with the full-screen input editor.
 - The composer "+" More actions menu ends with the `chat-input-more-menu` extension point; plugins contribute `.chat-bottom-menu-item` buttons declaratively instead of injecting menu DOM from scripts, and built-in Goal mode and Skills entries load through it.
 - The textarea composer auto-grows through the reset-then-measure pattern in `adjustTextareaHeight`, capped by its CSS maximum height with internal scrolling; keep the reset-then-measure order so stale heights never stick. The placeholder stays on one line with an ellipsis: browsers count a wrapped placeholder in `scrollHeight`, which made the empty composer taller on narrow phones until the first keystroke.
@@ -39,9 +46,12 @@
 - The top-section project selector, clock, and connection indicator must respect the instance-level mobile/desktop visibility preferences.
 - While the selected context is running, an empty composer makes the primary button stop the active run; typed text still adds to the queue, and Enter with an empty composer still sends queued messages.
 - Pending queue items render image thumbnails from local blob URLs until the upload confirms; confirmed attachments use server `image_get` URLs, and a failed queue add drops its pending entry.
-- Chat navigation controls must cross virtual message-window boundaries; top and bottom target the full cached history rather than only the mounted DOM slice.
+- Chat navigation controls must cross virtual message-window boundaries; top and bottom target the full cached history rather than only the mounted DOM slice. Message-to-message moves cancel a pending bottom follow before they scroll, so a late follow reapply never overrides deliberate navigation.
 - The page-wide attachment drop overlay must activate only for external file drags so internal WebUI drag interactions keep their own targets; elements marked `data-internal-dropzone` own external file drops in their subtree, so the overlay hides over them and the document drop handler leaves their files to the owning dropzone. While a modal or a visible legacy `.modal-overlay` surface is open the overlay yields entirely, so drops over modal targets never attach to the chat input.
-- Picker, folder, clipboard-image, and drag/drop attachments share the store's size gate against the Files transfer limit (`/get_work_dir_files?limits=1`); oversized files are rejected with an error toast while the rest of the batch attaches, and unavailable limits fail open. Sends wait for pending file batches, including folder enumeration. A draft switch or reset cancels late additions and pending sends.
+- The sidebar Navigation Files entry resolves the active chat's home path through the file browser store and routes with the host-preserving surface select, so an open sidebar navigates its own Files panel instead of detaching into the fullscreen modal; a closed sidebar still uses the shared modal.
+- Picker, folder, clipboard-image, and drag/drop attachments share the store's size gate against the Files transfer limit (`/get_work_dir_files?limits=1`); oversized files are rejected with an error toast while the rest of the batch attaches, and unavailable limits fail open.
+- Sends wait for pending file batches, including folder enumeration; a draft switch or reset cancels late additions and pending sends, except while a Welcome send holds its files for the chat it is creating.
+- Draft-list identity checks must read through the store owner, never the raw model object, because Alpine returns reactive proxies for store reads and a captured list would never compare equal to the raw one.
 
 ## Work Guidance
 

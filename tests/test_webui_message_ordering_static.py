@@ -120,7 +120,7 @@ def test_utility_prefixed_process_groups_are_not_hidden_from_partial_dom_state()
         "process-group.css",
     )
 
-    assert 'else if (log.type === "util")' in messages_js
+    assert 'else if (UTILITY_LOG_TYPES.has(log.type))' in messages_js
     assert 'group.classList.remove("utility-only")' in messages_js
     assert "isUtilityOnlyProcessGroup" not in messages_js
     assert "group.hidden" not in messages_js

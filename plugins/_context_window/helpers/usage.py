@@ -52,6 +52,11 @@ def capture_context(agent: Any, loop_data: Any) -> None:
 
     output = list(getattr(loop_data, "history_output", None) or [])
     parts["_history_output"] = output
+    parts["images"] = sum(
+        _count_images(message.get("content"))
+        for message in output
+        if isinstance(message, dict)
+    )
     skill_output = [message for message in output if skills.skill_instruction_name(message)]
     skill_tokens = _output_tokens(agent, "history_skills", skill_output)
     parts["messages"] = max(_history_tokens(agent, output) - skill_tokens, 0)
@@ -110,6 +115,7 @@ def finalize(agent: Any) -> None:
 
     updated = dict(window)
     updated["usage"] = usage
+    updated["images"] = _non_negative_int(parts.get("images"))
     agent.set_data(agent.DATA_NAME_CTX_WINDOW, updated)
 
 
@@ -117,6 +123,12 @@ def usage_snapshot(value: Any) -> dict[str, int]:
     if not isinstance(value, dict):
         return {}
     return {key: _non_negative_int(value.get(key)) for key in USAGE_KEYS}
+
+
+def image_count(value: Any) -> int:
+    if not isinstance(value, dict):
+        return 0
+    return _non_negative_int(value.get("images"))
 
 
 def time_output_stream(agent: Any, call_kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -302,6 +314,16 @@ def _cache(agent: Any) -> dict[str, tuple[str, int]] | None:
         cache = {}
         data[CACHE_KEY] = cache
     return cache
+
+
+def _count_images(content: Any) -> int:
+    if isinstance(content, dict):
+        if content.get("type") == "image_url":
+            return 1
+        return sum(_count_images(value) for value in content.values())
+    if isinstance(content, (list, tuple)):
+        return sum(_count_images(item) for item in content)
+    return 0
 
 
 def _non_negative_int(value: Any) -> int:

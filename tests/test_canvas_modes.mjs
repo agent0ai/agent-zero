@@ -25,7 +25,7 @@ function setup(mobile = false) {
     localStorage: { setItem() {}, getItem: () => null },
     sessionStorage: { setItem: (key, value) => storage.set(key, value), getItem: key => storage.get(key), removeItem: key => storage.delete(key) },
     performance: { getEntriesByType: () => [{ type: 'reload' }] },
-    document: { documentElement: { clientWidth: 1440 } },
+    document: { documentElement: { clientWidth: 1440 }, getElementById: () => null },
     openModal: (path, beforeClose) => new Promise(resolve => {
       const host = { moveBefore: node => { node.parentElement = host; moves.push(host); } };
       stack.push({ path, beforeClose, resolve, host });
@@ -182,6 +182,31 @@ test('session reload restores one workspace with its mode and active tab', async
   }
 });
 
+test('sidebar Files navigation keeps an open sidebar host and reaches the retained panel', async () => {
+  const t = setup();
+  const source = readFileSync(new URL('../webui/js/surfaces.js', import.meta.url), 'utf8')
+    .replace(/^import\b[\s\S]*?;\n/gm, '')
+    .replace(/export /g, '')
+    .replaceAll('await import("/components/canvas/right-canvas-store.js")', '({ store: canvas })');
+  const api = vm.runInNewContext(source + '\n({select})', {
+    canvas: t.store, store: t.store, document: { addEventListener() {} },
+  });
+  const payload = { path: '/a0/usr/projects/demo', source: 'sidebar' };
+
+  await t.store.openFromRail('editor');
+  await api.select('files', payload);
+  assert.equal(t.store.isOpen, true);
+  assert.equal(t.store.isDetached, false, 'an open sidebar must not become a fullscreen modal');
+  assert.equal(t.stack.length, 0);
+  assert.equal(t.store.activeSurfaceId, 'files');
+  assert.deepEqual(t.opens.at(-1), ['files', payload]);
+
+  await t.store.close();
+  await api.select('files', payload);
+  assert.equal(t.store.isDetached, true, 'a closed sidebar still uses the shared modal');
+  assert.equal(t.stack.length, 1);
+});
+
 test('all external surface opens use one modal even when the sidebar was open', async () => {
   const { store, stack } = setup();
   for (const id of ['files', 'browser', 'editor', 'desktop']) {
@@ -196,6 +221,23 @@ test('all external surface opens use one modal even when the sidebar was open', 
     assert.equal(store.isDetached, true, 'closed programmatic opens default to modal');
     await store.close();
   }
+});
+
+test('a canvas dragged shut reopens at the default width', async () => {
+  const { store } = setup();
+  await store.openFromRail('files');
+  store.setWidth(0);
+  await store.close();
+  assert.equal(store.width, 0);
+  await store.openFromRail('files');
+  assert.equal(store.width, store.defaultWidth());
+  assert.equal(store.isOpen, true);
+  await store.close();
+  // a sliver left behind by an older release reopens at the default width too
+  store.setWidth(3);
+  await store.openFromRail('files');
+  assert.equal(store.width, store.defaultWidth());
+  assert.equal(store.isOpen, true);
 });
 
 test('close waiters survive mode changes and pending operations block every close control', async () => {

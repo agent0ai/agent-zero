@@ -9,9 +9,12 @@
     <template x-if="$store.tasks">
       <div x-data class="tasks-list-inner">
         <x-extension id="sidebar-tasks-list-start"></x-extension>
-        <h3 class="section-header section-header-collapsible" 
-            data-bs-toggle="collapse"
+        <h3 class="section-header section-header-collapsible"
+            role="button" tabindex="0"
+            :aria-expanded="$store.sidebar.isSectionOpen('tasks').toString()"
             @click="$store.sidebar.toggleSection('tasks')"
+            @keydown.enter.self.prevent="$store.sidebar.toggleSection('tasks')"
+            @keydown.space.self.prevent="$store.sidebar.toggleSection('tasks')"
             x-effect="!$store.sidebar.isSectionOpen('tasks') ? $el.classList.add('collapsed') : $el.classList.remove('collapsed')">
           Tasks
           <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
@@ -19,21 +22,21 @@
           </svg>
         </h3>
         <div class="collapse" id="tasks-collapse"
-             x-effect="(() => { const c = bootstrap.Collapse.getOrCreateInstance($el, { toggle: false }); $store.sidebar.isSectionOpen('tasks') ? c.show() : c.hide(); })()">
+             x-effect="$store.sidebar.syncSection('tasks', $el)">
           <div class="tasks-list-body">
           <div class="tasks-list-container" x-data>
             <x-extension id="sidebar-tasks-list-view" class="sidebar-list-view"></x-extension>
             <template x-if="!$store.sidebar.hasListView('task')">
-              <div class="sidebar-default-list">
-                <ul class="config-list tasks-config-list no-scrollbar" x-show="$store.tasks.visibleTasks().length > 0">
-                  <template x-for="(task, taskIndex) in $store.tasks.visibleTasks()" :key="task.id">
+              <div class="sidebar-default-list" x-data="{ rows: [] }" x-effect="rows = $store.tasks.visibleTasks()">
+                <ul class="config-list tasks-config-list no-scrollbar" x-show="rows.length > 0">
+                  <template x-for="(task, taskIndex) in rows" :key="task.id">
                     <li class="task-list-item"
-                      :class="{ 'sidebar-list-divider': $store.sidebar.hasRowDividerBefore('task', task, taskIndex, $store.tasks.visibleTasks()) }">
+                      :class="{ 'sidebar-list-divider': $store.sidebar.hasRowDividerBefore('task', task, taskIndex, rows) }">
                       <x-component path="/plugins/_scheduler/webui/sidebar/task-row.html"></x-component>
                     </li>
                   </template>
                 </ul>
-                <div class="empty-list-message" x-show="$store.tasks.visibleTasks().length === 0">
+                <div class="empty-list-message" x-show="rows.length === 0">
                   <p><i>No tasks to list.</i></p>
                 </div>
               </div>
@@ -60,10 +63,13 @@
       flex: 1 1 auto;
       min-height: 0;
     }
-    .tasks-list-container .section-header {
+    /* the header row folds the section like Chats and Preferences, so it stays pinned above the list */
+    .tasks-list-inner .section-header {
       position: sticky;
       top: 0;
       flex-shrink: 0;
+      margin-bottom: var(--spacing-xs);
+      cursor: pointer;
       z-index: 10;
     }
 
@@ -115,6 +121,26 @@
       overflow: hidden;
     }
 
+    /* Subordinate chats nested under a task reuse the chat row styles */
+    .tasks-config-list .task-list-item,
+    .tasks-config-list .chat-child-list > li {
+      display: block;
+    }
+
+    .tasks-config-list .chat-child-list > li {
+      padding: 0;
+    }
+
+    .task-container.task-has-children .chat-list-button {
+      padding-left: calc(var(--spacing-md) + var(--spacing-xs));
+    }
+
+    /* a task row carries a status line under its title, so its expand control follows the title */
+    .tasks-config-list .task-container > .chat-expand-btn {
+      top: 0;
+      transform: none;
+    }
+
     .task-container:hover { 
       background-color: var(--color-background-hover);
      }
@@ -143,8 +169,8 @@
     .light-mode .scheduler-status-disabled { background-color: rgba(108, 117, 125, 0.1); color: #495057; }
     .light-mode .scheduler-status-error { background-color: rgba(230, 57, 70, 0.1); color: #c5283d; }
   
-    .empty-list-message { display: flex; justify-content: center; align-items: center; height: 100px; color: var(--color-secondary); text-align: center; opacity: 0.7; font-style: italic; }
-    .light-mode .empty-list-message { color: var(--color-secondary-light); }
+    /* component styles are global, so this stays scoped to outrank the chats empty-state height and light-mode color */
+    #left-panel .tasks-list-container .empty-list-message { display: flex; justify-content: center; align-items: center; height: auto; padding: var(--spacing-sm) 0; color: var(--color-text-muted); text-align: center; opacity: 1; font-style: italic; }
   </style>
 </body>
 </html>

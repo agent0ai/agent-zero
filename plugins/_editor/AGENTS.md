@@ -15,7 +15,7 @@
 ## Local Contracts
 
 - This always-enabled plugin is the sole file-editing UI; Files Edit and New file route here. The retired `modals/file-editor` UI is removed.
-- Keep the ACE instance raw (`__v_skip`). The shared command bar embeds `$store.editor` in `x-data`, and Alpine walks data objects without cycle detection, so a reactive ACE graph overflows the stack at mount.
+- Keep the ACE instance raw (`__v_skip`); Alpine walks data objects without cycle detection, so a reactive ACE graph in the editor store would overflow the stack at mount.
 - Ctrl+F in source mode belongs to ACE; the preview search handles only preview mode and closes when returning to source.
 - Source mode uses ACE line numbers and its bundled filename-to-language mapping; JSONL uses JSON highlighting. Preview and formatting controls remain available only for Markdown/plain text.
 - Render Markdown preview only while a previewable document is in preview mode; hidden preview bindings must not parse source text.
@@ -27,11 +27,12 @@
 - Do not expose unsaved content or local paths beyond intended chat/context surfaces.
 - Keep the floating Editor modal on the shared surface modal chrome so the header remains draggable while existing Focus mode continues to work.
 - Keep Editor Open wired through the File Browser text picker so users can open one or more text or code files with an obvious confirmation action.
-- Use the shared Files command bar for Open, New file, Download, the tree toggle, and File Browser Settings. New file opens the independent Files destination picker and creates a file in the active Editor. Apply any preview edit and save dirty text before downloading the active file.
+- The Editor toolbar is the single file-action row, always visible in the panel: Open, New file, Download, the tree toggle and File Browser Settings live in the leading `editor-file-commands` group, and New file opens the independent Files destination picker and creates a file in the active Editor. Apply any preview edit and save dirty text before downloading the active file.
+- The row uses the shared `x-overflow` directive with `data-overflow-section` groups: groups render through `display: contents`, controls that do not fit collapse behind `...`, and a divider shows only between visible groups.
 - Keep Save As distinct from Rename: Save As writes the current editor text to a chosen text-file path, including extensionless names, and retargets the active session without removing the original file. Publish exclusively. Recreating a deleted destination reuses its registered document history and advances its version. A competing file or link wins without being overwritten.
-- Keep Markdown and plain text on the same toolbar, with full-document source and preview modes plus shared Undo/Redo buttons and keyboard shortcuts.
+- Keep Markdown and plain text on the same toolbar, with full-document source and preview modes plus shared Undo/Redo buttons and keyboard shortcuts. Undo and Redo share the `editor-history-tools` group at the row start, the file commands and the mode toggle follow, the source and preview tools sit after them, and Save, Save As, Rename, Close File and Close All share the `editor-file-tools` group at the row end, with overflow moved controls into the `...` menu; Undo/Redo stay hidden for non-text documents.
 - Preserve source chat context ids when opening Markdown files from tool-result canvas handoffs.
-- Keep the shared command bar available in the empty Editor state. Reuse the shared Files tree component with Editor-owned state, following the active document directory or Files fallback within the starting folder configured in File Browser settings (default `/a0`).
+- Keep the leading file-commands toolbar group available in the empty Editor state. Reuse the shared Files tree component with Editor-owned state, following the active document directory or Files fallback within the starting folder configured in File Browser settings (default `/a0`).
 - Opening an already-open document from the tree selects its tab without reloading unsaved text. Code files open here too; binary previews retain the existing Browser/Desktop routing.
 - The right-hand tree uses the same content in canvas/modal hosts and overlays the document at narrow panel widths.
 - Mount cleanup is host-specific: canvas close passes its panel element so a late canvas close cannot tear down the active modal.

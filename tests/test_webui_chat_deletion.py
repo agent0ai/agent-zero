@@ -33,7 +33,7 @@ const notificationStore = {};
 const sidebarStore = { sortRows: (_kind, rows) => [...rows] };
 const tasksStore = { tasks: [] };
 const syncStore = { mode: "HEALTHY" };
-const chatInputStore = {};
+const chatInputStore = { forgetDraftContext: (id) => globalThis.__forget(id) };
 """
     module_url = "data:text/javascript;base64," + base64.b64encode(
         (stubs + model_source).encode("utf-8")
@@ -48,6 +48,8 @@ globalThis.sessionStorage = {{
 globalThis.__callJsonApi = async () => ({{}});
 globalThis.__toastFetchError = () => {{}};
 globalThis.__justToast = () => {{}};
+globalThis.__forgotten = [];
+globalThis.__forget = id => globalThis.__forgotten.push(id);
 
 const {{ model }} = await import({module_url!r});
 
@@ -180,6 +182,7 @@ assert(typeof resolveDelete === "function", "the delete request should be in fli
 resolveDelete({{ message: "Context removed." }});
 await deletion;
 assert(model.deletedContextIds.a === true, "the tombstone must survive the HTTP acknowledgement");
+assert(JSON.stringify(globalThis.__forgotten) === JSON.stringify(["a"]), "a deleted chat must drop its unsent attachments");
 
 model.applyContexts(chats);
 assert(
@@ -197,6 +200,7 @@ assert(
   "an older present snapshot arriving after an absent one must remain filtered",
 );
 
+globalThis.__forgotten = [];
 const rapidDeleteResolvers = {{}};
 globalThis.__sendJsonData = (_url, payload) => new Promise((resolve) => {{
   rapidDeleteResolvers[payload.context] = resolve;
@@ -219,6 +223,7 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 rapidDeleteResolvers.b({{ message: "Context removed." }});
 rapidDeleteResolvers.a({{ message: "Context removed." }});
 await Promise.all([deleteA, deleteB]);
+assert(JSON.stringify([...globalThis.__forgotten].sort()) === JSON.stringify(["a", "b"]), "every deleted chat must drop its unsent attachments");
 model.applyContexts(chats.slice(2));
 assert(
   model.deletedContextIds.a === true && model.deletedContextIds.b === true,
@@ -231,17 +236,29 @@ assert(
 );
 
 globalThis.__sendJsonData = async () => {{ throw new Error("delete failed"); }};
+globalThis.__forgotten = [];
 reset(chats, "a");
 const originalConsoleError = console.error;
 console.error = () => {{}};
 await model.killChat("a");
 console.error = originalConsoleError;
+assert(JSON.stringify(globalThis.__forgotten) === JSON.stringify([]), "a failed delete must keep the chat's unsent attachments");
 assert(
   model.contexts.map((context) => context.id).join(",") === "a,b,c",
   "a failed delete must restore the optimistically removed row",
 );
 assert(!model.deletedContextIds.a, "a failed delete must clear its tombstone");
 assert(model.selected === "b", "rollback must not override the fallback or a later user selection");
+
+globalThis.__sendJsonData = async () => ({{ message: "Context removed." }});
+globalThis.__forget = () => {{ throw new Error("cleanup failed"); }};
+reset(chats, "a");
+await model.killChat("a");
+assert(model.deletedContextIds.a === true, "a cleanup failure must not roll back the accepted delete");
+assert(
+  model.contexts.map((context) => context.id).join(",") === "b,c",
+  "a cleanup failure must not restore the deleted row",
+);
 """
 
     subprocess.run(

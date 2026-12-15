@@ -284,6 +284,7 @@ def test_overflow_preserves_original_controls_and_plugin_menus():
 
 def test_model_switcher_menus_fit_short_windows_and_remain_scrollable():
     component = (ROOT / "plugins/_model_config/extensions/webui/chat-input-progress-start/model-switcher.html").read_text()
+    assert component.count("</script>") == 1, "the fixture cuts at the first inline script"
     component = component.split("</script>", 1)[1]
     html = """<!doctype html><html><head>
       <link rel="stylesheet" href="/index.css">

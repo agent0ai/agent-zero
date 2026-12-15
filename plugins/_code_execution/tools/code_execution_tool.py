@@ -196,9 +196,9 @@ class CodeExecution(Tool):
     def get_heading(self, text: str = ""):
         if not text:
             text = f"{self.name} - {self.args['runtime'] if 'runtime' in self.args else 'unknown'}"
-        session = self.args.get("session", None)
         destination = str(self.args.get("destination", "default") or "default")
-        session_text = f"[{destination}/{session}] " if session or session == 0 else ""
+        session = self.args.get("session", 0)
+        session_text = f"[{destination}/{0 if session is None else session}] "
         return f"icon://terminal {session_text}{truncate_text_string(text, 200)}"
 
     async def after_execution(self, response, **kwargs):

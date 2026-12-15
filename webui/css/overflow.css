@@ -6,6 +6,20 @@
 .overflow-item, .overflow-trigger {
   flex-shrink: 0;
 }
+
+/* a pseudo-element keeps the line when toolbar buttons reset their own border */
+.overflow-divider {
+  position: relative;
+  margin-inline-start: 5px;
+}
+.overflow-divider::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -5px;
+  width: 1px;
+  background: var(--surface-divider, var(--color-border));
+}
 .overflow-trigger {
   width: 1.8rem;
   height: 1.8rem;

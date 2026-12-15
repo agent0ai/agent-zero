@@ -7,11 +7,29 @@
 <template x-if="$store.modelConfig">
 <div class="model-switcher-root" x-data="{
        showDropdown: false, showProfileDropdown: false, dropdownMaxHeight: 550,
+       menuShift: 0, profileShift: 0, menuMaxWidth: 0,
        resizeDropdowns() {
          this.dropdownMaxHeight = Math.max(0, this.$el.getBoundingClientRect().top - 6 - 8);
+         this.menuMaxWidth = Math.max(0, window.innerWidth - 16);
+         this.$nextTick(() => requestAnimationFrame(() => this.fitMenu()));
+       },
+       fitMenu() {
+         // a closing menu stays visible through its fade, so the open flag decides which one to fit
+         const profile = this.showProfileDropdown;
+         if (!this.showDropdown && !profile) return;
+         const menu = this.$el.querySelector(profile ? '.agent-profile-dropdown' : '.model-switcher-dropdown');
+         if (!menu || menu.offsetParent === null) return;
+         // measure from the anchor, so an applied shift or a running fade cannot skew the fit
+         const left = menu.offsetParent.getBoundingClientRect().left;
+         const overflowRight = left + menu.offsetWidth - (window.innerWidth - 8);
+         const roomLeft = left - 8;
+         const shift = -Math.max(0, Math.min(overflowRight, roomLeft));
+         // each menu keeps its own shift, so a closing menu holds its place while the next one fits
+         if (profile) this.profileShift = shift;
+         else this.menuShift = shift;
        }
      }"
-     :style="{ '--switcher-available-height': dropdownMaxHeight + 'px' }"
+     :style="{ '--switcher-available-height': dropdownMaxHeight + 'px', '--switcher-shift-x': menuShift + 'px', '--profile-shift-x': profileShift + 'px', '--switcher-menu-max-w': menuMaxWidth + 'px' }"
      x-effect="if (showDropdown || showProfileDropdown) resizeDropdowns()"
      @resize.window="resizeDropdowns()"
      x-init="
@@ -213,6 +231,10 @@
     position: relative;
     z-index: 10;
   }
+  /* the container is a stacking context, so it stays lifted while a menu is displayed, including a closing fade */
+  .model-switcher-container:has(.model-switcher-dropdown:not([style*="display: none"]), .agent-profile-dropdown:not([style*="display: none"])) {
+    z-index: 3500;
+  }
   .model-context-strip {
     display: flex;
     width: fit-content;
@@ -298,8 +320,9 @@
   .model-switcher-dropdown {
     position: absolute;
     bottom: calc(100% + 6px);
-    left: 0;
-    min-width: 280px;
+    left: var(--switcher-shift-x, 0px);
+    min-width: min(280px, var(--switcher-menu-max-w, 100vw));
+    max-width: var(--switcher-menu-max-w, 100vw);
     max-height: min(550px, var(--switcher-available-height, 550px));
     overflow-y: auto;
     background-color: var(--color-panel);
@@ -312,9 +335,9 @@
   .agent-profile-dropdown {
     position: absolute;
     bottom: calc(100% + 6px);
-    left: 0;
-    min-width: 260px;
-    max-width: min(320px, 90vw);
+    left: var(--profile-shift-x, 0px);
+    min-width: min(260px, var(--switcher-menu-max-w, 100vw));
+    max-width: min(320px, 90vw, var(--switcher-menu-max-w, 100vw));
     max-height: min(550px, var(--switcher-available-height, 550px));
     overflow-y: auto;
     background-color: var(--color-panel);

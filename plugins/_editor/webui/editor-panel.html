@@ -52,8 +52,6 @@
           </div>
           </div>
 
-          <x-component path="modals/file-browser/file-commandbar.html" data-commandbar-owner="editor" style="display: contents"></x-component>
-
           <div class="editor-close-confirm" x-show="$store.editor.hasPendingClose()" style="display: none;" role="status">
             <x-icon class="editor-close-confirm-icon" aria-hidden="true" name="warning"></x-icon>
             <div class="editor-close-confirm-copy">
@@ -81,11 +79,36 @@
             </div>
           </div>
 
-          <div class="editor-toolbar surface-toolbar" x-show="$store.editor.session" style="display: none;">
-            <div class="editor-toolbar-row">
+          <div class="editor-toolbar surface-toolbar">
+            <div class="editor-toolbar-row" x-overflow>
+              <div class="editor-tool-group surface-toolbar-group editor-history-tools" x-show="$store.editor.session" data-overflow-section="history">
+                <button type="button" class="editor-icon-button surface-control" x-show="$store.editor.isTextDocument()" style="display: none;" title="Undo" aria-label="Undo" :disabled="$store.editor.previewEditing || !$store.editor.canUndo()" @click="$store.editor.undo()">
+                  <x-icon name="undo"></x-icon>
+                </button>
+                <button type="button" class="editor-icon-button surface-control" x-show="$store.editor.isTextDocument()" style="display: none;" title="Redo" aria-label="Redo" :disabled="$store.editor.previewEditing || !$store.editor.canRedo()" @click="$store.editor.redo()">
+                  <x-icon name="redo"></x-icon>
+                </button>
+              </div>
+              <div class="editor-tool-group surface-toolbar-group editor-file-commands" data-overflow-section="file">
+                <button type="button" class="editor-icon-button surface-control" title="Open file" aria-label="Open file" :disabled="$store.editor.loading || $store.editor.saving" @click="$store.editor.openFileBrowser()">
+                  <x-icon name="folder_open"></x-icon>
+                </button>
+                <button type="button" class="editor-icon-button surface-control" title="New file" aria-label="New file" :disabled="$store.editor.loading || $store.editor.saving" @click="$store.fileBrowser.openNewFile($store.editor.fileTreeDirectory())">
+                  <x-icon name="note_add"></x-icon>
+                </button>
+                <button type="button" class="editor-icon-button surface-control" title="Download file" aria-label="Download file" :disabled="!$store.editor.session || $store.editor.loading || $store.editor.saving" @click="$store.editor.downloadActiveFile()">
+                  <x-icon name="download"></x-icon>
+                </button>
+                <button type="button" class="editor-icon-button surface-control" title="Toggle file tree" aria-label="Toggle file tree" :aria-pressed="$store.editor.fileTree.shown.toString()" @click="$store.editor.toggleFileTree()">
+                  <x-icon name="account_tree"></x-icon>
+                </button>
+                <button type="button" class="editor-icon-button surface-control" title="File Browser Settings" aria-label="File Browser Settings" @click="$store.fileBrowser.openSettings()">
+                  <x-icon name="settings"></x-icon>
+                </button>
+              </div>
               <button
                 type="button"
-                class="editor-icon-button surface-control editor-mode-toggle"
+                class="editor-icon-button surface-control editor-mode-toggle" data-overflow-section="mode"
                 x-show="$store.editor.canPreview()"
                 style="display: none;"
                 :title="$store.editor.viewModeTitle()"
@@ -95,16 +118,7 @@
                 <x-icon aria-hidden="true" :name="$store.editor.viewModeIcon()"></x-icon>
               </button>
 
-              <div class="editor-tool-group surface-toolbar-group editor-history-tools" x-show="$store.editor.isTextDocument()" style="display: none;">
-                <button type="button" class="editor-icon-button surface-control" title="Undo" aria-label="Undo" :disabled="$store.editor.previewEditing || !$store.editor.canUndo()" @click="$store.editor.undo()">
-                  <x-icon name="undo"></x-icon>
-                </button>
-                <button type="button" class="editor-icon-button surface-control" title="Redo" aria-label="Redo" :disabled="$store.editor.previewEditing || !$store.editor.canRedo()" @click="$store.editor.redo()">
-                  <x-icon name="redo"></x-icon>
-                </button>
-              </div>
-
-              <div class="editor-tool-group surface-toolbar-group editor-source-tools" x-show="$store.editor.canPreview() && $store.editor.isSourceMode()" style="display: none;">
+              <div class="editor-tool-group surface-toolbar-group editor-source-tools" x-show="$store.editor.canPreview() && $store.editor.isSourceMode()" style="display: none;" data-overflow-section="source">
                 <button type="button" class="editor-icon-button surface-control" title="Bold" aria-label="Bold" @click="$store.editor.format('bold')">
                   <x-icon name="format_bold"></x-icon>
                 </button>
@@ -121,7 +135,7 @@
                   <x-icon name="table"></x-icon>
                 </button>
               </div>
-              <div class="editor-tool-group surface-toolbar-group editor-preview-tools" x-show="$store.editor.isTextDocument() && $store.editor.isPreviewMode()" style="display: none;">
+              <div class="editor-tool-group surface-toolbar-group editor-preview-tools" x-show="$store.editor.isTextDocument() && $store.editor.isPreviewMode()" style="display: none;" data-overflow-section="preview">
                 <button type="button" class="editor-icon-button surface-control" title="Edit document" aria-label="Edit document" x-show="!$store.editor.previewEditing" @click="$store.editor.startPreviewEdit()">
                   <x-icon name="edit_note"></x-icon>
                 </button>
@@ -137,7 +151,7 @@
               </div>
               <span class="editor-toolbar-spacer"></span>
 
-              <div class="editor-tool-group surface-toolbar-group editor-file-tools">
+              <div class="editor-tool-group surface-toolbar-group editor-file-tools" x-show="$store.editor.session" data-overflow-section="file">
               <button
                 type="button"
                 class="editor-icon-button surface-control editor-save-button"
@@ -161,34 +175,36 @@
                 <x-icon name="save_as"></x-icon>
               </button>
 
-              <div class="editor-file-actions" x-data="{ open: false }" @click.outside="open = false" @keydown.escape.window="open = false">
-                <button
-                  type="button"
-                  class="editor-icon-button surface-control editor-file-menu-button"
-                  title="More file actions"
-                  aria-label="More file actions"
-                  aria-haspopup="menu"
-                  :aria-expanded="open.toString()"
-                  :disabled="$store.editor.saving"
-                  @click.stop="open = !open"
-                >
-                  <x-icon name="more_vert"></x-icon>
-                </button>
-                <div class="editor-new-menu editor-file-menu" role="menu" x-show="open" @click.stop>
-                  <button type="button" class="editor-new-menu-item" role="menuitem" :disabled="$store.editor.saving" @click="open = false; $store.editor.renameActiveFile()">
-                    <x-icon aria-hidden="true" name="edit"></x-icon>
-                    <span>Rename</span>
-                  </button>
-                  <button type="button" class="editor-new-menu-item" role="menuitem" :disabled="$store.editor.loading" @click="open = false; $store.editor.closeActiveFile()">
-                    <x-icon aria-hidden="true" name="close"></x-icon>
-                    <span>Close File</span>
-                  </button>
-                  <button type="button" class="editor-new-menu-item" role="menuitem" :disabled="$store.editor.loading || $store.editor.visibleTabs().length === 0" @click="open = false; $store.editor.closeAllFiles()">
-                    <x-icon aria-hidden="true" name="layers_clear"></x-icon>
-                    <span>Close All</span>
-                  </button>
-                </div>
-              </div>
+                            <button
+                type="button"
+                class="editor-icon-button surface-control"
+                title="Rename"
+                aria-label="Rename"
+                :disabled="$store.editor.saving"
+                @click="$store.editor.renameActiveFile()"
+              >
+                <x-icon name="edit"></x-icon>
+              </button>
+              <button
+                type="button"
+                class="editor-icon-button surface-control"
+                title="Close File"
+                aria-label="Close File"
+                :disabled="$store.editor.loading"
+                @click="$store.editor.closeActiveFile()"
+              >
+                <x-icon name="close"></x-icon>
+              </button>
+              <button
+                type="button"
+                class="editor-icon-button surface-control"
+                title="Close All"
+                aria-label="Close All"
+                :disabled="$store.editor.loading || $store.editor.visibleTabs().length === 0"
+                @click="$store.editor.closeAllFiles()"
+              >
+                <x-icon name="layers_clear"></x-icon>
+              </button>
               </div>
             </div>
           </div>
@@ -568,15 +584,17 @@
 
     .editor-toolbar-row {
       width: 100%;
-      overflow: visible;
+      flex-wrap: nowrap;
+    }
+
+    .editor-toolbar-row .editor-tool-group {
+      display: contents;
     }
 
     .editor-toolbar-spacer {
       flex: 1 1 16px;
       min-width: 8px;
     }
-
-    .editor-file-tools { flex-shrink: 0; margin-left: auto; }
 
     .editor-search-count {
       min-width: 54px;
@@ -650,7 +668,6 @@
       line-height: 1;
     }
 
-    .editor-file-actions,
     .editor-header-actions {
       position: relative;
       display: inline-flex;
@@ -751,7 +768,6 @@
     }
 
     @container (max-width: 560px) {
-      .editor-toolbar-row { flex-wrap: wrap; }
       .editor-close-confirm {
         align-items: stretch;
         flex-direction: column;

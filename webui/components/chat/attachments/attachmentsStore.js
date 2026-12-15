@@ -5,6 +5,12 @@ import { toastFrontendError } from "/components/notifications/notification-store
 import { store as imageViewerStore } from "../../modals/image-viewer/image-viewer-store.js";
 
 const previewUrls = new Set();
+const attachmentsByContext = new Map();
+
+// a batch must never land in a list the composer has already dropped; read through the owner so reactive lists match
+function isDraftList(list, owner) {
+  return list === owner.attachments || list === owner._carried || [...attachmentsByContext.values()].includes(list);
+}
 
 function releasePreview(attachment) {
   if (previewUrls.delete(attachment.url)) URL.revokeObjectURL(attachment.url);
@@ -16,6 +22,8 @@ const model = {
   pendingFiles: null,
   hasAttachments: false,
   dragDropOverlayVisible: false,
+  _draftCtxid: null,
+  _carried: null,
 
   async init() {
     await this.initialize();
@@ -30,14 +38,14 @@ const model = {
   },
 
   // Basic attachment management methods
-  addAttachment(attachment) {
+  addAttachment(attachment, target = this.attachments) {
     // Validate for duplicates
-    if (this.validateDuplicates(attachment)) {
+    if (this.validateDuplicates(attachment, target)) {
       if (attachment.type === "image" && !attachment.url) {
         attachment.url = URL.createObjectURL(attachment.file);
         previewUrls.add(attachment.url);
       }
-      this.attachments.push(attachment);
+      target.push(attachment);
       this.updateAttachmentState();
     }
   },
@@ -55,6 +63,70 @@ const model = {
     this.pendingFiles = null;
   },
 
+  setDraftContext(ctxid) {
+    const nextCtxid = String(ctxid || "");
+    if (nextCtxid === this._draftCtxid) return;
+    // the first mount keeps whatever is already attached
+    if (this._draftCtxid === null) {
+      this._draftCtxid = nextCtxid;
+      return;
+    }
+    // a Welcome send holds its files aside for the chat it creates, pending batch included
+    const held = !this._draftCtxid && this._carried;
+    if (!held) {
+      // Welcome has no chat to store files under, so leaving it releases them and their pending batch
+      if (!this._draftCtxid) this.attachments.forEach(releasePreview);
+      else if (this.attachments.length) attachmentsByContext.set(this._draftCtxid, this.attachments);
+      else attachmentsByContext.delete(this._draftCtxid);
+      this.cancelPendingFiles();
+    }
+    this._draftCtxid = nextCtxid;
+    const stored = attachmentsByContext.get(nextCtxid);
+    attachmentsByContext.delete(nextCtxid);
+    this.attachments = stored || [];
+    this.updateAttachmentState();
+  },
+
+  // a Welcome send holds its files aside until the chat it creates exists
+  carryDraftAttachments() {
+    this._carried = this.attachments;
+  },
+
+  // a Welcome send hands its held files to the chat it created, keeping files added there meanwhile
+  adoptCarriedAttachments(ctxid) {
+    const carried = this._carried;
+    const target = String(ctxid || "");
+    if (!carried || !target) return;
+    this._carried = null;
+    const current = target === this._draftCtxid ? this.attachments : attachmentsByContext.get(target) || [];
+    // keep the held list itself while nothing else was added, so a batch still in flight lands in the chat
+    const merged = current.length ? carried.concat(current.filter((attachment) => this.validateDuplicates(attachment, carried))) : carried;
+    if (target === this._draftCtxid) this.attachments = merged;
+    else attachmentsByContext.set(target, merged);
+    this.updateAttachmentState();
+  },
+
+  // held files no send claimed are released, without touching another chat's pending batch
+  stopCarryingDraftAttachments() {
+    const carried = this._carried;
+    this._carried = null;
+    if (!carried || isDraftList(carried, this)) return;
+    carried.forEach(releasePreview);
+  },
+
+  // a deleted chat must not keep its unsent files and preview URLs alive
+  forgetDraftContext(ctxid) {
+    const target = String(ctxid || "");
+    if (!target) return;
+    const stored = target === this._draftCtxid ? this.attachments : attachmentsByContext.get(target) || [];
+    stored.forEach(releasePreview);
+    attachmentsByContext.delete(target);
+    if (target !== this._draftCtxid) return;
+    this.cancelPendingFiles();
+    this.attachments = [];
+    this.updateAttachmentState();
+  },
+
   clearAttachments() {
     this.cancelPendingFiles();
     this.attachments.forEach(releasePreview);
@@ -62,9 +134,9 @@ const model = {
     this.updateAttachmentState();
   },
 
-  validateDuplicates(newAttachment) {
+  validateDuplicates(newAttachment, target = this.attachments) {
     // Check if attachment already exists based on name and size
-    const isDuplicate = this.attachments.some(
+    const isDuplicate = target.some(
       (existing) =>
         existing.name === newAttachment.name &&
         existing.file &&
@@ -301,10 +373,12 @@ const model = {
       this.pendingFiles = { count: 0, ready, finish };
     }
     const pending = this.pendingFiles;
+    // a late batch lands in the list it started for
+    const target = this.attachments;
     pending.count++;
     try {
       const acceptedFiles = await this.filterOversizedFiles(files);
-      if (this.pendingFiles !== pending) return;
+      if (this.pendingFiles !== pending || !isDraftList(target, this)) return;
       for (const file of acceptedFiles) {
         if (!file?.name) continue;
 
@@ -314,7 +388,7 @@ const model = {
           name: file.name,
           extension: file.name.split(".").pop().toLowerCase(),
           displayInfo: this.getAttachmentDisplayInfo(file),
-        });
+        }, target);
       }
     } catch (error) {
       pending.finish(false);
