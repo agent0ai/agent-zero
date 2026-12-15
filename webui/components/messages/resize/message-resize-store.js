@@ -1,6 +1,5 @@
 import { createStore } from "/js/AlpineStore.js";
 import { toggleCssProperty } from "/js/css.js";
-import { cancelPendingScroll } from "/js/scroller.js";
 
 const model = {
   settings: {},
@@ -103,8 +102,7 @@ const model = {
             scrollTop = chatHistory.scrollTop + relativeMiddle - targetPosition;
           }
           
-          // the recenter is deliberate, so a pending bottom follow yields before it runs
-          cancelPendingScroll(chatHistory);
+          // Apply scroll with instant behavior
           chatHistory.scrollTo({
             top: scrollTop,
             behavior: "auto"

@@ -39,7 +39,6 @@ export class Scroller {
       parseFloat(getComputedStyle(document.documentElement).fontSize);
     this.wasAtBottom = this.isAtBottom();
     this._scrollListener = null;
-    this._lastScrollTop = null;
 
     this._resizeObserver = null;
     this._lastClientHeight = null;
@@ -102,7 +101,6 @@ export class Scroller {
 
   _setScrollingTo(target) {
     this.element.dataset.scrollingTo = String(target);
-    this._lastScrollTop = this.element.scrollTop;
 
     if (this._scrollListener) return;
 
@@ -115,13 +113,7 @@ export class Scroller {
         return;
       }
 
-      if (current >= activeTarget - 1) {
-        this._clearScrollingTo();
-      } else if (this._lastScrollTop != null && current < this._lastScrollTop - 1) {
-        // a scroll away from the target interrupted the smooth follow
-        this._clearScrollingTo();
-      }
-      this._lastScrollTop = current;
+      if (current >= activeTarget - 1) this._clearScrollingTo();
     };
 
     this.element.addEventListener("scroll", this._scrollListener, {
@@ -197,8 +189,8 @@ export class Scroller {
       delete this.element.dataset.scrollerReapplySnapshot;
       if (expected != null && this._getEffectiveScrollTop() !== expected) return;
 
-      // late growth is why this reapply exists, so only a reader who moved away stops it
       if (!this.wasAtBottom) return;
+      if (!this.isAtBottom()) return;
 
       this.scrollToBottom();
     }, this.reapplyDelayMs);
@@ -207,10 +199,9 @@ export class Scroller {
   }
 
   reApplyScroll(instant = false) {
-    // a batch that is not following must not cancel a pending follow from an earlier batch
-    if (!this.wasAtBottom) return;
-
     this._clearReapplyTimeout();
+
+    if (!this.wasAtBottom) return;
 
     if (instant) {
       this.scrollToBottom();
@@ -219,8 +210,6 @@ export class Scroller {
 
     if (!this.isAtBottom()) {
       this.scrollToBottom();
-      // layout that settles after this scroll, such as late process rows, still needs the follow
-      if (this.reapplyDelayMs > 0) this._scheduleReapplyScrollToBottom();
       return;
     }
 

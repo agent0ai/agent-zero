@@ -1,5 +1,4 @@
 import { createStore } from "/js/AlpineStore.js";
-import { cancelPendingScroll } from "/js/scroller.js";
 import {
     getMessageWindowState,
     loadAdjacentMessageWindow,
@@ -27,9 +26,6 @@ const model = {
     async scrollToPrevUserMessage() {
         const scroller = this._getChatHistoryEl();
         if (!scroller) return;
-
-        // the move is deliberate, so a pending bottom follow yields before it runs
-        cancelPendingScroll(scroller);
 
         const positions = this._getUserMessagePositions(scroller);
         const scrollerRect = scroller.getBoundingClientRect();
@@ -63,9 +59,6 @@ const model = {
     async scrollToNextUserMessage() {
         const scroller = this._getChatHistoryEl();
         if (!scroller) return;
-
-        // the move is deliberate, so a pending bottom follow yields before it runs
-        cancelPendingScroll(scroller);
 
         const positions = this._getUserMessagePositions(scroller);
         const scrollerRect = scroller.getBoundingClientRect();
