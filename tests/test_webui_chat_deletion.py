@@ -235,6 +235,40 @@ assert(
   "late snapshots must not reinsert any rapidly deleted row",
 );
 
+// the server deletes nested chats with their parent, so none of them may become the fallback or linger as a row
+const ids = () => model.contexts.map((context) => context.id).join(",");
+const family = [
+  {{ id: "grandchild", parent_context_id: "child", created_at: 50 }},
+  {{ id: "child", parent_context_id: "parent", created_at: 40 }},
+  {{ id: "parent", created_at: 30 }},
+  {{ id: "other", created_at: 20 }},
+];
+for (const selected of ["parent", "child", "grandchild"]) {{
+  globalThis.__forgotten = [];
+  reset(family, selected);
+  const deleteFamily = model.killChat("parent");
+  assert(model.selected === "other", `deleting the parent of an open ${{selected}} must leave its family`);
+  assert(ids() === "other", "nested rows must disappear with their parent");
+  model.applyContexts(family);
+  assert(ids() === "other", "a stale snapshot must not restore nested rows");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  rapidDeleteResolvers.parent({{ message: "Context removed." }});
+  await deleteFamily;
+  assert(
+    JSON.stringify([...globalThis.__forgotten].sort()) === JSON.stringify(["child", "grandchild", "parent"]),
+    "every chat of a deleted family must drop its unsent attachments",
+  );
+}}
+reset(family, "parent");
+await model.switchFromContext("parent");
+assert(model.selected === "other", "switching away from a chat must skip the chats nested under it");
+reset(family, "other");
+const deleteChild = model.killChat("child");
+assert(model.selected === "other" && ids() === "parent,other", "deleting a nested chat must keep its parent");
+await new Promise((resolve) => setTimeout(resolve, 0));
+rapidDeleteResolvers.child({{ message: "Context removed." }});
+await deleteChild;
+
 globalThis.__sendJsonData = async () => {{ throw new Error("delete failed"); }};
 globalThis.__forgotten = [];
 reset(chats, "a");
@@ -249,6 +283,12 @@ assert(
 );
 assert(!model.deletedContextIds.a, "a failed delete must clear its tombstone");
 assert(model.selected === "b", "rollback must not override the fallback or a later user selection");
+reset(family, "other");
+console.error = () => {{}};
+await model.killChat("parent");
+console.error = originalConsoleError;
+assert(ids() === "grandchild,child,parent,other", "a failed delete must restore nested rows with their parent");
+assert(Object.keys(model.deletedContextIds).length === 0, "a failed delete must clear every tombstone of the family");
 
 globalThis.__sendJsonData = async () => ({{ message: "Context removed." }});
 globalThis.__forget = () => {{ throw new Error("cleanup failed"); }};

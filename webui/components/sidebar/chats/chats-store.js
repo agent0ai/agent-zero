@@ -209,14 +209,16 @@ const model = {
     }
     if (this.deletedContextIds[id]) return;
 
-    const removedContext = this.contexts.find((context) => context.id === id);
-    const deletingSelectedContext = this.selected === id || getContext() === id;
+    const family = this.chatFamily(id);
+    const removedContexts = this.contexts.filter((context) => family.has(context.id));
+    const deletingSelectedContext = family.has(this.selected) || family.has(getContext());
 
     // Remove first, before selecting the fallback chat. Alpine batches both
     // state changes into one render so the old row cannot remain above the new
     // selection while the HTTP request is in flight.
-    this.deletedContextIds = { ...this.deletedContextIds, [id]: true };
-    this.contexts = this.contexts.filter((context) => context.id !== id);
+    const tombstones = Object.fromEntries([...family].map((memberId) => [memberId, true]));
+    this.deletedContextIds = { ...this.deletedContextIds, ...tombstones };
+    this.contexts = this.contexts.filter((context) => !family.has(context.id));
 
     try {
       // Switch to another context if deleting current
@@ -231,13 +233,16 @@ const model = {
       justToast("Chat deleted successfully", "success", 1000, "chat-removal");
     } catch (e) {
       const deletedContextIds = { ...this.deletedContextIds };
-      delete deletedContextIds[id];
+      family.forEach((memberId) => { delete deletedContextIds[memberId]; });
       this.deletedContextIds = deletedContextIds;
 
       // Roll back the optimistic row removal without disturbing any chat the
       // user selected while the request was pending.
-      if (removedContext && !this.contexts.some((context) => context.id === id)) {
-        this.contexts = sortByCreatedAt([...this.contexts, removedContext]);
+      const missingContexts = removedContexts.filter(
+        (removed) => !this.contexts.some((context) => context.id === removed.id),
+      );
+      if (missingContexts.length) {
+        this.contexts = sortByCreatedAt([...this.contexts, ...missingContexts]);
       }
 
       console.error("Error deleting chat:", e);
@@ -246,19 +251,27 @@ const model = {
 
     // a draft cleanup failure must never roll back a delete the server already accepted
     if (!this.deletedContextIds[id]) return;
-    try { chatInputStore.forgetDraftContext?.(id); } catch (_e) { /* ignore */ }
+    for (const memberId of family) {
+      try { chatInputStore.forgetDraftContext?.(memberId); } catch (_e) { /* ignore */ }
+    }
+  },
+
+  // A chat with every chat nested under it; the server deletes them together
+  chatFamily(id) {
+    const family = new Set([id]);
+    for (const parentId of family) {
+      for (const context of this.contexts) {
+        if (context.parent_context_id === parentId) family.add(context.id);
+      }
+    }
+    return family;
   },
 
   // Switch from a context that's being deleted
   async switchFromContext(id) {
-    // Find an alternate chat to switch to
-    let alternateChat = null;
-    for (let i = 0; i < this.contexts.length; i++) {
-      if (this.contexts[i].id !== id) {
-        alternateChat = this.contexts[i];
-        break;
-      }
-    }
+    // Find an alternate chat to switch to, never one that is deleted along with this one
+    const family = this.chatFamily(id);
+    const alternateChat = this.contexts.find((context) => !family.has(context.id));
 
     if (alternateChat) {
       await this.selectChat(alternateChat.id);
