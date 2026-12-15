@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import uuid
 import time
 from datetime import datetime, timezone
@@ -87,6 +88,7 @@ class GoalTool(Tool):
         if passed:
             if log:
                 log.update(heading="icon://flag Completing goal")
+            _snapshot(context_id, "Goal verified", current_goal["objective"])
             return None
 
         rejections = int(current_goal.get("rejections") or 0) + 1
@@ -183,6 +185,7 @@ def create_goal(
         "rejections": 0,
     }
     _write_goal(goal)
+    _snapshot(context_id, "Goal started", objective)
     return goal
 
 
@@ -267,6 +270,31 @@ def _notify_blocked(reason: str) -> None:
         detail=reason,
         display_time=8,
     )
+
+
+def _snapshot(context_id: str, label: str, objective: str) -> None:
+    from plugins._time_travel.helpers import time_travel
+
+    if not time_travel.snapshots_enabled():
+        return
+    message = f"{label}: {objective}"
+    message = message if len(message) <= 100 else message[:99].rstrip() + "…"
+
+    def run() -> None:
+        from agent import AgentContext
+        from helpers.print_style import PrintStyle
+
+        try:
+            workspace = time_travel.resolve_workspace(context_id, context_loader=AgentContext.get)
+            time_travel.TimeTravelService(workspace).snapshot(
+                trigger="goal", message=message, metadata={"context_id": context_id}, mark=True
+            )
+        except time_travel.WorkspaceRejectedError:
+            pass
+        except Exception as error:
+            PrintStyle.error(f"Goal snapshot failed: {error}")
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def _write_goal(goal: dict[str, Any]) -> None:

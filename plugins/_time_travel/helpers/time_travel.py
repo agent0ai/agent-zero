@@ -856,13 +856,14 @@ class TimeTravelService:
         message: str = "",
         metadata: dict[str, Any] | None = None,
         changed_path_hints: list[str] | None = None,
+        mark: bool = False,
     ) -> SnapshotResult:
         self._ensure_workspace_dir()
         self.ensure_repo()
         previous_hash = self.current_hash()
         tree_hash, included_paths = self._stage_current_tree()
 
-        if previous_hash and self._commit_tree(previous_hash) == tree_hash:
+        if previous_hash and not mark and self._commit_tree(previous_hash) == tree_hash:
             return SnapshotResult(
                 created=False,
                 hash=previous_hash,

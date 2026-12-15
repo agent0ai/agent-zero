@@ -33,6 +33,8 @@
 - With a check command or verifier configured, a model `complete` on an active goal passes only after verification. The check command runs first, in the agent's own code-execution destination on a dedicated session; a non-zero exit or timeout rejects without a model call. Only `<pass/>` passes: a `<fail>` verdict, a reply without a verdict or a verifier error rejects. Interventions propagate.
 - A rejection keeps the goal active, counts in `rejections` and returns the reason as the tool result. Reaching `max_rejections` (0 is unlimited) marks the goal blocked with the last reason and notifies the user. Reactivating a goal resets the count. User completion through the API is never verified.
 - The verifier agent is a fresh child chat that inherits the chat's profile and preset unless the settings name others. An empty prompt falls back to the bundled instructions, because saved plugin configs do not merge with defaults.
+- When Time Travel is enabled, creating a goal and a passed verification each record a marked workspace snapshot (`Goal started: …`, `Goal verified: …`) in a background thread, even if nothing changed. Snapshot failures never affect the goal.
+- The goal context asks the agent to update any AGENTS.md that owns files it changed before marking the goal complete; this is a prompt, not a check.
 - The settings page always shows the editable verifier instructions and fills any setting missing from a saved config with its bundled default, so saving writes a complete config.
 - Goal UI feedback uses toast notifications and inline controls, not modal dialogs.
 - Goal state changes publish a context revision through the shared state-push

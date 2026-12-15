@@ -306,6 +306,18 @@ def test_shadow_history_snapshot_diff_travel_preserve_refs_and_root_revert(works
     assert reverted["snapshot"]["created"] is True
 
 
+def test_marked_snapshot_records_unchanged_tree(workspace):
+    root, service = workspace
+    (root / "a.txt").write_text("one\n", encoding="utf-8")
+    initial = service.snapshot(trigger="manual")
+
+    marked = service.snapshot(trigger="goal", message="Goal verified: ship", mark=True)
+
+    assert marked.created is True and marked.files == []
+    assert marked.tree_hash == initial.tree_hash
+    assert service.history_list(limit=1)["commits"][0]["message"] == "Goal verified: ship"
+
+
 def test_revert_conflict_auto_snapshots_present_without_losing_changes(workspace):
     root, service = workspace
     (root / "a.txt").write_text("one\n", encoding="utf-8")

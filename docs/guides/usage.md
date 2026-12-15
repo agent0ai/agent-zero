@@ -120,6 +120,10 @@ and run checks itself. When a check fails, the goal stays active and the agent
 gets the reason and keeps working. After too many rejections in a row, the goal
 is marked blocked and you get a notification.
 
+With the Time Travel plugin enabled, each goal also saves a **Goal started**
+point in the workspace history, plus a **Goal verified** point when the
+verifier approves the work, so you can go back to either one later.
+
 Goals belong to the current chat. Use [Tasks and Scheduling](#tasks-and-scheduling)
 when the work should run later or on a schedule.
 

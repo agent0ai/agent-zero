@@ -31,6 +31,7 @@
 - Compaction runs in the POSIX framework runtime. Timed-out Git maintenance kills its whole process group before releasing the workspace lock, including pack/repack children.
 - Checkpoints can be traveled to but cannot be reverted against an empty tree. Enabling expiry can change retained commit ids; users must refresh stale selections. Storage UI reports Git object bytes, not a promised disk ceiling.
 - Snapshot/travel activity is recorded separately from Git maintenance, so compaction does not restart the inactive-workspace expiry clock; older histories inherit their last filesystem activity on first maintenance.
+- `snapshot(mark=True)` records a commit even when the tree is unchanged, so callers such as `_goal` can label a point in history.
 - Binary previews return file statistics without generating an unused binary patch; revert still uses Git's binary patch support.
 - Preserve enough metadata for clear preview and diff inspection before destructive actions.
 

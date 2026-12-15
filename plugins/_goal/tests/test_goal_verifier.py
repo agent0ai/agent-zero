@@ -67,7 +67,9 @@ async def test_rejections_keep_goal_active_then_block(context_id, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_verified_completion_completes(context_id, monkeypatch):
+async def test_verified_completion_completes_with_snapshots(context_id, monkeypatch):
+    snapshots = []
+    monkeypatch.setattr(goal, "_snapshot", lambda *args: snapshots.append(args))
     goal.create_goal(context_id, "Ship it")
     monkeypatch.setattr(verifier, "get_config", lambda agent: {"check_command": "true"})
 
@@ -77,6 +79,10 @@ async def test_verified_completion_completes(context_id, monkeypatch):
     monkeypatch.setattr(verifier, "verify_completion", accept)
 
     assert "Status: complete" in (await _complete(context_id)).message
+    assert snapshots == [
+        (context_id, "Goal started", "Ship it"),
+        (context_id, "Goal verified", "Ship it"),
+    ]
 
 
 @pytest.mark.asyncio
