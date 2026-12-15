@@ -174,6 +174,7 @@ const model = {
   rowListExtensions: { chat: {}, task: {} },
   _initialized: false,
   _wasMobile: false,
+  _wasCompact: false,
 
   // Centralized collapse state for all sidebar sections (persisted in localStorage)
   sectionStates: {
@@ -285,10 +286,11 @@ const model = {
     return changed;
   },
 
-  // Keep at most one section open when the viewport only fits one, e.g. after loading or rotating
+  // Keep at most one section open when the viewport only fits one, e.g. after loading or rotating;
+  // the fold belongs to this viewport, so the stored layout stays for taller screens
   enforceSingleSection() {
     const open = FOLDABLE_SECTIONS.find((name) => this.sectionStates[name]);
-    if (open && this.keepSingleSection(open, true)) this.persistSectionStates();
+    if (open) this.keepSingleSection(open, true);
   },
 
   // Cleanup method for lifecycle management
@@ -323,6 +325,16 @@ const model = {
       this.isOpen = false;
     }
     this._wasMobile = mobile;
+    const compact = this.isCompactLandscape();
+    if (this._wasCompact && !compact) {
+      // leaving a short screen brings back the stored sections its single-section rule folded
+      const folded = { ...this.sectionStates };
+      this.loadSectionStates();
+      for (const name of FOLDABLE_SECTIONS) {
+        if (folded[name] !== this.sectionStates[name]) snappedSections.add(name);
+      }
+    }
+    this._wasCompact = compact;
     this.enforceSingleSection();
     this.menuClose();
     this.rowMenuClose();
