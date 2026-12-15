@@ -1,6 +1,6 @@
 ---
 name: acp-agents
-description: Delegate coding tasks to Claude Code, Codex, Pi, OpenCode, Copilot, Cursor or other ACP agents.
+description: Delegate coding tasks to Claude Code, Codex, Pi, OpenCode, Copilot, Grok Build or other ACP agents.
 triggers:
   - "delegate to claude code"
   - "delegate to codex"
@@ -36,8 +36,8 @@ Run external coding agents over the Agent Client Protocol with `scripts/acp_agen
 
 - `destination: host` runs the agent on the user's computer through A0 CLI or A0 Launcher, with the user's own installation and sign-in. Prefer it. Omit it only when the user wants the agent installed in this container.
 - `run(agent, message, cwd=None, session=None, permissions="all", command=None, env=None)`:
-  - `agent` is `claude`, `codex`, `pi`, `opencode`, `copilot`, `cursor`, `antigravity`, `grok` or `a0`. For another ACP agent, pass its argv as `command=[...]` with any `env={...}`.
-  - Cursor is now called Grok Build: `grok` runs the Grok Build terminal agent and `cursor` runs the Cursor CLI (`agent`), which keeps working. When the user says Grok Build or Cursor without naming one, use whichever is installed.
+  - `agent` is `claude`, `codex`, `pi`, `opencode`, `copilot`, `antigravity`, `grok` or `a0`. For another ACP agent, pass its argv as `command=[...]` with any `env={...}`.
+  - Cursor is now called Grok Build: when the user says Cursor, use `grok`. Only when they ask for the older Cursor CLI by name, run it with `command=["agent", "acp"]`.
   - `message` is a self-contained brief: goal, constraints, where to work and what to report. The agent cannot see this chat.
   - `cwd` is the absolute project directory. It defaults to the shell's directory.
   - `session` continues a previous session: pass the id from the last line the script printed for that agent in this chat.

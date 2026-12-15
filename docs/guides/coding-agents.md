@@ -4,7 +4,7 @@ Agent Zero speaks the [Agent Client Protocol](https://agentclientprotocol.com)
 (ACP) in both directions:
 
 - **Delegate to coding agents.** Ask Agent Zero to hand a task to Claude Code,
-  Codex, Pi, OpenCode, GitHub Copilot, Cursor, Grok Build, Antigravity or
+  Codex, Pi, OpenCode, GitHub Copilot, Grok Build, Antigravity or
   another Agent Zero. The agent runs on your computer with your own
   installation, sign-in and plan.
 - **Use Agent Zero from your editor.** Editors that support ACP agents can
@@ -35,7 +35,6 @@ You need two things on the same computer:
 | Pi | `pi` with a default model (in `/model`, press `Ctrl+S`) and Node.js |
 | OpenCode | `opencode` with a configured provider |
 | GitHub Copilot | `copilot`, signed in |
-| Cursor CLI | `agent`, signed in |
 | Grok Build | A Grok Build sign-in and Node.js |
 | Antigravity | `agy`, signed in once in an interactive `agy` session |
 | Agent Zero | `a0` connected to another Agent Zero |

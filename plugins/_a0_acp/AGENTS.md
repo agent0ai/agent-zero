@@ -35,7 +35,7 @@
 
 - Keep vendor-specific behavior in the `AGENTS` table, not in code paths.
 - Pin exact npx adapter versions from the ACP registry, never `latest`, so a compromised release cannot reach users unreviewed; npx still resolves the adapter's own dependencies by semver. Before each release, compare the pins with the registry and bump them after reviewing the changelog for security fixes.
-- Built-in agents are the widely used harnesses with maintained ACP support; others run through `command=` rather than growing the table.
+- Built-in agents are the widely used harnesses with maintained ACP support; others run through `command=` rather than growing the table. Cursor became Grok Build on 2026-11-30, so the table has `grok` only; the older Cursor CLI (`agent acp`) is reached through `command=`.
 
 ## Verification
 
