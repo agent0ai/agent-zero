@@ -44,11 +44,11 @@ class FakeAgent:
 def test_removed_or_reset_chat_kills_every_agents_shells(tmp_path, monkeypatch, operation):
     manager = SimpleNamespace(
         config=SimpleNamespace(instances_dir=tmp_path),
-        ensure_running=lambda *args, **kwargs: None,
-        interactive_command=lambda name: [sys.executable, "-c", LAUNCHER],
+        interactive_command=lambda name, cwd=None: [sys.executable, "-c", LAUNCHER],
     )
     monkeypatch.setattr(sandbox_shell, "get_manager", lambda **kwargs: manager)
-    monkeypatch.setattr(sandbox_shell, "defaults", lambda **kwargs: ("default", "temporary", "host"))
+    monkeypatch.setattr(sandbox_shell, "ensure_running", lambda *args, **kwargs: None)
+    monkeypatch.setattr(sandbox_shell, "workdir", lambda *args, **kwargs: None)
 
     async def run():
         local, sandbox = LocalInteractiveSession(cwd=str(tmp_path)), sandbox_shell.SandboxInteractiveSession("test")
