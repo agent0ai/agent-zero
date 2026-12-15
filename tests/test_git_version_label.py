@@ -1,8 +1,11 @@
 import gc
+import os
 import subprocess
 import sys
 import types
 from pathlib import Path
+
+import pytest
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -122,3 +125,22 @@ def test_version_is_cached_until_head_or_tags_change(tmp_path, monkeypatch):
     run_git(tmp_path, "tag", "-d", "v2.0")
     assert git.get_version() == "v1.9"
     assert len(reads) == 3
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="changing file owners needs root")
+def test_project_repo_owned_by_another_user_stays_usable(tmp_path):
+    repo = tmp_path / "project"
+    repo.mkdir()
+    init_repo_with_tag(repo, "main")
+    run_git(repo, "branch", "feature")
+    # A sandbox or the host user creates a project's repository under their own Linux user.
+    for path in (repo, *repo.rglob("*")):
+        os.chown(path, 20999, 20999, follow_symlinks=False)
+
+    status = git.get_repo_status(str(repo))
+    assert "error" not in status
+    assert status["current_branch"] == "main" and status["is_dirty"] is False
+    assert status["last_commit"] is not None
+    assert "feature" in [branch["name"] for branch in status["branches"]]
+    git.switch_branch(str(repo), "feature")
+    assert git.get_repo_status(str(repo))["current_branch"] == "feature"

@@ -529,6 +529,21 @@ def _validate_remote_url(value: str) -> str:
     raise ValueError(message)
 
 
+def _project_repo(path: str | Path) -> Repo:
+    """Open a project folder's repository even when another Linux user owns its files.
+
+    A sandbox or the host user creates files under their own user; Git would otherwise refuse the folder.
+    """
+    repo = Repo(path, expand_vars=False)
+    count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    repo.git.update_environment(**{
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "safe.directory",
+        f"GIT_CONFIG_VALUE_{count}": str(repo.working_tree_dir or path),
+    })
+    return repo
+
+
 def clone_into(path: Path, url: str, token: str = "", *, exclude: str) -> None:
     """Clone into an existing folder that has no repository, keeping its files."""
     url = _validate_remote_url(url)
@@ -545,7 +560,7 @@ def clone_into(path: Path, url: str, token: str = "", *, exclude: str) -> None:
         except FileExistsError:
             raise ValueError("This project already has a Git repository.") from None
 
-    with Repo(path, expand_vars=False) as repo:
+    with _project_repo(path) as repo:
         if not repo.head.is_valid():
             return  # Empty repository: the project files become its first changes.
         try:
@@ -644,7 +659,7 @@ def get_repo_status(repo_path: str) -> dict:
     """Get Git repository status, ignoring A0 project metadata files."""
     repo = None
     try:
-        repo = Repo(repo_path, expand_vars=False)
+        repo = _project_repo(repo_path)
         if repo.bare:
             return {"is_git_repo": False, "error": "Repository is bare"}
 
@@ -760,7 +775,7 @@ def _branch_targets(repo: Repo, trees: list[dict]) -> list[dict]:
 
 def switch_branch(repo_path: str, name: str) -> None:
     """Switch to a listed branch; remote branches get a local tracking branch."""
-    with Repo(repo_path, expand_vars=False) as repo:
+    with _project_repo(repo_path) as repo:
         target = next((b for b in _branch_targets(repo, _worktrees(repo)) if b["name"] == name), None)
         if not target:
             raise ValueError("Choose a branch from the list.")
