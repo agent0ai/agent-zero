@@ -2,7 +2,7 @@
 
 ## Purpose
 
-- Own the built-in chat goal strip, `/goal` slash command, goal state API, and agent-facing goal tools.
+- Own the built-in chat goal strip, `/goal` slash command, goal state API, agent-facing goal tools, and optional completion verification.
 - Keep chat goals scoped to the active chat context and stored as user data outside tracked plugin code.
 
 ## Ownership
@@ -16,6 +16,7 @@
 - `tools/goal.py` and `prompts/agent.system.tool.goal.md` own agent-facing goal inspection, creation, and status updates.
 - `tools/response.py` overrides the core response tool so an active goal continues the current monologue.
 - `extensions/python/message_loop_prompts_after/` owns injecting the active goal into agent context.
+- `helpers/verifier.py` owns completion verification: the check command, the utility, main-model and verifier-agent judges, and verdict parsing. `default_config.yaml` owns its defaults and verifier instructions; `webui/config.html` owns the settings page.
 
 ## Local Contracts
 
@@ -29,6 +30,10 @@
 - The composer Goal mode shortcut only prefills `/goal ` and focuses the input; it never sends the command.
 - `/goal auto` fills the composer with a prompt asking the agent to create and manage its own goal instead of silently sending a message.
 - While a goal is active, response-tool calls are intermediate updates; only completing or blocking the goal restores normal loop termination.
+- With a check command or verifier configured, a model `complete` on an active goal passes only after verification. The check command runs first, in the agent's own code-execution destination on a dedicated session; a non-zero exit or timeout rejects without a model call. Only `<pass/>` passes: a `<fail>` verdict, a reply without a verdict or a verifier error rejects. Interventions propagate.
+- A rejection keeps the goal active, counts in `rejections` and returns the reason as the tool result. Reaching `max_rejections` (0 is unlimited) marks the goal blocked with the last reason and notifies the user. Reactivating a goal resets the count. User completion through the API is never verified.
+- The verifier agent is a fresh child chat that inherits the chat's profile and preset unless the settings name others. An empty prompt falls back to the bundled instructions, because saved plugin configs do not merge with defaults.
+- The settings page always shows the editable verifier instructions and fills any setting missing from a saved config with its bundled default, so saving writes a complete config.
 - Goal UI feedback uses toast notifications and inline controls, not modal dialogs.
 - Goal state changes publish a context revision through the shared state-push
   lifecycle; the WebUI refreshes on context or revision changes and never polls
@@ -45,7 +50,8 @@
 
 ## Verification
 
-- Run `conda run -n a0 pytest plugins/_goal/tests` after changing `_goal` backend behavior.
+- Run `pytest plugins/_goal/tests` with the framework runtime after changing `_goal` backend behavior.
+- After verifier changes, run a live goal with a failing check command and confirm the rejection, the retry and the final verdict.
 - Run `_commands` discovery tests when changing the `/goal` command contribution contract.
 
 ## Child DOX Index

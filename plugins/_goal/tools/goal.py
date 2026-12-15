@@ -10,6 +10,7 @@ from typing import Any
 
 from helpers import files
 from helpers.tool import Response, Tool
+from plugins._goal.helpers import verifier
 
 
 PLUGIN_NAME = "_goal"
@@ -52,6 +53,8 @@ class GoalTool(Tool):
                         message="Model-managed goal updates may only mark goals complete or blocked.",
                         break_loop=False,
                     )
+                if status == "complete" and (rejected := await self._verify(context_id, note)):
+                    return rejected
                 goal = update_goal(
                     context_id,
                     status=status,
@@ -64,6 +67,54 @@ class GoalTool(Tool):
 
         return Response(
             message="Unknown goal action. Supported actions: get, create, update.",
+            break_loop=False,
+        )
+
+    async def _verify(self, context_id: str, note: str) -> Response | None:
+        current_goal = get_goal(context_id)
+        if not current_goal or current_goal.get("status") != "active":
+            return None
+        config = verifier.get_config(self.agent)
+        if not verifier.is_enabled(config):
+            return None
+
+        log = getattr(self, "log", None)
+        if log:
+            log.update(heading="icon://flag Verifying goal")
+        passed, reason = await verifier.verify_completion(
+            self.agent, self.loop_data, current_goal, note, config
+        )
+        if passed:
+            if log:
+                log.update(heading="icon://flag Completing goal")
+            return None
+
+        rejections = int(current_goal.get("rejections") or 0) + 1
+        limit = verifier.as_int(config.get("max_rejections"), 3)
+        if log:
+            log.update(heading="icon://flag Goal not verified", content=reason)
+        if limit > 0 and rejections >= limit:
+            update_goal(
+                context_id,
+                status="blocked",
+                note=f"Verifier rejected completion {rejections} times. Last reason: {reason}",
+                rejections=rejections,
+            )
+            _notify_blocked(reason)
+            return Response(
+                message=(
+                    f"Goal blocked: the verifier rejected completion {rejections} times. "
+                    f"Last reason: {reason}\nTell the user what is left and stop."
+                ),
+                break_loop=False,
+            )
+        update_goal(context_id, rejections=rejections)
+        limit_text = f" ({rejections}/{limit})" if limit > 0 else ""
+        return Response(
+            message=(
+                f"Goal not complete: the verifier rejected it{limit_text}.\n{reason}\n"
+                "Keep working, then call goal update complete again."
+            ),
             break_loop=False,
         )
 
@@ -129,6 +180,7 @@ def create_goal(
         "elapsed_seconds": 0,
         "updated_at": now,
         "note": "",
+        "rejections": 0,
     }
     _write_goal(goal)
     return goal
@@ -141,6 +193,7 @@ def update_goal(
     status: str | None = None,
     note: str | None = None,
     token_budget: int | None = None,
+    rejections: int | None = None,
 ) -> dict[str, Any]:
     context_id = _require_context_id(context_id)
     goal = get_goal(context_id)
@@ -155,6 +208,8 @@ def update_goal(
         goal["note"] = str(note or "").strip()
     if token_budget is not None:
         goal["token_budget"] = _clean_token_budget(token_budget)
+    if rejections is not None:
+        goal["rejections"] = _clean_count(rejections)
 
     goal["updated_at"] = _now()
     _write_goal(goal)
@@ -178,9 +233,10 @@ def public_goal(goal: dict[str, Any] | None) -> dict[str, Any] | None:
         "token_budget": goal.get("token_budget"),
         "created_at": str(goal.get("created_at") or ""),
         "active_since": str(goal.get("active_since") or ""),
-        "elapsed_seconds": _clean_elapsed_seconds(goal.get("elapsed_seconds")),
+        "elapsed_seconds": _clean_count(goal.get("elapsed_seconds")),
         "updated_at": str(goal.get("updated_at") or ""),
         "note": str(goal.get("note") or ""),
+        "rejections": _clean_count(goal.get("rejections")),
     }
 
 
@@ -198,6 +254,19 @@ def summarize_goal(goal: dict[str, Any] | None) -> str:
     if note := str(goal.get("note") or "").strip():
         lines.append(f"Note: {note}")
     return "\n".join(lines)
+
+
+def _notify_blocked(reason: str) -> None:
+    from helpers.notification import NotificationManager, NotificationPriority, NotificationType
+
+    NotificationManager.send_notification(
+        type=NotificationType.WARNING,
+        priority=NotificationPriority.HIGH,
+        title="Goal blocked",
+        message="The verifier rejected the agent's completion too many times.",
+        detail=reason,
+        display_time=8,
+    )
 
 
 def _write_goal(goal: dict[str, Any]) -> None:
@@ -230,7 +299,7 @@ def _normalize_goal(raw: dict[str, Any], *, context_id: str) -> dict[str, Any]:
     created_at = str(raw.get("created_at") or "")
     updated_at = str(raw.get("updated_at") or "")
     active_since = str(raw.get("active_since") or "")
-    elapsed_seconds = _clean_elapsed_seconds(raw.get("elapsed_seconds"))
+    elapsed_seconds = _clean_count(raw.get("elapsed_seconds"))
     if "elapsed_seconds" not in raw and status != "active":
         elapsed_seconds = _seconds_between(created_at, updated_at)
     if status == "active" and not active_since:
@@ -247,6 +316,7 @@ def _normalize_goal(raw: dict[str, Any], *, context_id: str) -> dict[str, Any]:
         "elapsed_seconds": elapsed_seconds,
         "updated_at": updated_at,
         "note": str(raw.get("note") or "").strip(),
+        "rejections": _clean_count(raw.get("rejections")),
     }
 
 
@@ -303,17 +373,18 @@ def _apply_status(goal: dict[str, Any], status: str) -> None:
         goal["active_since"] = ""
     elif current != "active" and status == "active":
         goal["active_since"] = _now()
+        goal["rejections"] = 0
     goal["status"] = status
 
 
 def _elapsed_seconds(goal: dict[str, Any]) -> int:
-    elapsed = _clean_elapsed_seconds(goal.get("elapsed_seconds"))
+    elapsed = _clean_count(goal.get("elapsed_seconds"))
     if str(goal.get("status") or "active") == "active":
         elapsed += _seconds_between(str(goal.get("active_since") or ""), _now())
     return elapsed
 
 
-def _clean_elapsed_seconds(value: Any) -> int:
+def _clean_count(value: Any) -> int:
     try:
         return max(0, int(value))
     except (TypeError, ValueError):

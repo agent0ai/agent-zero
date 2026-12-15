@@ -1,5 +1,9 @@
 name: _goal
 title: Goal
-description: Built-in chat goal tracking and goal tools.
-version: 0.1.0
+description: Built-in chat goal tracking, goal tools, and optional completion verification.
+version: 0.2.0
 always_enabled: true
+settings_sections:
+  - agent
+per_project_config: true
+per_agent_config: true

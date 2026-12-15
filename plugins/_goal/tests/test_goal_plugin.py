@@ -184,7 +184,10 @@ def test_goal_files_stay_under_user_plugin_state(context_id: str):
 
 
 @pytest.mark.asyncio
-async def test_goal_api_and_agent_tools(context_id: str):
+async def test_goal_api_and_agent_tools(context_id: str, monkeypatch):
+    from plugins._goal.helpers import verifier
+
+    monkeypatch.setattr(verifier, "get_config", lambda agent: {})
     handler = object.__new__(GoalApi)
     created = await handler.process(
         {

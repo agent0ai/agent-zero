@@ -112,6 +112,14 @@ use the latter when you need to pause the chat's processing too.
 
 ![Paused goal with edit, resume, and delete controls](../res/usage/webui/chat-goal.png)
 
+To check the work before a goal closes, open the Goal plugin settings. A
+**check command**, such as `pytest -q`, runs in the same place as the agent's
+terminal, and a **verifier** reviews the work: the utility model, the main
+model in a fresh context, or a separate verifier agent that can inspect files
+and run checks itself. When a check fails, the goal stays active and the agent
+gets the reason and keeps working. After too many rejections in a row, the goal
+is marked blocked and you get a notification.
+
 Goals belong to the current chat. Use [Tasks and Scheduling](#tasks-and-scheduling)
 when the work should run later or on a schedule.
 

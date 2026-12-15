@@ -1,0 +1,139 @@
+<html>
+<head><title>Goal</title></head>
+<body>
+<div x-data x-init="context.goalChoices = {profiles: [], presets: []}; (async () => { try { const {callJsonApi} = await import('/js/api.js'); const [defaults, agents, presets] = await Promise.all([callJsonApi('/plugins', {action: 'get_default_config', plugin_name: '_goal'}), callJsonApi('/agents', {action: 'list'}), callJsonApi('/plugins/_model_config/model_presets', {action: 'get'})]); context.goalChoices = {defaults: defaults?.data || {}, profiles: agents?.ok ? agents.data || [] : [], presets: (presets?.presets || []).map(p => p.name).filter(Boolean)}; } catch (error) { globalThis.justToast?.(error.message, 'error'); } })()">
+  <template x-if="config">
+    <div x-effect="Object.entries(context.goalChoices.defaults || {}).forEach(([key, value]) => { if (config[key] === undefined) config[key] = value })">
+      <div class="section-title">Goal verification</div>
+      <div class="section-description">
+        Checks the agent's work when it marks a goal complete. If the check fails, the goal
+        stays active and the agent gets the reason, so it keeps working in the same run.
+      </div>
+
+      <div class="field">
+        <div class="field-label">
+          <label class="field-title" for="goal-check-command">Check command</label>
+          <div class="field-description">
+            Optional shell command, such as <code>pytest -q</code>. Runs first, in the same place as the
+            agent's terminal. A non-zero exit rejects completion without any model call.
+          </div>
+        </div>
+        <div class="field-control">
+          <input type="text" id="goal-check-command" placeholder="No command" x-model="config.check_command" />
+        </div>
+      </div>
+
+      <div class="field" x-show="(config.check_command || '').trim()">
+        <div class="field-label">
+          <label class="field-title" for="goal-check-timeout">Check timeout</label>
+          <div class="field-description">Seconds before an unfinished command counts as failed.</div>
+        </div>
+        <div class="field-control">
+          <input type="number" id="goal-check-timeout" min="10" max="7200" x-model.number="config.check_timeout" />
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label">
+          <label class="field-title" for="goal-verifier">Verifier</label>
+          <div class="field-description">
+            Who judges the work after the check command.
+            <b>Utility model</b> and <b>Main model</b> read the objective and recent conversation in a fresh context.
+            <b>Verifier agent</b> is a separate chat that can open files and run checks itself: the most
+            independent option, and the most expensive.
+          </div>
+        </div>
+        <div class="field-control">
+          <select id="goal-verifier" x-model="config.verifier">
+            <option value="off">Off</option>
+            <option value="utility">Utility model</option>
+            <option value="main">Main model, fresh context</option>
+            <option value="agent">Verifier agent</option>
+          </select>
+        </div>
+      </div>
+
+      <template x-if="config.verifier === 'agent'">
+        <div>
+          <div class="field">
+            <div class="field-label">
+              <label class="field-title" for="goal-verifier-profile">Verifier agent profile</label>
+              <div class="field-description">Profile of the verifier chat.</div>
+            </div>
+            <div class="field-control">
+              <select id="goal-verifier-profile" x-model="config.verifier_profile"
+                x-effect="const value = config.verifier_profile; context.goalChoices; $nextTick(() => $el.value = value || '')">
+                <option value="">Same as this chat</option>
+                <template x-if="config.verifier_profile && !context.goalChoices.profiles.some(p => p.key === config.verifier_profile)">
+                  <option :value="config.verifier_profile" x-text="'Unavailable: ' + config.verifier_profile"></option>
+                </template>
+                <template x-for="profile in context.goalChoices.profiles" :key="profile.key">
+                  <option :value="profile.key" x-text="profile.label || profile.key"></option>
+                </template>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="field-label">
+              <label class="field-title" for="goal-verifier-preset">Verifier model preset</label>
+              <div class="field-description">Model preset of the verifier chat.</div>
+            </div>
+            <div class="field-control">
+              <select id="goal-verifier-preset" x-model="config.verifier_preset"
+                x-effect="const value = config.verifier_preset; context.goalChoices; $nextTick(() => $el.value = value || '')">
+                <option value="">Same as this chat</option>
+                <template x-if="config.verifier_preset && !context.goalChoices.presets.includes(config.verifier_preset)">
+                  <option :value="config.verifier_preset" x-text="'Unavailable: ' + config.verifier_preset"></option>
+                </template>
+                <template x-for="preset in context.goalChoices.presets" :key="preset">
+                  <option :value="preset" x-text="preset"></option>
+                </template>
+              </select>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <div class="field field-full">
+        <div class="field-label">
+          <label class="field-title" for="goal-verifier-prompt">Verifier instructions</label>
+          <div class="field-description">
+            Customize what the verifier checks. Keep the final <code>&lt;pass/&gt;</code> or
+            <code>&lt;fail&gt;reason&lt;/fail&gt;</code> verdict: a reply without one counts as a rejection.
+            Leave blank to use the default instructions.
+          </div>
+        </div>
+        <div class="field-control">
+          <textarea id="goal-verifier-prompt" rows="12" style="width:100%;font-family:monospace;font-size:0.85em;"
+            x-model="config.prompt"></textarea>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label">
+          <label class="field-title" for="goal-history-size">History size</label>
+          <div class="field-description">Recent conversation messages the verifier reads as evidence.</div>
+        </div>
+        <div class="field-control">
+          <input type="number" id="goal-history-size" min="0" max="200" x-model.number="config.history_size" />
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label">
+          <label class="field-title" for="goal-max-rejections">Rejections before blocking</label>
+          <div class="field-description">
+            After this many rejections in a row, the goal is marked blocked and you get a notification.
+            0 keeps the agent working until the check passes.
+          </div>
+        </div>
+        <div class="field-control">
+          <input type="number" id="goal-max-rejections" min="0" max="20" x-model.number="config.max_rejections" />
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+</body>
+</html>
