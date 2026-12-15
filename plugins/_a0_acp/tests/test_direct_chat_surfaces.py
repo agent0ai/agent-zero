@@ -36,6 +36,10 @@ def test_core_reaches_the_plugin_by_key_and_never_installs_it():
     assert "openPluginHubDetailByKey('acp_direct_chat')" in page
     assert "plugin.name === 'acp_direct_chat'" in page
     assert "plugin.toggle_state" in page
+    # Agent Zero's profile and preset live in the other view, as dropdowns
+    direct, lead = page.split("""<div x-show="view === 'direct'">""")[1].split("""<div x-show="view === 'lead'">""")
+    assert "config." not in direct and "<select" not in direct
+    assert '<select x-model="config.agent_profile">' in lead and '<select x-model="config.model_preset">' in lead
     for forbidden in ("install_plugin", "toggle_plugin", "tag:"):
         assert forbidden not in page
 
@@ -43,6 +47,7 @@ def test_core_reaches_the_plugin_by_key_and_never_installs_it():
     gate = (ROOT / "webui/components/chat/model-setup-gate.html").read_text(encoding="utf-8")
     store = (ROOT / "webui/components/chat/model-gate-store.js").read_text(encoding="utf-8")
     assert "$store.modelGate.openDirectChat()" in gate
+    assert "provider plugins" not in gate and "openProviderPlugins" not in store
     assert 'openPluginConfig("_a0_acp")' in store
 
     wizard = (ROOT / "plugins/_onboarding/webui/onboarding.html").read_text(encoding="utf-8")

@@ -147,15 +147,6 @@ export const store = createStore("modelGate", {
     void Promise.resolve(modalPromise).then(() => this.dispatchPendingIfConfigured());
   },
 
-  async openProviderPlugins() {
-    const { store: installer } = await import("/plugins/_plugin_installer/webui/pluginInstallStore.js");
-    const { store: plugins } = await import("/components/plugins/list/pluginListStore.js");
-    installer.resetIndex();
-    installer.setBrowseFilter("tag:provider");
-    installer.initialBrowseFilter = "tag:provider";
-    await plugins.open("pluginHub");
-  },
-
   async openDirectChat() {
     const { store: plugins } = await import("/components/plugins/list/pluginListStore.js");
     await plugins.openPluginConfig("_a0_acp");

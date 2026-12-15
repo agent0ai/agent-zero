@@ -705,7 +705,7 @@
                                             @click="$store.onboarding.setProviderMode('agent')">
                                         <x-icon aria-hidden="true" name="terminal"></x-icon>
                                         <span class="mode-copy">
-                                            <span class="mode-title">Coding agent</span>
+                                            <span class="mode-title">Coding agent (ACP)</span>
                                             <span class="mode-sub">No API key needed</span>
                                         </span>
                                     </button>
@@ -754,8 +754,8 @@
                                     </div>
                                 </div>
                                 <div class="agent-path" x-show="$store.onboarding.providerMode === 'agent'" x-transition.opacity>
-                                    <h2 class="section-title">Already use Claude Code or Codex?</h2>
-                                    <p>Let it answer your chats directly, on its own plan. No API key, no model to choose.</p>
+                                    <h2 class="section-title">Already use a coding agent?</h2>
+                                    <p>Let Claude Code, Codex, Pi, OpenCode and others answer your chats directly, on their own plan. No API key, no model to choose.</p>
                                     <div class="agent-path-route" aria-hidden="true">
                                         <span><x-icon name="chat_bubble"></x-icon>Your message</span>
                                         <x-icon name="arrow_forward"></x-icon>

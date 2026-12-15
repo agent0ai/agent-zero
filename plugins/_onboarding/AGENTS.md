@@ -17,7 +17,7 @@
 - Completion updates the selected global model preset (normally immutable-name `Default`); advanced setup opens that preset in the shared editor.
 - Completing setup dispatches `onboarding-configured` so the model gate can resume its held message in the original chat. The Ready action is `Continue`: it closes the wizard without creating or selecting a chat, including when opened outside a chat.
 - Cloud, Account, and Local share a left-aligned, neutral puzzle-icon text button below their provider grids. It replaces the Account/Local pane notes and closes onboarding without saving before opening Plugin Hub Browse with the exact `provider` tag filter and no previous search.
-- A fourth "Coding agent" mode offers the path without a model. Its pane explains direct chat and its one button closes onboarding without saving and opens the Agent Client Protocol settings, which lead to the community plugin ACP Direct Chat. It never installs anything, hides the provider-plugins button, and must not claim Agent Zero's tools or memory work in a direct chat.
+- A fourth "Coding agent (ACP)" mode offers the path without a model. Its pane explains direct chat and its one button closes onboarding without saving and opens the Agent Client Protocol settings, which lead to the community plugin ACP Direct Chat. It never installs anything, hides the provider-plugins button, and must not claim Agent Zero's tools or memory work in a direct chat.
 
 ## Work Guidance
 

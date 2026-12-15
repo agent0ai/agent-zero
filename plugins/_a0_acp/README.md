@@ -10,7 +10,8 @@ a0 acp --host http://localhost:32081
 The connector owns editor-hosted files and terminal access. The Agent Zero
 runtime owns ACP session metadata, history and modes. Sessions expose `mode`,
 `model` (global presets) and `agent_profile` as ACP session config options;
-`_meta["a0.agent_profile"]` on `session/new` picks the initial profile.
+`_meta["a0.agent_profile"]` on `session/new` picks the initial profile. The
+settings screen sets the default profile and model preset for new sessions.
 
 With Host code execution enabled, stdio MCP servers that the editor sends run on
 the editor's computer and their tools appear in that chat. Their commands and

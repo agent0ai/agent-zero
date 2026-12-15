@@ -56,6 +56,18 @@ def _session_payload(context) -> dict[str, Any]:
     }
 
 
+def _apply_default_preset(context, config: dict[str, Any]) -> None:
+    """A new editor session starts on the preset chosen in settings, while that preset exists."""
+    name = str(config.get("model_preset") or "").strip()
+    if not name or context.get_data("chat_model_override"):
+        return
+    from plugins._model_config.helpers import model_config
+
+    preset = model_config.get_preset_by_name(name)
+    if preset and model_config.is_chat_override_allowed(context.agent0):
+        context.set_data("chat_model_override", {"preset_name": str(preset.get("name") or name)})
+
+
 def _mark_dirty(context_id: str, reason: str) -> None:
     try:
         from helpers.state_monitor_integration import mark_dirty_for_context
@@ -123,6 +135,8 @@ class Session(ProtectedConnectorApiHandler):
         cwd = str(input.get("cwd") or "").strip()
         if not cwd or len(cwd) > _MAX_PATH_LENGTH:
             return Response(status=400, response="A valid ACP workspace path is required")
+        if not context.get_data(CTX_IS_ACP):
+            _apply_default_preset(context, config)
         context.set_data(CTX_IS_ACP, True)
         context.set_data(CTX_CWD, cwd)
         context.set_data(CTX_ADDITIONAL_DIRECTORIES, _paths(input.get("additional_directories")))

@@ -6,63 +6,90 @@
 <body>
   <div x-data>
     <template x-if="config">
-      <div>
+      <div x-data="{
+             view: 'lead', // which way's settings are shown
+             plugin: undefined, // ACP Direct Chat as installed here; null when it is not
+             opening: false,
+             profiles: [],
+             presets: [],
+             async load() {
+               const { callJsonApi } = await import('/js/api.js');
+               const [list, profiles, presets] = await Promise.all([
+                 callJsonApi('plugins_list', { filter: { custom: true, builtin: false } }),
+                 callJsonApi('/agents', { action: 'list' }),
+                 callJsonApi('/plugins/_model_config/model_presets', { action: 'get' }),
+               ]);
+               this.plugin = (list.plugins || []).find(plugin => plugin.name === 'acp_direct_chat') || null;
+               this.profiles = profiles.data || [];
+               this.presets = presets.presets || [];
+             },
+             async openHub() {
+               this.opening = true;
+               try {
+                 const { store: installer } = await import('/plugins/_plugin_installer/webui/pluginInstallStore.js');
+                 await installer.ensureIndexLoaded();
+                 if (!installer.getPluginHubPluginByKey('acp_direct_chat')) await installer.fetchIndex({ force: true });
+                 await installer.openPluginHubDetailByKey('acp_direct_chat');
+               } finally { this.opening = false; }
+             },
+           }"
+           x-init="load()" @modal-closed.window="load()">
         <div class="section-title">Coding agents</div>
-        <div class="section-description">Two ways to work with Claude Code, Codex and other coding agents.</div>
+        <div class="section-description">Two ways to work with Claude Code, Codex, Pi, OpenCode and other coding agents. Pick one to see its settings.</div>
 
-        <div class="acp-modes"
-             x-data="{
-               plugin: undefined, // ACP Direct Chat as installed here; null when it is not
-               opening: false,
-               async load() {
-                 const { callJsonApi } = await import('/js/api.js');
-                 const list = await callJsonApi('plugins_list', { filter: { custom: true, builtin: false } });
-                 this.plugin = (list.plugins || []).find(plugin => plugin.name === 'acp_direct_chat') || null;
-               },
-               async openHub() {
-                 this.opening = true;
-                 try {
-                   const { store: installer } = await import('/plugins/_plugin_installer/webui/pluginInstallStore.js');
-                   await installer.ensureIndexLoaded();
-                   if (!installer.getPluginHubPluginByKey('acp_direct_chat')) await installer.fetchIndex({ force: true });
-                   await installer.openPluginHubDetailByKey('acp_direct_chat');
-                 } finally { this.opening = false; }
-               },
-             }"
-             x-init="load()" @modal-closed.window="load()">
-          <div class="acp-mode is-default">
-            <div class="acp-mode-head">
+        <div class="acp-modes" role="tablist" aria-label="How coding agents work with Agent Zero">
+          <button type="button" class="acp-mode" role="tab" :class="{ active: view === 'lead' }"
+                  :aria-selected="view === 'lead' ? 'true' : 'false'" @click="view = 'lead'">
+            <span class="acp-mode-head">
               <x-icon aria-hidden="true" name="hub"></x-icon>
               <span class="acp-mode-title">Agent Zero leads</span>
               <span class="acp-mode-chip">Built in</span>
-            </div>
-            <p>Agent Zero runs the chat and hands work to a coding agent when it helps. Its tools, memory and skills stay in play.</p>
-            <p class="acp-mode-foot">This is the normal way. Just ask in any chat, for example: Ask Claude Code to review this project.</p>
-          </div>
+            </span>
+            <span>Agent Zero runs the chat and hands work to a coding agent when it helps. Its tools, memory and skills stay in play.</span>
+            <span class="acp-mode-foot">This is the normal way. Just ask in any chat, for example: Ask Claude Code to review this project.</span>
+          </button>
 
-          <div class="acp-mode">
-            <div class="acp-mode-head">
+          <button type="button" class="acp-mode" role="tab" :class="{ active: view === 'direct' }"
+                  :aria-selected="view === 'direct' ? 'true' : 'false'" @click="view = 'direct'">
+            <span class="acp-mode-head">
               <x-icon aria-hidden="true" name="forum"></x-icon>
               <span class="acp-mode-title">Direct chat</span>
               <span class="acp-mode-chip" x-show="plugin !== undefined"
                     x-text="!plugin ? 'Needs a plugin' : plugin.toggle_state === 'enabled' ? 'Ready' : 'Turned off'"></span>
+            </span>
+            <span>The coding agent answers the chat itself, on its own plan. No Agent Zero model sits in between, so no API key is needed.</span>
+            <span class="acp-mode-foot">It works with its own tools and models, not Agent Zero's.</span>
+          </button>
+        </div>
+
+        <div x-show="view === 'direct'">
+          <div class="section-title">Direct chat</div>
+          <div class="section-description">Provided by the community plugin ACP Direct Chat.</div>
+
+          <div class="field">
+            <div class="field-label">
+              <div class="field-title">ACP Direct Chat</div>
+              <div class="field-description"
+                   x-text="plugin === undefined ? '' : !plugin
+                     ? 'Not installed. Its Plugin Hub page lets you review and install it.'
+                     : plugin.toggle_state === 'enabled'
+                       ? 'On. Choose who answers a chat with the Agents picker below the message box.'
+                       : 'Installed but turned off. Turn it on in Plugins.'"></div>
             </div>
-            <p>The coding agent answers the chat itself, on its own plan. No Agent Zero model sits in between, so no API key is needed. It works with its own tools, not Agent Zero's.</p>
-            <template x-if="plugin === null">
-              <div class="acp-mode-foot">
-                <button type="button" class="btn btn-ok" :disabled="opening" @click="openHub()">Get ACP Direct Chat</button>
-                <span>Opens its Plugin Hub page, where you can review and install it.</span>
-              </div>
-            </template>
-            <template x-if="plugin && plugin.toggle_state !== 'enabled'">
-              <p class="acp-mode-foot">ACP Direct Chat is installed but turned off. Turn it on in Plugins.</p>
-            </template>
-            <template x-if="plugin && plugin.toggle_state === 'enabled'">
-              <p class="acp-mode-foot">ACP Direct Chat is on. Choose who answers a chat with the Agents picker below the message box.</p>
-            </template>
+            <div class="field-control" x-show="plugin === null">
+              <button type="button" class="btn btn-ok" :disabled="opening" @click="openHub()">Get ACP Direct Chat</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="field-label">
+              <div class="field-title">Profiles and model presets</div>
+              <div class="field-description">These belong to Agent Zero and do not apply to a direct chat. The coding agent brings its own models, which you pick next to it below the message box.</div>
+            </div>
           </div>
         </div>
 
+        <div x-show="view === 'lead'">
         <div class="section-title">Editors</div>
         <div class="section-description">Use Agent Zero from an ACP-capable editor through the A0 CLI running on the editor computer.</div>
 
@@ -82,9 +109,31 @@
         <div class="field">
           <div class="field-label">
             <div class="field-title">Default agent profile</div>
-            <div class="field-description">Optional profile key used for new ACP sessions.</div>
+            <div class="field-description">New editor sessions start with this profile.</div>
           </div>
-          <div class="field-control"><input type="text" x-model="config.agent_profile" autocomplete="off" /></div>
+          <div class="field-control">
+            <select x-model="config.agent_profile">
+              <option value="">Same as new chats</option>
+              <template x-for="profile in profiles" :key="profile.key">
+                <option :value="profile.key" :selected="profile.key === config.agent_profile" x-text="profile.label || profile.key"></option>
+              </template>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-label">
+            <div class="field-title">Default model preset</div>
+            <div class="field-description">New editor sessions start on this preset. The editor can switch it per session.</div>
+          </div>
+          <div class="field-control">
+            <select x-model="config.model_preset">
+              <option value="">Same as new chats</option>
+              <template x-for="preset in presets" :key="preset.name">
+                <option :value="preset.name" :selected="preset.name === config.model_preset" x-text="preset.name"></option>
+              </template>
+            </select>
+          </div>
         </div>
 
         <div class="field">
@@ -130,6 +179,7 @@
           <div class="field-label"><div class="field-title">Editor command</div></div>
           <div class="field-control"><code>a0 acp --host &lt;agent-zero-url&gt;</code></div>
         </div>
+        </div>
       </div>
     </template>
   </div>
@@ -149,9 +199,19 @@
       border: 1px solid var(--color-border);
       border-radius: 8px;
       background: var(--color-panel);
+      color: inherit;
+      font: inherit;
+      font-size: 0.85rem;
+      line-height: 1.45;
+      text-align: left;
+      cursor: pointer;
+      opacity: 0.7;
+      transition: opacity 0.16s ease, border-color 0.16s ease;
     }
-    .acp-mode.is-default { border-color: var(--color-primary); }
-    .acp-mode-head { display: flex; align-items: center; gap: 0.5rem; }
+    .acp-mode:hover, .acp-mode:focus-visible, .acp-mode.active { opacity: 1; }
+    .acp-mode:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    .acp-mode.active { border-color: var(--color-primary); }
+    .acp-mode-head { display: flex; align-items: center; gap: 0.5rem; font-size: 1rem; }
     .acp-mode-head x-icon { font-size: 1.25rem; }
     .acp-mode-title { flex: 1; font-weight: 700; }
     .acp-mode-chip {
@@ -161,17 +221,8 @@
       font-size: 0.72rem;
       white-space: nowrap;
     }
-    .acp-mode p { margin: 0; font-size: 0.85rem; line-height: 1.45; }
-    .acp-mode-foot {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.5rem;
-      margin-top: auto;
-      padding-top: 0.25rem;
-      font-size: 0.8rem;
-      opacity: 0.8;
-    }
+    .acp-mode-foot { margin-top: auto; padding-top: 0.25rem; font-size: 0.8rem; opacity: 0.8; }
+    @media (prefers-reduced-motion: reduce) { .acp-mode { transition: none; } }
   </style>
 </body>
 </html>

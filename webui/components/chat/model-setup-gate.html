@@ -64,19 +64,12 @@
                   <span class="model-gate-option-sub">Runs on your machine</span>
                 </button>
               </div>
-              <a href="#provider-plugins"
-                 class="model-gate-provider-link"
-                 x-show="!$store.modelGate.accountConnected"
-                 @click.prevent="$store.modelGate.openProviderPlugins()">
-                <x-icon aria-hidden="true" name="extension"></x-icon>
-                <span>or click here to browse provider plugins</span>
-              </a>
               <a href="#direct-chat"
                  class="model-gate-provider-link"
                  x-show="!$store.modelGate.accountConnected"
                  @click.prevent="$store.modelGate.openDirectChat()">
-                <x-icon aria-hidden="true" name="forum"></x-icon>
-                <span>or let Claude Code or Codex answer on their own plan, no API key needed</span>
+                <x-icon aria-hidden="true" name="terminal"></x-icon>
+                <span>or use your Claude Code, Codex, Pi, OpenCode or other coding agent inside Agent Zero</span>
               </a>
             </div>
 

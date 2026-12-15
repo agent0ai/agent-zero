@@ -47,3 +47,23 @@ def test_configure_keeps_the_saved_mode(monkeypatch) -> None:
     result = handler._configure({"context_id": "ctx-acp", "cwd": "/workspace"})
 
     assert result["session"]["mode"] == "plan"
+
+
+def test_a_new_session_starts_on_the_default_preset(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from plugins._a0_acp.api import session
+    from plugins._model_config.helpers import model_config
+
+    monkeypatch.setattr(model_config, "get_preset_by_name", lambda name: {"name": "Fast"} if name.lower() == "fast" else None)
+    monkeypatch.setattr(model_config, "is_chat_override_allowed", lambda agent: True)
+
+    def start(preset: str, data: dict) -> dict:
+        context = SimpleNamespace(agent0=None, get_data=data.get, set_data=data.__setitem__)
+        session._apply_default_preset(context, {"model_preset": preset})
+        return data
+
+    assert start("fast", {}) == {"chat_model_override": {"preset_name": "Fast"}}
+    assert start("", {}) == {}
+    assert start("Gone", {}) == {}
+    assert start("fast", {"chat_model_override": {"preset_name": "Mine"}})["chat_model_override"] == {"preset_name": "Mine"}

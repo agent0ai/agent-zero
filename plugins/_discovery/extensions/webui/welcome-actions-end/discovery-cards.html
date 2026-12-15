@@ -57,7 +57,7 @@
             <template x-teleport="#welcome-accounts">
                 <div class="discovery-account-list">
                     <template x-for="card in $store.discoveryStore.oauthAccountCards" :key="card.id">
-                        <article class="discovery-account-card">
+                        <article class="discovery-account-card" :class="{ 'cta-bottom': card.cta_position === 'bottom' }">
                             <button type="button" data-welcome-handle></button>
                             <button class="discovery-dismiss"
                                     type="button"
@@ -304,7 +304,7 @@
         }
 
         .discovery-account-card > [data-welcome-handle] { position: absolute; top: 0.65rem; right: 2.7rem; }
-        @media (pointer: coarse) {
+        @media (hover: none), (pointer: coarse) {
             .discovery-account-card > [data-welcome-handle] { top: 0.15rem; }
         }
         .discovery-account-header {
@@ -315,6 +315,12 @@
             min-width: 0;
             padding-right: 4.2rem;
         }
+
+        .discovery-account-card.cta-bottom .discovery-account-header {
+            grid-template-columns: minmax(0, 1fr);
+            padding-right: 0;
+        }
+        .discovery-account-card.cta-bottom .discovery-account-copy { padding-right: 4.2rem; }
 
         .discovery-account-copy {
             display: grid;
