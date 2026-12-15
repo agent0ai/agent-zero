@@ -7,12 +7,17 @@
   <div x-data>
     <template x-if="config">
       <div x-data="{
-             view: 'lead', // which way's settings are shown
+             view: location.hash === '#direct-chat' ? 'direct' : 'lead', // which way's settings are shown; the pointers to direct chat ask for it
              plugin: undefined, // ACP Direct Chat as installed here; null when it is not
              opening: false,
              profiles: [],
              presets: [],
              command: `a0 acp --host ${window.location.origin}`,
+             local: ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || location.hostname.endsWith('.localhost'),
+             async openSettings() {
+               const { store: plugins } = await import('/components/plugins/list/pluginListStore.js');
+               await plugins.openPluginConfig('acp_direct_chat');
+             },
              copied: false,
              async copyCommand() {
                const { copyToClipboard } = await import('/components/messages/action-buttons/simple-action-buttons.js');
@@ -43,7 +48,7 @@
                } finally { this.opening = false; }
              },
            }"
-           x-init="load()" @modal-closed.window="load()">
+           x-init="load(); if (view === 'direct') history.replaceState(null, '', location.pathname + location.search)" @modal-closed.window="load()">
         <div class="section-title">Coding agents</div>
         <div class="section-description">Two ways to work with Claude Code, Codex, Pi, OpenCode and other coding agents. Pick one to see its settings.</div>
 
@@ -83,11 +88,14 @@
                    x-text="plugin === undefined ? '' : !plugin
                      ? 'Not installed. Its Plugin Hub page lets you review and install it.'
                      : plugin.toggle_state === 'enabled'
-                       ? 'On. Choose who answers a chat with the Agents picker below the message box.'
+                       ? 'On. Choose who answers a chat with the Agents picker below the message box. Its settings say where new chats start.'
                        : 'Installed but turned off. Turn it on in Plugins.'"></div>
             </div>
             <div class="field-control" x-show="plugin === null">
               <button type="button" class="btn btn-ok" :disabled="opening" @click="openHub()">Get ACP Direct Chat</button>
+            </div>
+            <div class="field-control" x-show="plugin && plugin.toggle_state === 'enabled'">
+              <button type="button" class="btn btn-field" @click="openSettings()">Open its settings</button>
             </div>
           </div>
 
@@ -186,7 +194,7 @@
         </div>
 
         <div class="section-title acp-connect">Use this Agent Zero in an editor or another agent</div>
-        <div class="section-description">This Agent Zero instance can work as an agent inside any ACP-capable editor or agent, such as Zed or a JetBrains IDE. Add this command there as a custom ACP agent. It needs A0 CLI on that computer, and an address that computer can reach.</div>
+        <div class="section-description">This Agent Zero instance can work as an agent inside any ACP-capable editor or agent, such as Zed or a JetBrains IDE. Add this command there as a custom ACP agent. It needs A0 CLI on the same computer as the editor.</div>
 
         <div class="acp-command">
           <code x-text="command"></code>
@@ -195,6 +203,10 @@
             <span x-text="copied ? 'Copied' : 'Copy'"></span>
           </button>
         </div>
+        <div class="acp-command-scope"
+             x-text="local
+               ? 'For editors on this computer, where you opened Agent Zero just now. On another computer, use the address that computer opens this Agent Zero with.'
+               : 'For editors on any computer that can open this address.'"></div>
         </div>
       </div>
     </template>
@@ -244,12 +256,13 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 0.75rem;
-      margin: 0.75rem 0 1.5rem;
+      margin: 0.75rem 0 0.5rem;
       padding: 0.6rem 0.6rem 0.6rem 1rem;
       border: 1px solid var(--color-border);
       border-radius: 8px;
       background: var(--color-panel);
     }
+    .acp-command-scope { margin-bottom: 1.5rem; font-size: 0.8rem; opacity: 0.8; }
     .acp-command code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; }
     .acp-command .btn { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0; }
     .acp-command .btn x-icon { font-size: 1rem; }

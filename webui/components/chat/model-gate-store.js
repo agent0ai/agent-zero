@@ -1,5 +1,6 @@
 import { createStore } from "/js/AlpineStore.js";
 import { callJsonApi } from "/js/api.js";
+import { callJsExtensions } from "/js/extensions.js";
 import { store as modelConfigStore } from "/plugins/_model_config/webui/model-config-store.js";
 import { store as onboardingStore } from "/plugins/_onboarding/webui/onboarding-store.js";
 import { toastFrontendError } from "/components/notifications/notification-store.js";
@@ -55,6 +56,10 @@ export const store = createStore("modelGate", {
 
   async canSendToModel(contextId) {
     try {
+      // A plugin may answer this chat without a model of Agent Zero's own, for example with a coding agent.
+      const check = { contextId, ready: false };
+      await callJsExtensions("model_gate_ready", check);
+      if (check.ready) return true;
       const data = await callJsonApi("/plugins/_model_config/model_config_get", { context_id: contextId });
       this.applyModelStatus(data);
       if (!data?.model_configured) await this.refreshConnectedAccountState();
@@ -149,6 +154,7 @@ export const store = createStore("modelGate", {
 
   async openDirectChat() {
     const { store: plugins } = await import("/components/plugins/list/pluginListStore.js");
+    history.replaceState(null, "", "#direct-chat");
     await plugins.openPluginConfig("_a0_acp");
   },
 

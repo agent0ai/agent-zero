@@ -48,7 +48,7 @@
 - Alert banner types are `info`, `warning`, and `error`; discovery card types are `hero` and `feature`.
 - Banner/card fields may include `title`, `html`, `description`, `thumbnail`, `icon`, `cta_text`, `cta_action`, and `dismissible` depending on type.
 - Community discovery cards should use `type: "feature"`; reserve `hero` cards for core system features.
-- Supported discovery CTA actions are `open-plugin-config:<plugin_folder_name>`, `open-plugin-hub`, and `open-url:<url>`.
+- Supported discovery CTA actions are `open-plugin-config:<plugin_folder_name>` (optionally followed by `#<section>`, which becomes the URL hash for the settings screen to read), `open-plugin-hub`, and `open-url:<url>`.
 - Plugin deletion or disablement should not leave unmanaged services, symlinks, or files outside plugin-owned paths unless explicitly documented with cleanup.
 - Document parsing/OCR, local speech inference, messaging/mail transports and the internal browser runtime execute in child sandboxes with on-demand installers; thin plugin tools, settings and authenticated API/UI adapters stay in the framework.
 

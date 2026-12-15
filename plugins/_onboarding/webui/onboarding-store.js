@@ -296,7 +296,7 @@ export const store = createStore("onboarding", {
     if (this.step === "setup") return "Choose your main model";
     if (this.step === "utility") return "Choose your utility model";
     if (this.step === "ready") return "Agent Zero is ready";
-    return "Choose your AI provider";
+    return "Choose how to use AI";
   },
 
   stepNumber(stepName) {
@@ -870,6 +870,7 @@ export const store = createStore("onboarding", {
   async openDirectChat() {
     const { store: plugins } = await import("/components/plugins/list/pluginListStore.js");
     await window.closeModal?.();
+    history.replaceState(null, "", "#direct-chat");
     await plugins.openPluginConfig("_a0_acp");
   },
 

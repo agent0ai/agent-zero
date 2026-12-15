@@ -162,7 +162,7 @@ class DiscoveryCardsExtension(Extension):
                 "title": "Chat with your coding agent",
                 "description": "Let Claude Code, Codex, Pi, OpenCode and others answer a chat on their own plan. No API key needed.",
                 "cta_text": "See how",
-                "cta_action": "open-plugin-config:_a0_acp",
+                "cta_action": "open-plugin-config:_a0_acp#direct-chat",
                 "cta_position": "bottom",
                 "dismissible": True,
                 "priority": 35,

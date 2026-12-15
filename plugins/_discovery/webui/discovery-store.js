@@ -132,7 +132,8 @@ const model = {
       }
 
       if (action.startsWith("open-plugin-config:")) {
-        const pluginName = action.split(":")[1];
+        const [pluginName, section] = action.slice("open-plugin-config:".length).split("#");
+        if (section) history.replaceState(null, "", `#${section}`);
         await pluginListStore.openPluginConfig(pluginName);
         return;
       }

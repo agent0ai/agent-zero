@@ -13,7 +13,7 @@ def test_onboarding_contains_unified_provider_step():
     assert "Cloud" in html
     assert "Local" in html
     assert "Welcome to Agent Zero" in html
-    assert "Choose your AI provider" in store
+    assert "Choose how to use AI" in store
 
     # The illustrated Cloud/Local path screen is gone: one merged provider step.
     assert "Choose how to use AI models in Agent Zero" not in html + store

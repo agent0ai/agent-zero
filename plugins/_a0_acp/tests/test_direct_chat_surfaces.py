@@ -27,7 +27,7 @@ def test_welcome_card_shows_until_the_plugin_is_installed(monkeypatch, installed
     cards = [card for card in _cards(monkeypatch, installed) if card["id"] == CARD]
     assert bool(cards) is not installed
     for card in cards:
-        assert card["cta_action"] == "open-plugin-config:_a0_acp"
+        assert card["cta_action"] == "open-plugin-config:_a0_acp#direct-chat"
         assert not card.get("show_in_onboarding")
 
 
@@ -48,6 +48,10 @@ def test_core_reaches_the_plugin_by_key_and_never_installs_it():
     gate = (ROOT / "webui/components/chat/model-setup-gate.html").read_text(encoding="utf-8")
     store = (ROOT / "webui/components/chat/model-gate-store.js").read_text(encoding="utf-8")
     assert "$store.modelGate.openDirectChat()" in gate
+    # every pointer asks for the Direct chat view, and a plugin can say it answers a chat held at the gate
+    assert "location.hash === '#direct-chat' ? 'direct' : 'lead'" in page
+    assert 'history.replaceState(null, "", "#direct-chat")' in store
+    assert 'callJsExtensions("model_gate_ready", check)' in store
     assert "provider plugins" not in gate and "openProviderPlugins" not in store
     assert 'openPluginConfig("_a0_acp")' in store
 
@@ -56,3 +60,4 @@ def test_core_reaches_the_plugin_by_key_and_never_installs_it():
     assert "setProviderMode('agent')" in wizard and "$store.onboarding.openDirectChat()" in wizard
     assert '["local", "account", "agent"].includes(mode)' in wizard_store
     assert 'openPluginConfig("_a0_acp")' in wizard_store
+    assert 'history.replaceState(null, "", "#direct-chat")' in wizard_store
