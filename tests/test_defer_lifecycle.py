@@ -204,3 +204,75 @@ def test_active_task_can_restart_from_its_snapshot():
         assert task.args == ("argument",)
     finally:
         task.kill(terminate_thread=True)
+
+
+def test_async_result_waits_on_the_caller_loop_and_leaves_the_task_alone():
+    task = DeferredTask(thread_name=f"result-{uuid.uuid4().hex}")
+    release = threading.Event()
+
+    async def work():
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        return "done"
+
+    def pool_threads():
+        return {t for t in threading.enumerate() if t.name.startswith("asyncio_")}
+
+    async def waiters():
+        before = pool_threads()
+        task.start_task(work)
+        with pytest.raises(TimeoutError):
+            await task.result(timeout=0.05)
+        waiter = asyncio.create_task(task.result())
+        await asyncio.sleep(0.05)
+        parked = pool_threads() - before
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        alive = task.is_alive()
+        release.set()
+        return parked, alive, await task.result(timeout=2)
+
+    try:
+        parked, alive, result = asyncio.run(waiters())
+    finally:
+        release.set()
+        task.kill(terminate_thread=True)
+    # A pool thread blocked on the result holds interpreter exit until the task ends.
+    assert not parked
+    assert alive
+    assert result == "done"
+
+
+def test_async_result_keeps_the_blocking_form_edges(caplog):
+    task = DeferredTask(thread_name=f"result-{uuid.uuid4().hex}")
+
+    async def work(delay, error=None):
+        await asyncio.sleep(delay)
+        if error:
+            raise error
+        return "done"
+
+    async def waiters():
+        task.start_task(work, 0)
+        task.result_sync(timeout=2)
+        finished = await task.result(timeout=0)
+        task.start_task(work, 0.05, ValueError("late"))
+        with pytest.raises(TimeoutError):
+            await task.result(timeout=0.01)
+        with pytest.raises(ValueError):
+            await task.result(timeout=2)
+        # Starting again drops the failed future, and with it the abandoned wait.
+        task.start_task(work, 0)
+        return finished, await task.result(timeout=2)
+
+    try:
+        with caplog.at_level("ERROR", logger="asyncio"):
+            finished = asyncio.run(waiters())
+            gc.collect()
+    finally:
+        task.kill(terminate_thread=True)
+    # A finished task has no timeout to miss.
+    assert finished == ("done", "done")
+    # A failure that lands after a waiter left is not reported as unretrieved.
+    assert "never retrieved" not in caplog.text
