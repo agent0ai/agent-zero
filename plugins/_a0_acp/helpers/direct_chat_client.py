@@ -33,7 +33,7 @@ class AcpError(Exception):
     def __init__(self, error):
         detail = error.get("data")
         super().__init__(" ".join(filter(None, [error.get("message") or "ACP error", detail if isinstance(detail, str) else json.dumps(detail) if detail else ""])))
-        self.code = error.get("code")
+        self.code, self.data = error.get("code"), detail if isinstance(detail, dict) else {}
 
 
 class Client:
@@ -207,12 +207,25 @@ def main(request):
                 emit(done=stop.get("stopReason") or "end_turn")
         except (AcpError, OSError) as error:
             log.seek(0)
-            detail = "\n".join([str(error), *log.read().splitlines()[-20:]])
-            emit(error="signin" if getattr(error, "code", None) == _AUTH_REQUIRED else "failed", detail=detail)
+            kind, about = _failure(error)
+            emit(error=kind, detail=about if kind in ("billing", "limit") else "\n".join([str(error), *log.read().splitlines()[-20:]]))
         except KeyboardInterrupt:
             if session:
                 client.send(method="session/cancel", params={"sessionId": session})
             raise
+
+
+def _failure(error):
+    """What an agent's error is about, with a detail for it: its sign-in, an account out of credit, a plan limit (when it resets), or unknown."""
+    if getattr(error, "code", None) == _AUTH_REQUIRED:
+        return "signin", ""
+    data = getattr(error, "data", None) or {}
+    said = str(data.get("errorKind") or "")  # as Claude Code names its failures
+    if said == "billing_error" or "credit balance" in str(error).lower():
+        return "billing", ""
+    if said == "rate_limit":
+        return "limit", str((data.get("rateLimit") or {}).get("resetsAt") or "")
+    return "failed", ""
 
 
 def _prompt(request, accepts, earlier=""):

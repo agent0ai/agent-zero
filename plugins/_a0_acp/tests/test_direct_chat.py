@@ -57,6 +57,10 @@ for line in sys.stdin:
     elif method == "session/set_config_option":
         state[params["configId"]] = params["value"]
         send(id=msg["id"], result=options())
+    elif method == "session/prompt" and os.environ.get("FAKE_FAILURE"):
+        update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Credit balance is too low"})
+        data = {"errorKind": os.environ["FAKE_FAILURE"], "rateLimit": {"resetsAt": 4000000000}}
+        send(id=msg["id"], error={"code": -32603, "message": "Internal error", "data": data})
     elif method == "session/prompt":
         blocks = [block["type"] for block in params["prompt"]]
         update(sessionUpdate="session_info_update", title="Run the test suite")
@@ -425,3 +429,15 @@ def test_what_an_agent_missed_goes_in_front_of_the_message():
     text = client._prompt({"message": "third"}, {}, "User: second")[0]["text"]
     assert text.startswith("<earlier_in_this_chat>") and "User: second" in text and text.endswith("</earlier_in_this_chat>\n\nthird")
     assert client._prompt({"message": "third"}, {})[0]["text"] == "third"
+
+
+def test_an_empty_balance_and_a_plan_limit_say_what_to_do(chat_with):
+    chat_with.table["fake"] = ("Fake", chat_with.table["fake"][1], {"FAKE_FAILURE": "billing_error"}, [])
+    turn, answer = chat_with()
+    assert turn.error == ("billing", "") and answer.startswith("Fake has no credit left.")
+    assert "sign Fake in with your subscription" in answer and "Internal error" not in answer
+
+    chat_with.table["fake"] = ("Fake", chat_with.table["fake"][1], {"FAKE_FAILURE": "rate_limit"}, [])
+    turn, answer = chat_with()
+    assert turn.error == ("limit", "4000000000") and answer.startswith("Fake reached its plan limit.") and "It resets in about" in answer
+    assert chat.explain("Fake", True, "limit")[2] == "The plan Fake is signed in with on your connected computer has no usage left for now. Wait for it, or choose another model or agent."

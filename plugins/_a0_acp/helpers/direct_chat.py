@@ -251,6 +251,17 @@ def explain(title: str, host: bool, kind: str, detail: str = "", bridged: bool =
             f"or sign in to {title} in a terminal inside the container."
         )
         return "Sign-in needed", f"{title} needs a sign-in", f"{title} is not signed in {where}. {fix}"
+    if kind == "billing":
+        return "No credit", f"{title} has no credit left", (
+            f"{title} is signed in {where} with an account that is billed per use, and its balance is used up. "
+            f"Add credit to that account, or open a terminal there and sign {title} in with your subscription instead."
+        )
+    if kind == "limit":
+        left = (float(detail) - time.time()) / 60 if detail.replace(".", "", 1).isdigit() else 0
+        resets = f" It resets in about {round(left / 60)} hours." if left >= 90 else f" It resets in about {max(round(left), 1)} minutes." if left > 0 else ""
+        return "Limit reached", f"{title} reached its plan limit", (
+            f"The plan {title} is signed in with {where} has no usage left for now.{resets} Wait for it, or choose another model or agent."
+        )
     if kind == "folder":
         return "Folder not found", "Folder not found", f"{detail} does not exist {where}."
     return "Not available", f"{title} could not start", detail or "It stopped without saying why."
@@ -561,7 +572,7 @@ class Turn:
         if self.done is not None and not self.error and self.said:
             return self.said[-1]
         kind, detail = self.error or ("", "")
-        if kind in ("missing", "signin", "folder"):
+        if kind in ("missing", "signin", "billing", "limit", "folder"):
             _, heading, text = explain(self.title, self.host, kind, detail, self.bridged)
             text += " Then send your message again."
         elif self.done is not None:
