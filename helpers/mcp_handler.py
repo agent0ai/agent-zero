@@ -37,7 +37,7 @@ from mcp.client.stdio import stdio_client
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.message import SessionMessage
-from mcp.types import CallToolResult, ListToolsResult
+from mcp.types import CallToolResult, ListToolsResult, PaginatedRequestParams
 from anyio.streams.memory import (
     MemoryObjectReceiveStream,
     MemoryObjectSendStream,
@@ -1572,15 +1572,26 @@ class MCPClientBase(ABC):
             )
 
         async def list_tools_op(current_session: ClientSession):
-            response: ListToolsResult = await current_session.list_tools()
-            tools = [
-                {
-                    "name": tool.name,
-                    "description": tool.description,
-                    "input_schema": tool.inputSchema,
-                }
-                for tool in response.tools
-            ]
+            tools = []
+            cursor = None
+            seen_cursors: set[str] = set()
+            # Stop on a repeated cursor so a buggy server cannot loop forever.
+            while True:
+                response: ListToolsResult = await current_session.list_tools(
+                    params=PaginatedRequestParams(cursor=cursor) if cursor else None
+                )
+                tools.extend(
+                    {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "input_schema": tool.inputSchema,
+                    }
+                    for tool in response.tools
+                )
+                cursor = response.nextCursor
+                if not cursor or cursor in seen_cursors:
+                    break
+                seen_cursors.add(cursor)
             return tools, initialized.get("instructions", "")
 
         try:

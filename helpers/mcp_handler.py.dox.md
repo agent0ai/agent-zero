@@ -113,6 +113,8 @@
   server descriptions) goes through `neutralize_prompt_template_syntax` first.
   Without it, a hostile tool description could read repository-relative files
   such as `usr/.env` into the system prompt or capture a later placeholder.
+- `update_tools` follows `nextCursor` through every `tools/list` page and stops
+  when the cursor is absent or repeats one already sent.
 - Server instructions (the MCP `initialize` result's optional `instructions`)
   are captured only on the `update_tools` (re)connect path through
   `_execute_with_session(..., on_initialized=...)` and normalized. The

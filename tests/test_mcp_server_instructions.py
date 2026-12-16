@@ -77,9 +77,9 @@ def _session_class(initialize_results: list):
         async def initialize(self):
             return initialize_results.pop(0)
 
-        async def list_tools(self):
+        async def list_tools(self, params=None):
             tool = SimpleNamespace(name="read", description="Read", inputSchema={"type": "object"})
-            return SimpleNamespace(tools=[tool])
+            return SimpleNamespace(tools=[tool], nextCursor=None)
 
     return _Session
 
@@ -308,6 +308,24 @@ def test_update_tools_captures_initialize_instructions(quiet_handler, monkeypatc
     assert client.error == ""
 
 
+def test_update_tools_reads_every_page(quiet_handler, monkeypatch) -> None:
+    pages = {None: (["read", "write"], "page-2"), "page-2": (["search"], "page-2")}
+
+    class _PagedSession(_session_class([SimpleNamespace(instructions="")])):
+        async def list_tools(self, params=None):
+            names, next_cursor = pages[params.cursor if params else None]
+            tools = [SimpleNamespace(name=n, description=n, inputSchema={}) for n in names]
+            return SimpleNamespace(tools=tools, nextCursor=next_cursor)
+
+    monkeypatch.setattr(mcp_handler, "ClientSession", _PagedSession)
+    client = _Client(SimpleNamespace(name="docs", init_timeout=0))
+
+    # The second page repeats its cursor; listing still ends.
+    asyncio.run(client.update_tools())
+    assert [tool["name"] for tool in client.get_tools()] == ["read", "write", "search"]
+    assert client.error == ""
+
+
 def test_a_listing_that_finishes_after_the_timeout_publishes_nothing(
     quiet_handler, monkeypatch
 ) -> None:
@@ -328,11 +346,11 @@ def test_a_listing_that_finishes_after_the_timeout_publishes_nothing(
         async def initialize(self):
             return SimpleNamespace(instructions="Late instructions.")
 
-        async def list_tools(self):
+        async def list_tools(self, params=None):
             while not release.is_set():
                 await asyncio.sleep(0.01)
             tool = SimpleNamespace(name="read", description="Read", inputSchema={})
-            return SimpleNamespace(tools=[tool])
+            return SimpleNamespace(tools=[tool], nextCursor=None)
 
     monkeypatch.setattr(mcp_handler, "ClientSession", _SlowSession)
     client = _Client(SimpleNamespace(name="docs", init_timeout=0))
