@@ -8,6 +8,7 @@ from agent import Agent, AgentContext, LoopData
 from helpers import errors, history, persist_chat, plugins
 from helpers.defer import DeferredTask, THREAD_BACKGROUND
 from helpers.localization import Localization
+from helpers.log import LogItem
 
 from .memory import Memory
 
@@ -73,26 +74,27 @@ def memorize(agent: Agent, final: bool):
             return
     lock = agent.get_data(DATA_NAME_LOCK) or asyncio.Lock()
     agent.set_data(DATA_NAME_LOCK, lock)
+    # Logged now, so the block sits where recording began and never takes over the progress after the response.
+    log_item = agent.context.log.log(type="util", heading="Memorizing episode...")
     task = DeferredTask(thread_name=THREAD_BACKGROUND)
-    task.start_task(_memorize, agent, lock)
+    task.start_task(_memorize, agent, lock, log_item)
     agent.set_data(DATA_NAME_TASK, task)
 
 
-async def _memorize(agent: Agent, lock: asyncio.Lock):
+async def _memorize(agent: Agent, lock: asyncio.Lock, log_item: LogItem):
     try:
         async with lock:  # a chat's recordings run one after another, without parking a thread to wait
-            if await record(agent):
-                await fold(agent)
+            if await record(agent, log_item) and (summary := await fold(agent)):
+                log_item.update(heading=f"Episode memorized, {FOLD_SIZE} old episodes folded into one", folded=summary)
     except Exception as e:
-        agent.context.log.log(
-            type="warning", heading="Memorize episode extension error", content=errors.format_error(e)
-        )
+        log_item.update(type="warning", heading="Memorize episode extension error", content=errors.format_error(e))
 
 
-async def record(agent: Agent):
+async def record(agent: Agent, log_item: LogItem):
     marker = agent.get_data(DATA_NAME_SEQ)
     messages = [] if marker is None else agent.history.messages_since(marker)
     if not messages:
+        log_item.update(heading="No new messages for an episode")
         return False
     end = now()
     text = history.output_text([out for message in messages for out in message.output()], "assistant", "user")
@@ -103,6 +105,7 @@ async def record(agent: Agent):
     )
     text = str(text or "").strip()
     if not text:
+        log_item.update(heading="No episode written, the stretch joins the next one")
         return False
 
     # Asking about the past is not an event: the earlier work has its own entry, and a record
@@ -122,16 +125,16 @@ async def record(agent: Agent):
     agent.set_data(DATA_NAME_SEQ, messages[-1].sequence)
     agent.set_data(DATA_NAME_START, end)
     if stored:
-        agent.context.log.log(type="util", heading="Episode memorized", content=text)
+        log_item.update(heading="Episode memorized", content=text)
     else:
-        agent.context.log.log(type="util", heading="No episode: the turn only looked back at earlier work")
+        log_item.update(heading="No episode: the turn only looked back at earlier work")
     if AgentContext.get(agent.context.id) is agent.context:
         persist_chat.save_tmp_chat(agent.context)
     return stored
 
 
-async def fold(agent: Agent):
-    """Replace five old records of the lowest level that has them with one summary."""
+async def fold(agent: Agent) -> str | None:
+    """Replace five old records of the lowest level that has them with one summary, and return it."""
     db = await Memory.get(agent)
     if db.memory_subdir in _folding:
         return
@@ -173,6 +176,6 @@ async def fold(agent: Agent):
         if [doc.page_content for doc in db.db.get_by_ids(ids)] != [doc.page_content for doc in group]:
             return
         await db.insert_documents([fold_doc], delete_ids=ids)
-        agent.context.log.log(type="util", heading=f"{FOLD_SIZE} old episodes folded into one", content=summary)
+        return summary
     finally:
         _folding.discard(db.memory_subdir)

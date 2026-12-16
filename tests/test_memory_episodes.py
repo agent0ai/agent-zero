@@ -45,15 +45,19 @@ class FakeAgent:
         self.number = number
         self.data = {}
         self.history = History(agent=self)
-        self.warnings = []
+        self.logs = []
         self.context = SimpleNamespace(id="chat-1", log=SimpleNamespace(log=self._log))
         self.summaries = []
         self.release = None
         self.summarizing = threading.Event()
 
     def _log(self, **entry):
-        if entry["type"] == "warning":
-            self.warnings.append(entry)
+        self.logs.append(entry)
+        return SimpleNamespace(update=entry.update)
+
+    @property
+    def warnings(self):
+        return [entry for entry in self.logs if entry["type"] == "warning"]
 
     def get_data(self, key):
         return self.data.get(key)
@@ -145,6 +149,8 @@ def test_a_running_recording_makes_the_interval_check_skip_and_the_response_wait
         agent.say(False)
     running = agent.step()
     assert agent.summarizing.wait(5)
+    # the block is logged when recording starts, not when it ends between later steps
+    assert [entry["heading"] for entry in agent.logs] == ["Memorizing episode..."]
     for _ in range(8):
         agent.say(True)
         agent.say(False)
@@ -395,7 +401,7 @@ def test_one_recording_triggers_at_most_one_fold(timeline):
     agent.step(final=True).result_sync(5)
 
     assert [level for level, _ in timeline.areas()] == [0] * 6 + [1]
-    assert agent.warnings == []
+    assert [entry["heading"] for entry in agent.logs] == ["Episode memorized, 5 old episodes folded into one"]
 
 
 def test_a_crash_before_the_transaction_leaves_all_five_in_place(timeline):
