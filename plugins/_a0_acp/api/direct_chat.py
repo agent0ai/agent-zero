@@ -20,10 +20,7 @@ class DirectChat(ApiHandler):
             agent, cwd = str(input.get("agent") or ""), str(input.get("cwd") or "").strip()[:1024]
             if agent and agent not in chat.agents():
                 return Response(status=400, response=f"Unknown coding agent: {agent}")
-            # A session and its name belong to one agent in one folder; another agent starts with the model and effort last used with it.
-            same = agent == chosen.get("agent") and cwd == chosen.get("cwd", "")
-            kept = chosen if same else chat.remembered(agent) if agent != chosen.get("agent") else {key: chosen[key] for key in ("config", "options") if key in chosen}
-            context.set_data(chat.CONTEXT_KEY, {**kept, **chat.naming(context, chosen, agent), "agent": agent, "cwd": cwd})
+            chat.hand(context, agent, cwd)
         elif action == "config" and chosen:
             config = {**(chosen.get("config") or {}), str(input.get("id") or ""): input.get("value")}
             context.set_data(chat.CONTEXT_KEY, {**chosen, "config": config})

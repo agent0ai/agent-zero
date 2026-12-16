@@ -29,6 +29,7 @@ TURN_SHELL, OPTIONS_SHELL, READY_SHELL = 970, 971, 972
 _CLIENT = Path(__file__).with_name("direct_chat_client.py")
 _LAST = Path(files.get_abs_path("usr/plugins", PLUGIN, "direct_chat.json"))  # who answered last, and each agent's model, effort and choices
 _NAME_LENGTH = 60
+_EARLIER = 40_000  # characters of earlier chat handed to an agent that joins or returns
 _MANUAL = "chat_naming_manual"  # the built-in chat naming's mark on a name it must leave alone
 _TABLE = files.get_abs_path("plugins/_a0_acp/skills/acp-agents/scripts/acp_agent.py")
 _ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TERM", "TMPDIR")
@@ -110,6 +111,25 @@ def note(context) -> None:
     mine = {agent: {"config": chosen.get("config") or {}, "options": chosen.get("options") or []}} if agent else {}
     _LAST.parent.mkdir(parents=True, exist_ok=True)
     _LAST.write_text(json.dumps({"agent": agent, "agents": {**last.get("agents", {}), **mine}}))
+
+
+def hand(context, agent: str, cwd: str) -> None:
+    """Give the chat to ``agent``, or back to Agent Zero with an empty one.
+
+    Each agent keeps its own session in the chat, so one that returns continues where it left and is told what it missed.
+    Another agent starts with the model and effort last used with it.
+    """
+    held, chosen = context.get_data(CONTEXT_KEY), state(context)
+    sessions = dict(held.get("sessions") or {}) if isinstance(held, dict) else {}
+    if chosen.get("session"):
+        sessions[chosen["agent"]] = {key: chosen[key] for key in ("session", "cwd", "seen") if key in chosen}
+    if agent == chosen.get("agent"):
+        # A session belongs to one agent in one folder.
+        kept = chosen if cwd == chosen.get("cwd", "") else {key: chosen[key] for key in ("config", "options") if key in chosen}
+    else:
+        back = sessions.get(agent) or {}
+        kept = {**remembered(agent), **({key: back[key] for key in ("session", "seen") if key in back} if back.get("cwd", "") == cwd else {})}
+    context.set_data(CONTEXT_KEY, {**kept, **naming(context, chosen, agent), "agent": agent, "cwd": cwd, "sessions": sessions})
 
 
 def adopt(context) -> None:
@@ -257,20 +277,40 @@ async def _turn(agent: Agent) -> str:
     try:
         content = getattr(agent.last_user_message, "content", None)
         content = content if isinstance(content, dict) else {"user_message": content}
+        message = str(content.get("user_message") or "Continue.")
         request = {
             **_launch(context, chosen, host),
-            "message": str(content.get("user_message") or "Continue."),
+            "message": message,
             "files": await _attachments(agent, content.get("attachments") or [], host),
+            "earlier": {"missed": _earlier(context, message, chosen.get("seen") or 0), "all": _earlier(context, message, 0)},
         }
-        _name(agent, request["message"])
+        _name(agent, message)
         text = turn.finish(await _exchange(agent, _client(request), turn.show))
         if turn.said:
             agent.hist_add_ai_response("\n\n".join(turn.said))
         return text
     finally:
         # Kept even when the turn was stopped, so the next message continues the session.
-        _remember(context, chosen, turn.session, turn.options, turn.error, turn.via, turn.usage)
+        _remember(context, chosen, turn.session, turn.options, turn.error, turn.via, turn.usage, seen=time.time())
         _name(agent, turn.name, again=True)
+
+
+def _earlier(context, message: str, since: float) -> str:
+    """The chat as a transcript of what was said after ``since``, for an agent that was not answering then.
+
+    Only messages and replies, by whoever gave them; the message being answered and Agent Zero's greeting are left out.
+    """
+    items = [item for item in context.log.logs if item.type in ("user", "response") and str(item.content or "").strip()]
+    if items and items[-1].type == "user" and str(items[-1].content).strip() == message.strip():
+        items.pop()
+    first = next((index for index, item in enumerate(items) if item.type == "user"), len(items))
+    said = []
+    for item in items[first:]:
+        if item.timestamp > since:
+            who = "User" if item.type == "user" else str(item.heading or "").removeprefix("icon://chat ").partition(":")[0].strip() or "Agent Zero"
+            said.append(f"{'Agent Zero' if who == 'A0' else who}: {str(item.content).strip()}")
+    text = "\n\n".join(said)
+    return text if len(text) <= _EARLIER else "(older messages left out)\n\n" + text[-_EARLIER:]
 
 
 def _take_naming(context) -> None:
@@ -339,7 +379,7 @@ def _gateway(context, name: str) -> dict | None:
         return None
 
 
-def _remember(context, chosen: dict, session, found, problem=None, via=None, usage=None) -> None:
+def _remember(context, chosen: dict, session, found, problem=None, via=None, usage=None, seen=None) -> None:
     current = state(context)
     if (current.get("agent"), current.get("cwd")) != (chosen.get("agent"), chosen.get("cwd")):
         return
@@ -354,6 +394,7 @@ def _remember(context, chosen: dict, session, found, problem=None, via=None, usa
         "options": found or current.get("options") or [], "problem": list(problem) if problem else None,
         "via": via if found or via else current.get("via"),
         "usage": {**(current.get("usage") or {}), **(usage or {})},
+        **({"seen": seen} if seen else {}),  # when the agent last finished a turn here: what came later, it has not seen
     })
 
 

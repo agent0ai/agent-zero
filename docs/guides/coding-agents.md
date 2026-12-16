@@ -109,7 +109,9 @@ From then on that chat is answered by the agent you picked:
 - **Model** and **Effort** pickers appear next to the agent when it offers
   them, and a usage pill shows what is left of your plan limit when that is
   known. Agent Zero's own preset, effort and profile selectors are hidden.
-- Choose **Agent Zero** in the picker to hand the chat back.
+- Choose **Agent Zero** in the picker to hand the chat back. You can switch
+  as often as you like: whoever takes over is told what was said meanwhile,
+  and an agent that returns continues its own session.
 - A new chat starts with your last choice. The settings can set Agent Zero or
   one agent for new chats instead.
 - The agent names the chat: first your opening words, then its own title.

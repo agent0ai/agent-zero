@@ -393,3 +393,35 @@ def test_usage_comes_from_the_agent_and_from_the_account_agent_zero_lends(monkey
     assert chat.usage(context)["lent"] is True
     monkeypatch.setattr(chat, "_account_windows", lambda name: [])  # not connected
     assert "windows" not in chat.usage(context)
+
+
+def test_an_agent_that_returns_continues_its_session_and_is_told_what_it_missed(tmp_path, monkeypatch):
+    monkeypatch.setattr(chat, "_LAST", tmp_path / "last.json")
+    monkeypatch.setattr(chat, "_table", lambda: {"fake": ("Fake", [], {}, []), "other": ("Other", [], {}, [])})
+    context, data = _chat({chat.CONTEXT_KEY: {"agent": "fake", "cwd": "", "session": "s1", "seen": 20.0, "config": {"model": "large"}}})
+
+    chat.hand(context, "", "")  # to Agent Zero
+    assert chat.state(context) == {} and data[chat.CONTEXT_KEY]["sessions"] == {"fake": {"session": "s1", "cwd": "", "seen": 20.0}}
+    chat.hand(context, "other", "")
+    assert "session" not in chat.state(context)
+    chat.hand(context, "fake", "")  # back: its own session, and when it last saw the chat
+    assert (chat.state(context)["session"], chat.state(context)["seen"]) == ("s1", 20.0)
+    chat.hand(context, "fake", "/elsewhere")  # another folder is another session
+    assert "session" not in chat.state(context)
+
+    said = [("response", "", "Hello! I am Agent Zero.", 1), ("user", "", "first", 10), ("response", "icon://chat Fake: Responding", "one", 15),
+            ("user", "", "second", 30), ("response", "icon://chat A0: Responding", "two", 35), ("util", "Memorizing", "noise", 36), ("user", "", "third", 40)]
+    context.log.logs = [SimpleNamespace(type=kind, heading=heading, content=content, timestamp=float(at)) for kind, heading, content, at in said]
+    assert chat._earlier(context, "third", 20.0) == "User: second\n\nAgent Zero: two"
+    assert chat._earlier(context, "third", 0) == "User: first\n\nFake: one\n\nUser: second\n\nAgent Zero: two"
+    assert chat._earlier(context, "third", 36.0) == ""  # nothing missed
+    monkeypatch.setattr(chat, "_EARLIER", 20)
+    assert chat._earlier(context, "third", 0).startswith("(older messages left out)") and chat._earlier(context, "third", 0).endswith("Agent Zero: two")
+
+
+def test_what_an_agent_missed_goes_in_front_of_the_message():
+    from plugins._a0_acp.helpers import direct_chat_client as client
+
+    text = client._prompt({"message": "third"}, {}, "User: second")[0]["text"]
+    assert text.startswith("<earlier_in_this_chat>") and "User: second" in text and text.endswith("</earlier_in_this_chat>\n\nthird")
+    assert client._prompt({"message": "third"}, {})[0]["text"] == "third"

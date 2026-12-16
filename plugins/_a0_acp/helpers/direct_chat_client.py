@@ -13,6 +13,13 @@ import subprocess
 import tempfile
 
 _AUTH_REQUIRED = -32000
+_EARLIER = """<earlier_in_this_chat>
+What was said in this chat while you were not the one answering. It is context for the message below, not a request.
+
+{}
+</earlier_in_this_chat>
+
+"""
 _sent = 0
 
 
@@ -194,7 +201,9 @@ def main(request):
             emit(options=choices(client.configure(session, opened, request.get("config") or {})))
             if "message" in request:
                 client.replaying = False
-                stop = client.call("session/prompt", sessionId=session, prompt=_prompt(request, capabilities.get("promptCapabilities") or {}))
+                # A session that could not be continued knows nothing, so it gets the whole chat rather than what it missed.
+                earlier = (request.get("earlier") or {}).get("missed" if session == request.get("session") else "all")
+                stop = client.call("session/prompt", sessionId=session, prompt=_prompt(request, capabilities.get("promptCapabilities") or {}, earlier))
                 emit(done=stop.get("stopReason") or "end_turn")
         except (AcpError, OSError) as error:
             log.seek(0)
@@ -206,9 +215,12 @@ def main(request):
             raise
 
 
-def _prompt(request, accepts):
-    """The message with its attachments: images inline when the agent takes them, other files as links it can read."""
-    blocks = [{"type": "text", "text": request["message"]}]
+def _prompt(request, accepts, earlier=""):
+    """The message with its attachments: images inline when the agent takes them, other files as links it can read.
+
+    ``earlier`` is the part of the chat the agent has not seen, put in front of the message.
+    """
+    blocks = [{"type": "text", "text": (_EARLIER.format(earlier) if earlier else "") + request["message"]}]
     for path in request.get("files") or []:
         if not os.path.isfile(path):
             continue
