@@ -384,7 +384,12 @@ def test_usage_comes_from_the_agent_and_from_the_account_agent_zero_lends(monkey
 
     chat._remember(context, data[chat.CONTEXT_KEY], "s1", [], usage={"limit": {"kind": "five_hour"}})
     chat._remember(context, data[chat.CONTEXT_KEY], "s1", [])
-    assert chat.usage(context) == {"limit": {"kind": "five_hour"}}
+    assert chat.usage(context) == {"limit": {"kind": "five_hour"}}  # no account of this agent can be connected
 
+    # an agent with an account under OAuth Connections shows its windows wherever it runs
+    monkeypatch.setattr(chat, "BRIDGED", {"fake": "fake_oauth"})
+    assert chat.usage(context)["windows"][0]["title"] == "Fake 5h" and chat.usage(context)["lent"] is False
     data[chat.CONTEXT_KEY]["via"] = "gateway"
-    assert chat.usage(context)["windows"][0]["title"] == "Fake 5h"
+    assert chat.usage(context)["lent"] is True
+    monkeypatch.setattr(chat, "_account_windows", lambda name: [])  # not connected
+    assert "windows" not in chat.usage(context)

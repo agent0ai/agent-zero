@@ -129,16 +129,19 @@ def adopt(context) -> None:
 
 
 def usage(context) -> dict:
-    """The plan limit the chat's agent last reported, with the plan windows of the account Agent Zero lends it."""
+    """The plan limit the chat's agent last reported, with the plan windows of its account connected under OAuth Connections.
+
+    Those windows show whenever that account is connected. ``lent`` says the agent really runs on it; otherwise it may be signed in to another account where it runs.
+    """
     chosen = state(context)
     found = dict(chosen.get("usage") or {})
-    if chosen.get("via") == "gateway":
-        found["windows"] = _account_windows(chosen["agent"])
+    if chosen.get("agent") in BRIDGED and (windows := _account_windows(chosen["agent"])):
+        found.update(windows=windows, lent=chosen.get("via") == "gateway")
     return found
 
 
 def _account_windows(name: str) -> list[dict]:
-    """The plan windows of the account connected under OAuth Connections that a bridged agent runs on."""
+    """The plan windows of a bridged agent's account connected under OAuth Connections; none while it is not connected."""
     try:
         from plugins._oauth.helpers.providers import provider_registry
         from plugins._oauth.helpers.route_bootstrap import is_installed

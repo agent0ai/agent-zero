@@ -26,7 +26,7 @@ const model = {
   options: [],
   config: {},
   problem: null, // why the agent cannot start here: { label, heading, text }
-  usage: {}, // the plan limits known for the agent: { limit, windows }
+  usage: {}, // the plan limits known for the agent: { limit, windows, lent }
   host: false,
   ready: null, // ids of the agents installed where they would run, once known; kept between chats
   loading: false, // asking the agent for its models
@@ -99,10 +99,12 @@ const model = {
 
   // Usage as lines of { name, left, level, note }: what is left of each plan limit that is known.
   get usageLines() {
-    const { windows = [], limit } = this.usage || {};
+    const { windows = [], limit, lent } = this.usage || {};
+    // an agent signed in where it runs may use another account than the one connected in Agent Zero
+    const whose = lent ? "" : "account connected in Agent Zero";
     const lines = windows
       .filter((window) => Number.isFinite(Number(window.remaining_percent)))
-      .map((window) => ({ name: window.title, left: Number(window.remaining_percent), note: resets(window.reset_at) }));
+      .map((window) => ({ name: window.title, left: Number(window.remaining_percent), note: [resets(window.reset_at), whose].filter(Boolean).join(" · ") }));
     if (limit?.status === "rejected") lines.push({ name: limits[limit.kind] || "Plan limit", left: 0, note: resets(limit.resets) });
     else if (Number.isFinite(limit?.used)) {
       // a share of the limit, as a fraction or in percent
