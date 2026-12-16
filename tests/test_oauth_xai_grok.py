@@ -1,153 +1,236 @@
 from __future__ import annotations
 
+import base64
 import json
 import sys
-import types
 import time
-from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-@dataclass(frozen=True)
-class PkcePair:
-    verifier: str
-    challenge: str
-
-
 from plugins._oauth.helpers.providers.base import ProviderError, XAI_GROK_PROVIDER_ID
 from plugins._oauth.helpers.providers import xai_grok as xai
-from plugins._oauth.helpers.state import pop_attempt, put_attempt
+from plugins._oauth.helpers.state import get_device_attempt, pop_device_attempt, put_device_attempt
+
+
+TOKEN_ENDPOINT = "https://auth.x.ai/oauth2/token"
 
 
 def _discovery() -> dict[str, str]:
     return {
-        "authorization_endpoint": "https://auth.x.ai/oauth/authorize",
-        "token_endpoint": "https://auth.x.ai/oauth/token",
+        "device_authorization_endpoint": "https://auth.x.ai/oauth2/device/code",
+        "token_endpoint": TOKEN_ENDPOINT,
     }
 
 
-def test_start_login_builds_xai_pkce_authorize_url_without_network(monkeypatch):
+class FakeResponse:
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+        self.ok = 200 <= status_code < 300
+
+    def json(self):
+        return self._payload
+
+
+def _fake_requests(monkeypatch, response, calls=None):
+    class FakeRequests:
+        @staticmethod
+        def post(url, headers, data, timeout):
+            if calls is not None:
+                calls.append((url, data))
+            return response
+
+    monkeypatch.setitem(sys.modules, "requests", FakeRequests)
+
+
+def _id_token(claims: dict) -> str:
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode("utf-8")).decode("ascii").rstrip("=")
+    return f"header.{body}.signature"
+
+
+def _device_attempt(attempt_id: str, token_endpoint: str = TOKEN_ENDPOINT):
+    return put_device_attempt(
+        attempt_id,
+        "device-code-1",
+        "BERT-XS3Z",
+        5,
+        time.time() + 600,
+        provider_id=XAI_GROK_PROVIDER_ID,
+        extra={"token_endpoint": token_endpoint},
+    )
+
+
+def test_start_login_requests_device_code_without_network(monkeypatch):
     provider = xai.XaiGrokOAuthProvider()
-    fake_codex = types.ModuleType("plugins._oauth.helpers.codex")
-    fake_codex.PkcePair = PkcePair
-    fake_codex.generate_pkce = lambda: PkcePair("verifier", "challenge")
-    fake_codex.generate_state = lambda: "state-1"
-    monkeypatch.setitem(sys.modules, "plugins._oauth.helpers.codex", fake_codex)
+    calls = []
     monkeypatch.setattr(provider, "discovery", _discovery)
+    _fake_requests(
+        monkeypatch,
+        FakeResponse(
+            {
+                "device_code": "device-code-1",
+                "user_code": "BERT-XS3Z",
+                "verification_uri": "https://accounts.x.ai/oauth2/device",
+                "verification_uri_complete": "https://accounts.x.ai/oauth2/device?user_code=BERT-XS3Z",
+                "expires_in": 1800,
+                "interval": 5,
+            }
+        ),
+        calls,
+    )
 
     result = provider.start_login({})
 
     try:
         assert result.ok is True
         assert result.provider_id == XAI_GROK_PROVIDER_ID
-        assert result.flow == "browser_pkce"
-        assert result.redirect_uri == "http://127.0.0.1:56121/callback"
-
-        parsed = urlparse(result.auth_url)
-        query = parse_qs(parsed.query)
-        assert result.auth_url.startswith("https://auth.x.ai/oauth/authorize?")
-        assert query["response_type"] == ["code"]
-        assert query["client_id"] == [xai.XAI_CLIENT_ID]
-        assert query["scope"] == [xai.XAI_SCOPE]
-        assert query["code_challenge"] == ["challenge"]
-        assert query["code_challenge_method"] == ["S256"]
-        assert query["state"] == ["state-1"]
-        assert query["plan"] == ["generic"]
-        assert query["referrer"] == ["agent-zero"]
-        assert query["redirect_uri"] == ["http://127.0.0.1:56121/callback"]
-        assert query["nonce"]
+        assert result.flow == "device_code"
+        assert result.user_code == "BERT-XS3Z"
+        assert result.verification_url == "https://accounts.x.ai/oauth2/device?user_code=BERT-XS3Z"
+        assert result.interval == 5
+        assert calls == [
+            (
+                "https://auth.x.ai/oauth2/device/code",
+                {"client_id": xai.XAI_CLIENT_ID, "scope": xai.XAI_SCOPE, "referrer": "agent-zero"},
+            )
+        ]
+        attempt = get_device_attempt(result.attempt_id)
+        assert attempt.device_auth_id == "device-code-1"
+        assert attempt.extra == {"token_endpoint": TOKEN_ENDPOINT}
     finally:
-        pop_attempt("state-1")
+        pop_device_attempt(result.attempt_id)
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        (
-            "http://127.0.0.1:56121/callback?code=abc&state=state-1",
-            {"code": "abc", "state": "state-1", "error": None, "error_description": None},
-        ),
-        ("?code=abc&state=state-1", {"code": "abc", "state": "state-1", "error": None, "error_description": None}),
-        ("code=abc&state=state-1", {"code": "abc", "state": "state-1", "error": None, "error_description": None}),
-        ("abc", {"code": "abc", "state": None, "error": None, "error_description": None}),
-    ],
-)
-def test_parse_manual_callback_accepts_url_query_and_bare_code(raw, expected):
-    assert xai.parse_manual_callback(raw) == expected
-
-
-def test_manual_callback_rejects_state_mismatch(monkeypatch):
+def test_start_login_rejects_verification_url_outside_x_ai(monkeypatch):
     provider = xai.XaiGrokOAuthProvider()
-    put_attempt(
-        "state-good",
-        "verifier",
-        xai.XAI_REDIRECT_URI,
-        provider_id=XAI_GROK_PROVIDER_ID,
-        extra={"token_endpoint": "https://auth.x.ai/oauth/token"},
-    )
     monkeypatch.setattr(provider, "discovery", _discovery)
+    _fake_requests(
+        monkeypatch,
+        FakeResponse(
+            {
+                "device_code": "device-code-1",
+                "user_code": "BERT-XS3Z",
+                "verification_uri": "https://evil.example/device",
+            }
+        ),
+    )
+
+    result = provider.start_login({})
+
+    assert result.ok is False
+    assert result.verification_url == ""
+    assert "invalid OAuth endpoint" in result.error
+
+
+@pytest.mark.parametrize(("error", "interval"), [("authorization_pending", 5), ("slow_down", 10)])
+def test_poll_login_waits_and_honors_slow_down(monkeypatch, error, interval):
+    provider = xai.XaiGrokOAuthProvider()
+    _device_attempt("attempt-wait")
+    _fake_requests(monkeypatch, FakeResponse({"error": error}, status_code=400))
 
     try:
-        result = provider.manual_callback({"callback": "code=abc&state=state-bad"})
+        result = provider.poll_login({"attempt_id": "attempt-wait"})
 
-        assert result.ok is False
-        assert "state mismatch" in result.error.lower()
+        assert result.ok is True
+        assert result.completed is False
+        assert result.interval == interval
+        assert get_device_attempt("attempt-wait").interval == interval
     finally:
-        pop_attempt("state-good")
-        pop_attempt("state-bad")
+        pop_device_attempt("attempt-wait")
 
 
-def test_manual_callback_exchanges_code_and_stores_tokens(tmp_path, monkeypatch):
+def test_poll_login_stores_tokens_and_labels_account_by_email(tmp_path, monkeypatch):
     provider = xai.XaiGrokOAuthProvider()
     auth_path = tmp_path / "auth.json"
-    put_attempt(
-        "state-1",
-        "verifier-1",
-        xai.XAI_REDIRECT_URI,
-        provider_id=XAI_GROK_PROVIDER_ID,
-        extra={"token_endpoint": "https://auth.x.ai/oauth/token", "code_challenge": "challenge-1"},
-    )
     calls = []
-
+    _device_attempt("attempt-done")
     monkeypatch.setattr(provider, "auth_path", lambda: auth_path)
-    monkeypatch.setattr(provider, "discovery", _discovery)
-
-    def fake_exchange(token_endpoint, code, redirect_uri, code_verifier, code_challenge):
-        calls.append((token_endpoint, code, redirect_uri, code_verifier, code_challenge))
-        return {
-            "access_token": "access-token",
-            "refresh_token": "refresh-token",
-            "expires_in": 3600,
-            "id_token": "id-token",
-            "token_type": "Bearer",
-        }
-
-    monkeypatch.setattr(provider, "exchange_code", fake_exchange)
-
-    result = provider.manual_callback(
-        {"callback": "http://127.0.0.1:56121/callback?code=code-1&state=state-1"}
+    _fake_requests(
+        monkeypatch,
+        FakeResponse(
+            {
+                "access_token": "access-token",
+                "refresh_token": "refresh-token",
+                "expires_in": 3600,
+                "id_token": _id_token({"email": "user@example.com"}),
+                "token_type": "Bearer",
+            }
+        ),
+        calls,
     )
+
+    result = provider.poll_login({"attempt_id": "attempt-done"})
 
     assert result.ok is True
     assert result.completed is True
-    assert result.account_label == "xAI Grok"
+    assert result.account_label == "user@example.com"
     assert calls == [
         (
-            "https://auth.x.ai/oauth/token",
-            "code-1",
-            "http://127.0.0.1:56121/callback",
-            "verifier-1",
-            "challenge-1",
+            TOKEN_ENDPOINT,
+            {
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                "device_code": "device-code-1",
+                "client_id": xai.XAI_CLIENT_ID,
+            },
         )
     ]
     saved = json.loads(auth_path.read_text(encoding="utf-8"))
     assert saved["provider"] == XAI_GROK_PROVIDER_ID
     assert saved["access"] == "access-token"
     assert saved["refresh"] == "refresh-token"
+    assert saved["token_endpoint"] == TOKEN_ENDPOINT
+    assert saved["base_url"] == "https://api.x.ai/v1"
+    assert get_device_attempt("attempt-done") is None
+    assert provider.status()["account_label"] == "user@example.com"
+
+
+def test_poll_login_does_not_send_device_code_to_malicious_token_endpoint(monkeypatch):
+    provider = xai.XaiGrokOAuthProvider()
+    calls = []
+    _device_attempt("attempt-evil", "https://evil.example/oauth2/token")
+    _fake_requests(monkeypatch, FakeResponse({"access_token": "x", "refresh_token": "y"}), calls)
+
+    try:
+        result = provider.poll_login({"attempt_id": "attempt-evil"})
+
+        assert result.ok is False
+        assert "invalid OAuth endpoint" in result.error
+        assert calls == []
+    finally:
+        pop_device_attempt("attempt-evil")
+
+
+def test_poll_login_http_403_explains_tier_restriction(monkeypatch):
+    provider = xai.XaiGrokOAuthProvider()
+    _device_attempt("attempt-denied")
+    _fake_requests(monkeypatch, FakeResponse({}, status_code=403))
+
+    try:
+        result = provider.poll_login({"attempt_id": "attempt-denied"})
+
+        assert result.ok is False
+        assert "X Subscription tier" in result.error
+        assert "API-key `xai` provider" in result.error
+    finally:
+        pop_device_attempt("attempt-denied")
+
+
+def test_poll_login_reports_expired_attempt():
+    result = xai.XaiGrokOAuthProvider().poll_login({"attempt_id": "missing"})
+
+    assert result.ok is False
+    assert result.expired is True
+
+
+def test_callbacks_report_device_code_sign_in():
+    provider = xai.XaiGrokOAuthProvider()
+
+    assert provider.manual_callback({"callback": "code=abc"}).error == "Grok uses device-code sign-in."
+    assert provider.complete_callback({"code": "abc"}).error == "Grok uses device-code sign-in."
+    assert provider.metadata().supports_manual_callback is False
 
 
 def test_models_returns_curated_list_without_network(monkeypatch):
@@ -156,43 +239,9 @@ def test_models_returns_curated_list_without_network(monkeypatch):
 
     models = provider.models()
 
-    assert models[:4] == [
-        "grok-4.3",
-        "grok-4.20-0309-reasoning",
-        "grok-4.20-0309-non-reasoning",
-        "grok-4.20-multi-agent-0309",
-    ]
-
-
-def test_exchange_code_http_403_explains_oauth_tier_restriction(monkeypatch):
-    class FakeResponse:
-        ok = False
-        status_code = 403
-        text = "forbidden"
-
-        def json(self):
-            return {"error": "forbidden"}
-
-    class FakeRequests:
-        @staticmethod
-        def post(*args, **kwargs):
-            return FakeResponse()
-
-    monkeypatch.setitem(sys.modules, "requests", FakeRequests)
-
-    provider = xai.XaiGrokOAuthProvider()
-    with pytest.raises(ProviderError) as exc_info:
-        provider.exchange_code(
-            "https://auth.x.ai/oauth/token",
-            "code",
-            xai.XAI_REDIRECT_URI,
-            "verifier",
-            "challenge",
-        )
-
-    assert exc_info.value.status == 403
-    assert "restricted by tier" in str(exc_info.value)
-    assert "API-key `xai` provider" in str(exc_info.value)
+    assert models[:2] == ["grok-4.7", "grok-build-0.1"]
+    assert "grok-code-fast-1" not in models
+    assert provider.metadata().default_model == "grok-4.7"
 
 
 def test_refresh_403_preserves_oauth_tier_guidance(monkeypatch):
@@ -218,7 +267,7 @@ def test_refresh_403_preserves_oauth_tier_guidance(monkeypatch):
             "access": "expired-access-token",
             "refresh": "refresh-token",
             "expires": 1,
-            "token_endpoint": "https://auth.x.ai/oauth/token",
+            "token_endpoint": TOKEN_ENDPOINT,
         },
     )
 
@@ -227,7 +276,7 @@ def test_refresh_403_preserves_oauth_tier_guidance(monkeypatch):
 
     assert exc_info.value.status == 403
     assert exc_info.value.code == "oauth_tier_restricted"
-    assert "restricted by tier" in str(exc_info.value)
+    assert "X Subscription tier" in str(exc_info.value)
     assert "API-key `xai` provider" in str(exc_info.value)
 
 

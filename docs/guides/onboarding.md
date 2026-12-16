@@ -34,7 +34,7 @@ Anthropic, Google, Venice, or another hosted provider.
 ![Cloud provider picker with hosted providers](../res/usage/onboarding/onboarding-cloud-provider.png)
 
 Choose **Account** when you want to sign in with Codex/ChatGPT, GitHub Copilot,
-Google Cloud Gemini, or xAI Grok instead of pasting a provider key.
+Google Cloud Gemini, or Grok instead of pasting a provider key.
 
 For Codex/ChatGPT, onboarding suggests `gpt-6.1-terra` for the Main model and
 `gpt-6-luna` for the Utility model when they are available in your account.

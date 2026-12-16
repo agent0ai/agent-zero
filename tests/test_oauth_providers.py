@@ -99,7 +99,7 @@ def test_registry_exposes_initial_oauth_providers(monkeypatch):
     assert registry[CODEX_PROVIDER_ID].metadata().display_name == "Codex/ChatGPT"
     assert registry[GITHUB_COPILOT_PROVIDER_ID].metadata().model_provider_id == GITHUB_COPILOT_PROVIDER_ID
     assert registry[GEMINI_API_PROVIDER_ID].metadata().supports_oauth_client_config is True
-    assert registry[XAI_GROK_PROVIDER_ID].metadata().auth_flow == "browser_pkce"
+    assert registry[XAI_GROK_PROVIDER_ID].metadata().auth_flow == "device_code"
     root = Path(__file__).resolve().parents[1]
     for provider in registry.values():
         logo = provider.metadata().logo
@@ -547,7 +547,7 @@ def test_start_login_provider_exception_returns_structured_error(monkeypatch):
     }
 
 
-def test_manual_callback_dispatches_to_xai_provider_without_active_attempt():
+def test_manual_callback_dispatches_to_xai_provider_which_uses_device_code():
     response = asyncio.run(
         manual_callback_api.ManualCallback(None, None).process(
             {"provider_id": XAI_GROK_PROVIDER_ID, "callback_url": "http://localhost/callback?code=abc"},
@@ -557,7 +557,7 @@ def test_manual_callback_dispatches_to_xai_provider_without_active_attempt():
 
     assert response["ok"] is False
     assert response["provider_id"] == XAI_GROK_PROVIDER_ID
-    assert "no active xai grok sign-in attempt" in response["error"].lower()
+    assert response["error"] == "Grok uses device-code sign-in."
 
 
 def test_start_device_login_wrapper_defaults_to_codex_provider(monkeypatch):
@@ -866,13 +866,14 @@ def test_usage_plan_catalog_covers_connectable_subscription_providers_only():
     assert catalog[GEMINI_API_PROVIDER_ID]["implemented"] is True
     assert {plan["id"] for plan in catalog[XAI_GROK_PROVIDER_ID]["plans"]} >= {
         "free",
-        "supergrok_lite",
-        "supergrok",
-        "supergrok_heavy",
-        "business",
-        "enterprise",
+        "plus",
+        "premium",
+        "super",
+        "ultra",
+        "legacy",
         "api_credits",
     }
+    assert "supergrok" not in {plan["id"] for plan in catalog[XAI_GROK_PROVIDER_ID]["plans"]}
 
 
 def test_disconnect_api_returns_provider_result_contract(monkeypatch):

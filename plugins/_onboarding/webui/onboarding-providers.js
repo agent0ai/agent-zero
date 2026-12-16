@@ -272,7 +272,7 @@ export const ONBOARDING_PROVIDER_OVERRIDES = {
     logo: "https://x.ai/favicon.ico",
     setup_url: "https://console.x.ai/",
     api_key_url: "https://console.x.ai/team/default/api-keys",
-    docs_url: "https://docs.x.ai/",
+    docs_url: "https://docs.grok.com/",
     api_key_mode: "required",
     model_list_autoload: true,
     short_description: "Grok models from xAI.",

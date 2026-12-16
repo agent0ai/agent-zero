@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-import json
 import time
 from pathlib import Path
 from typing import Any
@@ -25,6 +23,7 @@ from plugins._oauth.helpers.providers.common import (
     error_message as _error_message,
     expires_ms as _expires_ms,
     json_payload as _json_payload,
+    jwt_claims as _jwt_claims,
     latest_attempt,
     models_from_payload as _models_from_payload,
     parse_manual_callback,
@@ -619,19 +618,6 @@ def _validate_google_token_endpoint(value: str) -> None:
 def _account_label(auth: dict[str, Any]) -> str:
     claims = _jwt_claims(str(auth.get("id_token") or ""))
     return str(claims.get("email") or auth.get("account_label") or "Google Gemini API")
-
-
-def _jwt_claims(token: str) -> dict[str, Any]:
-    parts = token.split(".")
-    if len(parts) < 2:
-        return {}
-    try:
-        payload = parts[1] + "=" * (-len(parts[1]) % 4)
-        decoded = base64.urlsafe_b64decode(payload.encode("utf-8"))
-        parsed = json.loads(decoded.decode("utf-8"))
-    except Exception:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
 
 
 def _codex_helper():
