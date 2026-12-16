@@ -52,11 +52,12 @@ for common tasks and connect browser results to the rest of Agent Zero.
 In **Host access**, enabling **Browser** grants DevTools control of the selected
 Chromium profile, including its signed-in tabs and browser-level operations.
 The file upload and named screenshot actions also honor the connector's Files
-permissions. In Agent Editor, **Skills → browser-automation** controls the
-whole Browser capability, including CDP. Blocking the skill takes effect on
-the next Browser call, including in a chat that loaded it earlier.
-On upgrade, a saved Tool Access denial of Browser or any of its former actions
-blocks the entire capability and hides the Browser plugin's skills in that scope.
+permissions. In Agent Editor, **Tools → Browser** and **Skills →
+browser-automation** each control the whole Browser capability, including CDP.
+Blocking either takes effect on the next Browser call, including in a chat that
+loaded the skill earlier. Blocking the tool also hides the Browser plugin's
+skills in that scope. On upgrade, a saved denial of any former Browser action
+does the same.
 
 ![Browser tool history](../res/usage/browser/browser-tool-history-expanded.png)
 

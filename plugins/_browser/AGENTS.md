@@ -99,6 +99,7 @@
 ## Work Guidance
 
 - Container uses CDP by default. Container and Host Chromium share the same Browser action vocabulary. Shared skill registration requires a loaded, visible `browser-automation` skill for native declarations and dispatch. Put WebDriver workflows and fallback guidance in the skill’s browser controls reference.
+- Agent Editor lists Browser as one whole-tool permission: `hooks.py:tool_access` leaves catalog discovery (no agent) to the ordinary skill-tool entry and decides only at runtime.
 - Saved Tool Access rules apply at their existing project/profile scope. A whole-tool denial or any denied former Browser action blocks the callable and hides Browser skills from scoped discovery, including overrides with current or former Browser skill names. The skill-root, visibility-policy, and callable gates use the same rule, including for chats that already loaded the skill.
 - Keep response-body diagnostics in the Browser skill. Durable response storage is an explicit Chromium CDP option on the capturing session.
 - Coordinate tool, helper, and panel changes so browser state shown in the UI matches tool behavior.

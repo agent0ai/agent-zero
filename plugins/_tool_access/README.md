@@ -34,10 +34,11 @@ access. Code execution also checks an explicit reset flag; parallel requests che
 each worker checks its own tool call. Model prompts and native schemas expose the
 permitted actions. Custom tools and MCP tools retain whole-tool controls.
 
-Browser is controlled by its `browser-automation` skill and does not appear as
-a separate Agent Editor tool permission. If saved Tool Access policy denies
-Browser or any of its former actions, the Browser plugin blocks the entire
-capability and hides its skills in that scope, including scoped overrides.
+Browser is one whole-tool permission, `plugin:_browser:browser`, whose
+callable comes from its `browser-automation` skill. If saved Tool Access policy
+denies Browser or any of its former actions, the Browser plugin blocks the
+entire capability and hides its skills in that scope, including scoped
+overrides.
 
 For a default-block profile that granted the former `local:document_query`
 entry, allow `plugin:_document_query:document_query` in Agent Editor to use the

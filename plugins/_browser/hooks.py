@@ -53,9 +53,10 @@ def get_plugin_config(default=None, **kwargs):
 
 
 def tool_access(tool_name: str, agent=None) -> bool | None:
-    if tool_name != "browser":
+    # The catalog asks without an agent: list Browser there like any skill tool.
+    if tool_name != "browser" or agent is None:
         return None
-    return agent is not None and saved_tool_access_allows_browser(agent)
+    return saved_tool_access_allows_browser(agent)
 
 
 def save_plugin_config(settings=None, project_name="", agent_profile="", **kwargs):
