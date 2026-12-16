@@ -93,7 +93,7 @@
 - The same installer provides international fonts, GTK dialogs, XKB data and the private Tuxee viewer and audio tools. Use the v3 image’s read-only tools when available. Source installs can build the portable bundles inside the guest. Framework startup only registers viewer routes.
 - Browser startup must install the shared virtual-desktop route hook itself; do not make Browser depend on the Desktop plugin being enabled.
 - Use shared `surface-workspace`, toolbar/control, and separator styles from `webui/css/surfaces.css`; match the lighter Files/Browser panel palette and preserve disabled, active, and keyboard focus states.
-- Expose only the persistent browser profile, browser downloads and explicitly enabled extension directories to the guest. Uploads cross as selected file bytes; screenshots return through CDP. Never signal host PIDs from guest Chromium singleton files.
+- Expose only the persistent browser profile, browser downloads and explicitly enabled extension directories to the guest. Extension directories are read-only mounts that get no sandbox ACL grant, so an installed extension folder must stay readable by mode (`0755`); a private folder leaves Chromium without a window. Uploads cross as selected file bytes; screenshots return through CDP. Never signal host PIDs from guest Chromium singleton files.
 - Create missing profile and download bindings with the Browser worker group. Publish a complete legacy profile before removing its source.
 
 ## Work Guidance

@@ -701,6 +701,7 @@ def test_browser_extension_manager_skips_same_version_reinstall(monkeypatch, tmp
         encoding="utf-8",
     )
     (target / "keep.txt").write_text("current", encoding="utf-8")
+    target.chmod(0o700)  # left private by an install before the fix
 
     def download(_extension_id, archive_path):
         with zipfile.ZipFile(archive_path, "w") as archive:
@@ -734,6 +735,7 @@ def test_browser_extension_manager_skips_same_version_reinstall(monkeypatch, tmp
     assert result["version"] == "1.0.0"
     assert (target / "keep.txt").read_text(encoding="utf-8") == "current"
     assert not (target / "replacement.txt").exists()
+    assert target.stat().st_mode & 0o777 == 0o755
 
 
 def test_browser_extension_manager_stages_updates_and_restarts_runtime(monkeypatch, tmp_path):
@@ -787,6 +789,8 @@ def test_browser_extension_manager_stages_updates_and_restarts_runtime(monkeypat
     assert (target / "new.txt").read_text(encoding="utf-8") == "new"
     assert not (target / "old.txt").exists()
     assert list(target.parent.iterdir()) == [target]
+    # the browser sandbox user reads the extension through a read-only mount
+    assert target.stat().st_mode & 0o777 == 0o755
 
 
 def test_browser_extension_manager_uses_modern_chrome_prodversion(monkeypatch):

@@ -120,6 +120,9 @@ def install_chrome_web_store_extension(source: str) -> dict[str, Any]:
                     close_all_runtimes_sync()
                 _replace_extension_dir(extracted_path, target)
 
+    # The staging folder is private, and the browser sandbox reads its read-only mount as another user.
+    # Reinstalling also repairs a folder an earlier install left private.
+    target.chmod(0o755)
     config = _enable_extension_path(target)
     manifest = _read_manifest(target)
     return {
