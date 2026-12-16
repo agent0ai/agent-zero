@@ -74,6 +74,9 @@ class Client:
         elif kind == "session_info_update":
             if update.get("title"):
                 emit(title=update["title"])
+        elif kind == "usage_update":
+            if limit := plan_limit(update):
+                emit(usage={"limit": limit})
         elif self.replaying:
             return
         elif kind in ("tool_call", "tool_call_update"):
@@ -140,6 +143,15 @@ def choices(state):
             for model in models["availableModels"]
         ]})
     return found
+
+
+def plan_limit(update):
+    """The plan limit an agent reports with its usage, if any: {kind, used, resets, status}.
+
+    Not part of ACP: agents attach it under a key of their own, as Claude Code does with "_claude/rateLimit".
+    """
+    limit = next((value for key, value in (update.get("_meta") or {}).items() if key.endswith("/rateLimit") and isinstance(value, dict)), None)
+    return limit and {"kind": limit.get("rateLimitType") or "", "used": limit.get("utilization"), "resets": limit.get("resetsAt"), "status": limit.get("status") or ""}
 
 
 def main(request):

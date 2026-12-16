@@ -6,6 +6,17 @@ const endpoint = "plugins/_a0_acp/direct_chat";
 // mono logos are drawn in black and inverted on dark themes
 const mono = new Set(["opencode", "pi", "copilot", "grok"]);
 
+// plan limits as agents name them
+const limits = { five_hour: "5-hour limit", seven_day: "Weekly limit", seven_day_opus: "Weekly Opus limit", seven_day_sonnet: "Weekly Sonnet limit" };
+
+function resets(at) {
+  const seconds = Number(at) > 1e12 ? Number(at) / 1000 : Number(at);
+  const minutes = Math.round((seconds * 1000 - Date.now()) / 60000);
+  if (!seconds || minutes <= 0) return "";
+  if (minutes < 60) return `resets in ${minutes}m`;
+  return minutes < 2880 ? `resets in ${Math.round(minutes / 60)}h` : `resets in ${Math.round(minutes / 1440)}d`;
+}
+
 const model = {
   enabled: false, // direct chat is chosen in the Agent Client Protocol settings; the picker exists only then
   contextId: "",
@@ -15,6 +26,7 @@ const model = {
   options: [],
   config: {},
   problem: null, // why the agent cannot start here: { label, heading, text }
+  usage: {}, // the plan limits known for the agent: { limit, windows }
   host: false,
   ready: null, // ids of the agents installed where they would run, once known; kept between chats
   loading: false, // asking the agent for its models
@@ -22,13 +34,13 @@ const model = {
   // whether direct chat is on, and the agents it can hand a chat to
   async load() {
     const data = await api.callJsonApi(endpoint, { action: "agents" }).catch(() => ({}));
-    if (!data.enabled) Object.assign(this, { agent: "", options: [], config: {}, problem: null });
+    if (!data.enabled) Object.assign(this, { agent: "", options: [], config: {}, problem: null, usage: {} });
     Object.assign(this, { enabled: !!data.enabled, agents: data.agents || [] });
   },
 
   async refresh(contextId) {
     if (!this.enabled) return;
-    if (contextId !== this.contextId) Object.assign(this, { agent: "", options: [], config: {}, problem: null });
+    if (contextId !== this.contextId) Object.assign(this, { agent: "", options: [], config: {}, problem: null, usage: {} });
     this.contextId = String(contextId || "");
     if (!this.contextId) return;
     await this.call({ action: "get" }).catch(() => (this.agent = ""));
@@ -83,6 +95,24 @@ const model = {
   // the picker lists the agents installed where they run, and the one answering this chat
   get listed() {
     return this.agents.filter((agent) => agent.id === this.agent || this.ready?.includes(agent.id));
+  },
+
+  // Usage as lines of { name, left, level, note }: what is left of each plan limit that is known.
+  get usageLines() {
+    const { windows = [], limit } = this.usage || {};
+    const lines = windows
+      .filter((window) => Number.isFinite(Number(window.remaining_percent)))
+      .map((window) => ({ name: window.title, left: Number(window.remaining_percent), note: resets(window.reset_at) }));
+    if (limit?.status === "rejected") lines.push({ name: limits[limit.kind] || "Plan limit", left: 0, note: resets(limit.resets) });
+    else if (Number.isFinite(limit?.used)) {
+      // a share of the limit, as a fraction or in percent
+      lines.push({ name: limits[limit.kind] || "Plan limit", left: 100 - (limit.used <= 1 ? limit.used * 100 : limit.used), note: resets(limit.resets) });
+    }
+    return lines.map((line) => {
+      const left = Math.max(0, Math.min(100, Math.round(line.left)));
+      // plenty left reads neutral, then yellow, orange and red as it runs out
+      return { ...line, left, level: left > 40 ? "" : left > 20 ? "mid" : left > 10 ? "low" : "out" };
+    });
   },
 
   // none for Agent Zero and for the user's own agents

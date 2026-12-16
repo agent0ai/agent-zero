@@ -45,7 +45,7 @@ print(json.dumps({{"a0acp": 1, "path": path}}))
 # In the container, which is the sandbox, Codex cannot build its own (no user namespaces) and so cannot run commands without this.
 _CONTAINER_ENV = {"codex": {"INITIAL_AGENT_MODE": "agent-full-access"}}
 _CONNECT = "Open this Agent Zero in A0 Launcher with Host access on, or run a0 in a terminal on your computer and connect it here,"
-BRIDGED = ("codex",)  # agents that can run on the account connected under OAuth Connections; see _gateway
+BRIDGED = {"codex": "codex_oauth"}  # agents that can run on an account connected under OAuth Connections, and that account's provider; see _gateway
 _ready: dict[str, tuple[float, list[str]]] = {}  # where agents run -> (when asked, the agents ready there)
 
 
@@ -128,6 +128,32 @@ def adopt(context) -> None:
         context.set_data(CONTEXT_KEY, {"agent": agent, "cwd": "", **remembered(agent)})
 
 
+def usage(context) -> dict:
+    """The plan limit the chat's agent last reported, with the plan windows of the account Agent Zero lends it."""
+    chosen = state(context)
+    found = dict(chosen.get("usage") or {})
+    if chosen.get("via") == "gateway":
+        found["windows"] = _account_windows(chosen["agent"])
+    return found
+
+
+def _account_windows(name: str) -> list[dict]:
+    """The plan windows of the account connected under OAuth Connections that a bridged agent runs on."""
+    try:
+        from plugins._oauth.helpers.providers import provider_registry
+        from plugins._oauth.helpers.route_bootstrap import is_installed
+        from plugins._oauth.helpers.summary import build_oauth_status_summary
+
+        accounts = build_oauth_status_summary(provider_registry=provider_registry, routes_installed=is_installed)["oauth_accounts"]["connected"]
+        return [
+            {**window, "title": f'{account.get("short_name") or ""} {window.get("title") or "limit"}'.strip()}
+            for account in accounts if account.get("provider_id") == BRIDGED.get(name)
+            for window in account.get("usage_windows") or []
+        ]
+    except Exception:  # not connected, or an OAuth plugin this code does not know
+        return []
+
+
 def on_host(context) -> bool:
     return bool(select_remote_exec_target_sid(context.id, require_writes=True))
 
@@ -180,7 +206,7 @@ async def options(context) -> None:
     problem = (found["error"], str(found.get("detail") or "")) if "error" in found else None
     if not problem and "options" not in found:
         problem = ("failed", "\n".join(other[-20:]))
-    _remember(context, chosen, found.get("session"), found.get("options"), problem, found.get("via"))
+    _remember(context, chosen, found.get("session"), found.get("options"), problem, found.get("via"), found.get("usage"))
     _name(context.agent0, found.get("title"), again=True)
     save_tmp_chat(context)
 
@@ -240,7 +266,7 @@ async def _turn(agent: Agent) -> str:
         return text
     finally:
         # Kept even when the turn was stopped, so the next message continues the session.
-        _remember(context, chosen, turn.session, turn.options, turn.error, turn.via)
+        _remember(context, chosen, turn.session, turn.options, turn.error, turn.via, turn.usage)
         _name(agent, turn.name, again=True)
 
 
@@ -310,7 +336,7 @@ def _gateway(context, name: str) -> dict | None:
         return None
 
 
-def _remember(context, chosen: dict, session, found, problem=None, via=None) -> None:
+def _remember(context, chosen: dict, session, found, problem=None, via=None, usage=None) -> None:
     current = state(context)
     if (current.get("agent"), current.get("cwd")) != (chosen.get("agent"), chosen.get("cwd")):
         return
@@ -324,6 +350,7 @@ def _remember(context, chosen: dict, session, found, problem=None, via=None) -> 
         **current, "config": config, "session": session or current.get("session"),
         "options": found or current.get("options") or [], "problem": list(problem) if problem else None,
         "via": via if found or via else current.get("via"),
+        "usage": {**(current.get("usage") or {}), **(usage or {})},
     })
 
 
@@ -430,7 +457,7 @@ class Turn:
 
     def __init__(self, log, title: str, host: bool = False, bridged: bool = False):
         self.log, self.title, self.host, self.bridged = log, title, host, bridged
-        self.session, self.options, self.done, self.error, self.via, self.name = "", [], None, None, None, ""
+        self.session, self.options, self.done, self.error, self.via, self.name, self.usage = "", [], None, None, None, "", {}
         self.said: list[str] = []
         self.steps: dict = {}
         self.stream = ("", None, "")  # the message or thought being written: kind, log item, text so far
@@ -455,6 +482,8 @@ class Turn:
             self.via = event["via"]
         elif "title" in event:
             self.name = event["title"]
+        elif "usage" in event:
+            self.usage = {**self.usage, **event["usage"]}  # a plan limit comes rarely and stays until the next one
         elif "done" in event:
             self.done = event["done"]
         elif "error" in event:

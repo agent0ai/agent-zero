@@ -2,7 +2,7 @@
   import { store } from "/plugins/_a0_acp/webui/direct-chat-store.js";
 </script>
 
-<!-- the Agents picker of direct chat: present only while that way is chosen in this plugin's settings -->
+<!-- the agent picker of direct chat: present only while that way is chosen in this plugin's settings -->
 <div x-data x-effect="$el.closest('.model-context-strip')?.classList.toggle('acp-chat-on', !!$store.acpChat?.enabled && !!$store.acpChat.agent)">
 <template x-if="$store.acpChat?.enabled && $store.chats?.selectedContext">
   <div class="acp-chat"
@@ -29,10 +29,13 @@
         <template x-if="$store.acpChat.logo($store.acpChat.agent)">
           <img class="acp-chat-logo" :class="{ mono: $store.acpChat.mono($store.acpChat.agent) }" :src="$store.acpChat.logo($store.acpChat.agent)" alt="">
         </template>
-        <template x-if="!$store.acpChat.logo($store.acpChat.agent)">
+        <template x-if="!$store.acpChat.agent">
+          <span class="acp-chat-logo acp-chat-a0" aria-hidden="true"></span>
+        </template>
+        <template x-if="$store.acpChat.agent && !$store.acpChat.logo($store.acpChat.agent)">
           <x-icon style="font-size: 16px;" name="terminal"></x-icon>
         </template>
-        <span class="model-switcher-label" x-text="$store.acpChat.agent ? $store.acpChat.title() : 'Agents'"></span>
+        <span class="model-switcher-label" x-text="$store.acpChat.title()"></span>
         <x-icon style="font-size: 0.7rem;" :name="open === 'agent' ? 'expand_less' : 'expand_more'"></x-icon>
       </button>
 
@@ -117,6 +120,29 @@
         </div>
       </div>
     </template>
+
+    <!-- what is left of the agent's plan limits, when that is known -->
+    <template x-if="$store.acpChat.agent && $store.acpChat.usageLines.length">
+      <div class="model-switcher-anchor">
+        <button type="button" class="btn-icon-action model-switcher-btn"
+                aria-haspopup="dialog" :aria-expanded="open === 'usage'" aria-description="Usage"
+                @click="open = open === 'usage' ? '' : 'usage'">
+          <span class="acp-chat-meter" :class="$store.acpChat.usageLines[0].level" aria-hidden="true"><span :style="`width: ${$store.acpChat.usageLines[0].left}%`"></span></span>
+          <span class="model-switcher-label" x-text="$store.acpChat.usageLines[0].left + '% left'"></span>
+          <x-icon style="font-size: 0.7rem;" :name="open === 'usage' ? 'expand_less' : 'expand_more'"></x-icon>
+        </button>
+        <div class="model-switcher-dropdown acp-chat-dropdown" role="dialog" x-show="open === 'usage'" x-transition.opacity style="display: none;">
+          <template x-for="line in $store.acpChat.usageLines" :key="line.name">
+            <div class="acp-chat-usage">
+              <span x-text="line.name"></span>
+              <strong x-text="line.left + '% left'"></strong>
+              <span class="acp-chat-meter" :class="line.level" aria-hidden="true"><span :style="`width: ${line.left}%`"></span></span>
+              <small x-show="line.note" x-text="line.note"></small>
+            </div>
+          </template>
+        </div>
+      </div>
+    </template>
   </div>
 </template>
 </div>
@@ -179,6 +205,30 @@
     -webkit-mask: url("/public/darkSymbol.svg") center / contain no-repeat;
     mask: url("/public/darkSymbol.svg") center / contain no-repeat;
   }
+  .acp-chat-usage {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 16px;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+  }
+  .acp-chat-usage small { grid-column: 1 / -1; opacity: 0.65; font-size: 0.7rem; }
+  .acp-chat-usage .acp-chat-meter { grid-column: 1 / -1; width: auto; margin: 4px 0 2px; }
+  /* what is left, as a level: neutral while there is plenty, then yellow, orange and red */
+  .acp-chat-meter {
+    flex: none;
+    width: 34px;
+    height: 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 22%, transparent);
+    overflow: hidden;
+    color: var(--color-text);
+  }
+  .acp-chat-meter span { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: currentColor; transition: width 0.2s ease; }
+  .acp-chat-meter.mid { color: #e6c33b; }
+  .acp-chat-meter.low { color: #ee8a3c; }
+  .acp-chat-meter.out { color: #e5484d; }
+  @media (prefers-reduced-motion: reduce) { .acp-chat-meter span { transition: none; } }
   .acp-chat-note {
     padding: 6px 10px 8px;
     color: var(--color-text-secondary);

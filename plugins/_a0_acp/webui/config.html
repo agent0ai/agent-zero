@@ -65,13 +65,13 @@
                     x-text="config.direct_chat ? (saved ? 'On' : 'Save to turn on') : 'Save to turn off'"></span>
             </span>
             <span>The coding agent answers the chat itself, on its own plan. No Agent Zero model sits in between, so no API key is needed.</span>
-            <span class="acp-mode-foot">Adds an Agents picker below the message box. Agent Zero stays one of its choices.</span>
+            <span class="acp-mode-foot">Adds a picker below the message box that says who answers the chat. It starts on Agent Zero.</span>
           </button>
         </div>
 
         <div x-show="config.direct_chat">
           <div class="section-title">Direct chat</div>
-          <div class="section-description">Who answers a chat is chosen per chat, with the Agents picker below the message box. The coding agent works with its own tools and models, not Agent Zero's.</div>
+          <div class="section-description">Who answers a chat is chosen per chat, with the picker below the message box that reads Agent Zero until you choose an agent. The coding agent works with its own tools and models, not Agent Zero's.</div>
 
           <div class="field">
             <div class="field-label">
@@ -104,7 +104,7 @@
           </div>
 
           <div class="section-title acp-connect">Your own agents</div>
-          <div class="section-description">Add any agent that speaks the Agent Client Protocol. Give it a name and the command that starts it in ACP mode, the same one you would give Zed or a JetBrains IDE, for example <code>gemini --acp</code>. It appears in the Agents picker when its program is installed where your agents run, and works like the others: its own sign-in, its own tools, requests approved automatically.</div>
+          <div class="section-description">Add any agent that speaks the Agent Client Protocol. Give it a name and the command that starts it in ACP mode, the same one you would give Zed or a JetBrains IDE, for example <code>gemini --acp</code>. It appears in the picker when its program is installed where your agents run, and works like the others: its own sign-in, its own tools, requests approved automatically.</div>
 
           <template x-for="(entry, index) in (config.custom_agents || [])" :key="index">
             <div class="acp-own-agent">

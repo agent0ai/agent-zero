@@ -60,6 +60,8 @@ for line in sys.stdin:
     elif method == "session/prompt":
         blocks = [block["type"] for block in params["prompt"]]
         update(sessionUpdate="session_info_update", title="Run the test suite")
+        update(sessionUpdate="usage_update", used=1200, size=200000, _meta={"_fake/rateLimit": {"rateLimitType": "five_hour", "utilization": 0.4, "resetsAt": 1800000000, "status": "allowed"}})
+        update(sessionUpdate="usage_update", used=2400, size=200000, cost={"amount": 0.1, "currency": "USD"})
         update(sessionUpdate="agent_thought_chunk", content={"type": "text", "text": "Tests "})
         update(sessionUpdate="agent_thought_chunk", content={"type": "text", "text": "first."})
         update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "I will run "})
@@ -115,6 +117,8 @@ def test_a_turn_shows_messages_thoughts_and_actions(chat_with):
     ]
     assert chat_with.log.items[2].heading == "python -m pytest"
     assert answer == "Done with small/low, got ['text']." and turn.session == "s1" and turn.name == "Run the test suite"
+    # the plan limit the agent reported once; its context use is left to Agent Zero's own meter
+    assert turn.usage == {"limit": {"kind": "five_hour", "used": 0.4, "resets": 1800000000, "status": "allowed"}}
     assert all(item.finished for item in chat_with.log.items if item.type == "response")
 
 
@@ -371,3 +375,16 @@ def test_everything_stands_down_while_direct_chat_is_off(tmp_path, monkeypatch):
     monkeypatch.setattr(chat, "enabled", lambda: True)
     chat.adopt(fresh)
     assert chat.state(picked)["agent"] == "fake" and data[chat.CONTEXT_KEY]["agent"] == "fake"  # a chat's choice comes back with the mode
+
+
+def test_usage_comes_from_the_agent_and_from_the_account_agent_zero_lends(monkeypatch):
+    monkeypatch.setattr(chat, "_table", lambda: {"fake": ("Fake", [], {}, [])})
+    monkeypatch.setattr(chat, "_account_windows", lambda name: [{"title": "Fake 5h", "remaining_percent": 80, "reset_at": 1800000000}])
+    context, data = _chat({chat.CONTEXT_KEY: {"agent": "fake", "cwd": ""}})
+
+    chat._remember(context, data[chat.CONTEXT_KEY], "s1", [], usage={"limit": {"kind": "five_hour"}})
+    chat._remember(context, data[chat.CONTEXT_KEY], "s1", [])
+    assert chat.usage(context) == {"limit": {"kind": "five_hour"}}
+
+    data[chat.CONTEXT_KEY]["via"] = "gateway"
+    assert chat.usage(context)["windows"][0]["title"] == "Fake 5h"

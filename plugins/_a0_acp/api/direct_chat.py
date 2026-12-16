@@ -44,6 +44,7 @@ class DirectChat(ApiHandler):
             "config": chosen.get("config") or {},
             "problem": dict(zip(("label", "heading", "text"), problem)) if problem else None,
             "via": chosen.get("via") or "",
+            "usage": chat.usage(context),
             "host": chat.on_host(context),
             **({"ready": await chat.ready(context)} if action == "ready" else {}),
         }

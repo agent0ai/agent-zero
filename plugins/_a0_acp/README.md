@@ -30,7 +30,7 @@ See the [Coding Agents and Editors guide](../../docs/guides/coding-agents.md).
 
 ## Direct chat
 
-Choosing **Direct chat** in the settings adds an Agents picker below the
+Choosing **Direct chat** in the settings adds an agent picker below the
 message box. The agent picked for a chat answers it itself: the plugin replaces
 the chat's model turn (`Agent.monologue`) with one ACP turn, so no Agent Zero
 model sits in between. `helpers/direct_chat_client.py` is a small
