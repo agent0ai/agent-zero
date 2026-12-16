@@ -16,6 +16,7 @@
 - `helpers/summary.py` owns the shared provider-status/account summary shape consumed by the status API, discovery cards, onboarding, and OAuth settings UI.
 - `helpers/routes.py` owns local OAuth callback and OpenAI-compatible proxy routes mounted by the route bootstrap extension.
 - `webui/config.html` and `webui/oauth-config-store.js` own the OAuth Connections settings UI.
+- `webui/assets/` owns the provider logos and their `ATTRIBUTION.md`.
 - `extensions/python/_functions/models/get_api_key/end/` owns the dummy API-key extension used by OAuth model providers.
 - `extensions/python/_functions/models/_merge_provider_defaults/end/` supplies internal proxy credentials after model-slot and provider defaults are merged, including legacy inline keys.
 - `tests/test_oauth_*.py` and `tests/test_oauth_reconnect.mjs` own provider contract, security, UI, and compatibility regressions.
@@ -33,6 +34,8 @@
 - OAuth device-code polling must honor provider `interval`, `expires_at`, and `slow_down` updates; do not poll immediately or keep a stale fixed interval after a provider asks the client to slow down.
 - OAuth settings model slots must keep provider choice editable per slot, list only connected OAuth account providers, and persist the selected provider IDs into `chat_model.provider` and `utility_model.provider`.
 - When exactly one OAuth provider is connected, use it as an unsaved default only for empty slots or slots already using that provider. A different saved provider must keep the explicit `Choose connected provider` prompt until the user opts into the switch.
+- Provider metadata names its brand mark in `logo`, a plugin-owned asset URL, and sets `logo_mono` for single-colour marks. Status and the account summary pass both through, so settings, discovery and onboarding render logos without a frontend provider map. Logos sit on a theme-tinted tile; mono marks are drawn in black and inverted on dark themes. A provider without a logo falls back to its Material Symbol.
+- A connected provider's logo tile carries a status dot: green when connected, the warning colour when reconnect is required. Usage meters turn to the warning colour at 25% left and the error colour at 10%. A model slot shows the logo of its connected provider inside the provider field.
 - OAuth provider rows show a status pill only for connected accounts; model catalogs open from the model-slot field or its embedded magnifier, not from provider-row model-check actions.
 - OAuth model-slot fields must match `_model_config` input and below-field dropdown geometry while opening the catalog when the field is clicked.
 - OAuth settings must dispatch `model-setup-changed` when a provider connection completes; provider defaults may be inferred from one connected account, but model-name selection remains explicit.
@@ -64,7 +67,7 @@
 
 ## Work Guidance
 
-- When adding a connectable provider, add the provider class, registry entry, model-provider config, default settings, route registration, UI support when needed, tests, and README/DOX updates together.
+- When adding a connectable provider, add the provider class, registry entry, model-provider config, default settings, route registration, logo asset with attribution, UI support when needed, tests, and README/DOX updates together.
 - Keep provider classes explicit about their auth endpoints, scopes, refresh behavior, and safe API hosts.
 - Use shared helpers only for duplicated mechanics such as callback parsing, attempt lookup, model-list parsing, and JSON/error helpers.
 - Keep provider policy visible in each provider module; avoid abstracting away endpoint validation or billing/quota caveats.

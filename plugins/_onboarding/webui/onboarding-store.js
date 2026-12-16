@@ -192,7 +192,8 @@ export const store = createStore("onboarding", {
         short_description: oauth.connected
           ? (oauth.account_label || "Connected")
           : (oauth.note || oauth.warning || "Connect this account-backed provider."),
-        logo: override.logo || fromDetails.logo || "/public/darkSymbol.svg",
+        logo: oauth.logo || override.logo || fromDetails.logo || "/public/darkSymbol.svg",
+        logo_mono: Boolean(oauth.logo_mono),
         api_key_mode: "oauth",
         default_chat_model: oauth.default_model || defaultModels[0] || fromDetails.default_chat_model || "",
         default_utility_model: defaultModels[1] || oauth.default_model || fromDetails.default_utility_model || "",
@@ -262,7 +263,7 @@ export const store = createStore("onboarding", {
   },
 
   oauthMark(provider) {
-    return provider?.connected ? "check" : (provider?.mark || OAUTH_MARKS[provider?.icon] || "account_circle");
+    return provider?.mark || OAUTH_MARKS[provider?.icon] || "account_circle";
   },
 
   oauthCardTitle(provider) {

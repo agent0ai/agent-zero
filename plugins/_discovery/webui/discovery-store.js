@@ -152,6 +152,13 @@ const model = {
     }
   },
 
+  // plenty left reads green, then amber and red as the window runs out
+  usageLevel(window) {
+    const left = this.remainingPercent(window);
+    if (!Number.isFinite(left)) return "";
+    return left > 25 ? "" : left > 10 ? "low" : "out";
+  },
+
   usageWidth(window) {
     const value = Math.max(0, Math.min(100, this.remainingPercent(window)));
     return `${value}%`;

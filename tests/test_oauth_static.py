@@ -80,6 +80,11 @@ def test_oauth_settings_exposes_provider_specific_controls_and_generic_copy():
     assert "Available models from Codex account" not in config_html
     assert "disconnectProvider(card.provider_id)" in config_html
     assert "disconnectProvider($store.oauthConfig.selectedProviderId)" not in config_html
+    assert '<img :src="card.logo" alt="">' in config_html
+    assert "oauth-mark-status" in config_html
+    assert "body:not(.light-mode) .oauth-mark.mono img" in config_html
+    assert "slotProvider(slot.key).logo" in config_html
+    assert "slotProvider(key)" in store_js
     assert "color: #35d07f;" not in config_html
     assert ".oauth .oauth-provider-row.connected .oauth-provider-row-copy span" in config_html
     assert ".oauth .oauth-provider-row.connected .oauth-usage-head strong" in config_html
@@ -213,13 +218,20 @@ def test_oauth_discovery_card_renders_in_welcome_account_panel():
     assert "account providers connected and ready for model selection" not in discovery_cards
     assert '"icon": "account_circle"' not in discovery_cards
     assert "usage_windows" in discovery_cards
-    assert "account_chips" in discovery_cards
+    assert '"accounts": self._oauth_accounts(oauth_summary)' in discovery_cards
+    assert "account_chips" not in discovery_cards
+    assert 'accounts.get("available")' not in discovery_cards
     assert "discovery-account-card" in welcome_cards
-    assert "discovery-account-chip" in welcome_cards
+    assert "discovery-account-row" in welcome_cards
+    assert "discovery-account-chip" not in welcome_cards
     assert "discovery-account-icon" not in welcome_cards
-    assert ".discovery-account-chip {\n            display: inline-grid;" in welcome_cards
+    assert '<img :src="account.logo" alt="" loading="lazy">' in welcome_cards
+    assert "body:not(.light-mode) .discovery-account-logo.mono img" in welcome_cards
+    assert "discovery-account-status" in welcome_cards
     assert "            border-radius: 8px;" in welcome_cards
     assert "discovery-account-usage" in welcome_cards
+    assert "usageLevel(window)" in welcome_cards
+    assert "usageLevel(window)" in discovery_store
     assert "formatRemainingPercent(window)" in welcome_cards
     assert "formatRemainingPercent(window)" in discovery_store
     assert "usageWidth(window)" in discovery_store

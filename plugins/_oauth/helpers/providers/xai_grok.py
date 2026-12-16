@@ -102,6 +102,8 @@ class XaiGrokOAuthProvider:
             short_name="Grok",
             model_provider_id=XAI_GROK_PROVIDER_ID,
             icon="xai",
+            logo="/plugins/_oauth/webui/assets/grok.svg",
+            logo_mono=True,
             auth_flow="browser_pkce",
             default_model="grok-4.3",
             default_models=list(CURATED_MODELS),

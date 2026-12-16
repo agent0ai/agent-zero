@@ -100,6 +100,11 @@ def test_registry_exposes_initial_oauth_providers(monkeypatch):
     assert registry[GITHUB_COPILOT_PROVIDER_ID].metadata().model_provider_id == GITHUB_COPILOT_PROVIDER_ID
     assert registry[GEMINI_API_PROVIDER_ID].metadata().supports_oauth_client_config is True
     assert registry[XAI_GROK_PROVIDER_ID].metadata().auth_flow == "browser_pkce"
+    root = Path(__file__).resolve().parents[1]
+    for provider in registry.values():
+        logo = provider.metadata().logo
+        assert logo.startswith("/plugins/_oauth/webui/assets/")
+        assert (root / logo.lstrip("/")).is_file()
 
 
 def test_get_provider_rejects_unknown_provider_id():
@@ -360,6 +365,7 @@ def test_oauth_status_summary_adds_accounts_and_usage_windows():
                 "provider_id": CODEX_PROVIDER_ID,
                 "display_name": "Codex/ChatGPT",
                 "short_name": "Codex",
+                "logo": "/plugins/_oauth/webui/assets/codex.svg",
                 "connected": True,
                 "account_label": "user@example.com",
                 "usage": {
@@ -377,6 +383,8 @@ def test_oauth_status_summary_adds_accounts_and_usage_windows():
     assert summary["routes_installed"] is True
     assert summary["connected_count"] == 1
     assert summary["oauth_accounts"]["connected"][0]["account_label"] == "user@example.com"
+    assert summary["oauth_accounts"]["connected"][0]["logo"] == "/plugins/_oauth/webui/assets/codex.svg"
+    assert summary["oauth_accounts"]["connected"][0]["logo_mono"] is False
     assert summary["provider_map"][CODEX_PROVIDER_ID]["usage_windows"] == [
         {"key": "primary", "title": "Session", "label": "5h", "remaining_percent": 91.0, "reset_at": 123},
         {"key": "secondary", "title": "Week", "label": "7d", "remaining_percent": 86.0, "reset_at": 456},

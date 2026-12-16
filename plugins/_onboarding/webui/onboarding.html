@@ -250,17 +250,41 @@
             border-color: color-mix(in srgb, #8fd8a8 44%, var(--onboard-line));
         }
         .oauth-account-mark {
+            position: relative;
             width: 36px;
             height: 36px;
+            flex: 0 0 auto;
             display: grid;
             place-items: center;
             border-radius: 10px;
-            background: color-mix(in srgb, var(--color-background) 50%, transparent);
+            background: color-mix(in srgb, var(--color-text) 7%, transparent);
+            box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 7%, transparent);
             color: var(--onboard-muted);
         }
-        .oauth-account-mark.connected {
-            color: #0c1b11;
+        .oauth-account-mark img {
+            width: 58%;
+            height: 58%;
+            object-fit: contain;
+            border-radius: 0;
+            background: none;
+        }
+        body:not(.light-mode) .oauth-account-mark.mono img,
+        body:not(.light-mode) .setup-hero-logo.mono {
+            filter: invert(1);
+        }
+        .oauth-account-mark .material-symbols-outlined { font-size: 22px; }
+        .oauth-account-status {
+            position: absolute;
+            right: -3px;
+            bottom: -3px;
+            width: 11px;
+            height: 11px;
+            border: 2px solid var(--color-panel);
+            border-radius: 50%;
             background: #8fd8a8;
+        }
+        .oauth-account-status.needs-reconnect {
+            background: var(--color-warning-text);
         }
         .oauth-account-copy {
             display: grid;
@@ -521,23 +545,6 @@
             align-items: center;
             gap: 11px;
         }
-        .oauth-status-mark {
-            width: 36px;
-            height: 36px;
-            flex: 0 0 auto;
-            display: grid;
-            place-items: center;
-            border: 1px solid var(--onboard-line);
-            border-radius: 10px;
-            color: var(--onboard-muted);
-            background: color-mix(in srgb, var(--color-panel) 72%, transparent);
-        }
-        .oauth-status-mark.connected {
-            color: #8fd8a8;
-            border-color: color-mix(in srgb, #8fd8a8 52%, var(--onboard-line));
-            background: color-mix(in srgb, #8fd8a8 14%, var(--color-panel));
-        }
-        .oauth-status-mark .material-symbols-outlined { font-size: 22px; }
         .oauth-status-copy {
             min-width: 0;
             display: grid;
@@ -728,8 +735,18 @@
                                     <div class="oauth-account-grid">
                                         <template x-for="provider in $store.onboarding.oauthProviderCards()" :key="`account-${provider.provider_id}`">
                                             <button type="button" class="oauth-account-card" :class="{ connected: provider.connected }" @click="$store.onboarding.selectOAuthProvider(provider.provider_id)">
-                                                <span class="oauth-account-mark" :class="{ connected: provider.connected }">
-                                                    <x-icon :name="$store.onboarding.oauthMark(provider)"></x-icon>
+                                                <span class="oauth-account-mark" :class="{ mono: provider.logo_mono }">
+                                                    <template x-if="provider.logo">
+                                                        <img :src="provider.logo" alt="">
+                                                    </template>
+                                                    <template x-if="!provider.logo">
+                                                        <x-icon :name="$store.onboarding.oauthMark(provider)"></x-icon>
+                                                    </template>
+                                                    <span class="oauth-account-status"
+                                                          :class="{ 'needs-reconnect': provider.reconnect_required }"
+                                                          x-show="provider.connected"
+                                                          role="img"
+                                                          :aria-label="provider.reconnect_required ? 'Reconnect needed' : 'Connected'"></span>
                                                 </span>
                                                 <span class="oauth-account-copy">
                                                     <span class="oauth-account-title" x-text="$store.onboarding.oauthCardTitle(provider)"></span>
@@ -775,7 +792,7 @@
                             <section x-show="$store.onboarding.isStep('setup')" x-transition.opacity>
                                 <div class="setup-layout">
                                     <div class="setup-hero">
-                                        <img class="setup-hero-logo" :src="$store.onboarding.selectedProvider().logo" :alt="$store.onboarding.selectedProviderName() + ' logo'" @error="$el.style.display='none'">
+                                        <img class="setup-hero-logo" :class="{ mono: $store.onboarding.selectedProvider().logo_mono }" :src="$store.onboarding.selectedProvider().logo" :alt="$store.onboarding.selectedProviderName() + ' logo'" @error="$el.style.display='none'">
                                         <h2 class="section-title" x-text="$store.onboarding.selectedProviderName()"></h2>
                                         <p class="section-description" x-text="$store.onboarding.setupPurpose()"></p>
                                         <div class="setup-actions">
@@ -817,8 +834,18 @@
                                             <div class="oauth-connect-panel">
                                                 <div class="oauth-connect-main">
                                                     <div class="oauth-status-group">
-                                                        <span class="oauth-status-mark" :class="{ connected: $store.onboarding.oauthConnected($store.onboarding.selectedProviderId) }">
-                                                            <x-icon :name="$store.onboarding.oauthConnected($store.onboarding.selectedProviderId) ? 'check_circle' : $store.onboarding.oauthMark($store.onboarding.oauthProviderStatus($store.onboarding.selectedProviderId))"></x-icon>
+                                                        <span class="oauth-account-mark" :class="{ mono: $store.onboarding.oauthProviderStatus($store.onboarding.selectedProviderId)?.logo_mono }">
+                                                            <template x-if="$store.onboarding.oauthProviderStatus($store.onboarding.selectedProviderId)?.logo">
+                                                                <img :src="$store.onboarding.oauthProviderStatus($store.onboarding.selectedProviderId).logo" alt="">
+                                                            </template>
+                                                            <template x-if="!$store.onboarding.oauthProviderStatus($store.onboarding.selectedProviderId)?.logo">
+                                                                <x-icon :name="$store.onboarding.oauthMark($store.onboarding.oauthProviderStatus($store.onboarding.selectedProviderId))"></x-icon>
+                                                            </template>
+                                                            <span class="oauth-account-status"
+                                                                  :class="{ 'needs-reconnect': $store.onboarding.oauthProviderStatus($store.onboarding.selectedProviderId)?.reconnect_required }"
+                                                                  x-show="$store.onboarding.oauthConnected($store.onboarding.selectedProviderId)"
+                                                                  role="img"
+                                                                  :aria-label="$store.onboarding.oauthProviderStatus($store.onboarding.selectedProviderId)?.reconnect_required ? 'Reconnect needed' : 'Connected'"></span>
                                                         </span>
                                                         <span class="oauth-status-copy">
                                                             <span class="oauth-status-label" x-text="$store.onboarding.selectedProviderName()"></span>

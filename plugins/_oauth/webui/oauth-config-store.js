@@ -465,6 +465,13 @@ export const store = createStore("oauthConfig", {
     return `${value}%`;
   },
 
+  // plenty left reads green, then amber and red as the window runs out
+  usageLevel(window) {
+    const left = this.remainingPercent(window);
+    if (!Number.isFinite(left)) return "";
+    return left > 25 ? "" : left > 10 ? "low" : "out";
+  },
+
   remainingPercent(window) {
     const remaining = Number(window?.remaining_percent);
     if (Number.isFinite(remaining)) return remaining;
@@ -595,6 +602,11 @@ export const store = createStore("oauthConfig", {
   slotCanUseModels(key) {
     const providerId = this.modelSlot(key).provider;
     return this.isOauthProvider(providerId) && this.providerConnected(providerId);
+  },
+
+  // the connected account behind a slot, for its logo
+  slotProvider(key) {
+    return this.slotCanUseModels(key) ? this.providerStatus(this.modelSlot(key).provider) : {};
   },
 
   activeProviderModels() {

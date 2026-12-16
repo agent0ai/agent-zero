@@ -245,3 +245,15 @@ def test_onboarding_success_filters_oauth_discovery_cards():
     assert "discovery-codex-oauth" in content
     assert "discovery-oauth-accounts" in content
     assert "includes(card.id)" in content
+
+
+def test_onboarding_account_cards_show_provider_logos():
+    wizard = (PROJECT_ROOT / "plugins/_onboarding/webui/onboarding.html").read_text(encoding="utf-8")
+    store_js = (PROJECT_ROOT / "plugins/_onboarding/webui/onboarding-store.js").read_text(encoding="utf-8")
+
+    assert '<img :src="provider.logo" alt="">' in wizard
+    assert "oauth-account-status" in wizard
+    assert "body:not(.light-mode) .oauth-account-mark.mono img" in wizard
+    assert "oauth-status-mark" not in wizard
+    assert "logo: oauth.logo || override.logo" in store_js
+    assert 'provider?.connected ? "check"' not in store_js

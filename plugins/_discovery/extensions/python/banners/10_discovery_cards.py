@@ -18,42 +18,26 @@ class DiscoveryCardsExtension(Extension):
         except Exception:
             return {}
 
-    def _oauth_usage_windows(self, summary: dict) -> list[dict]:
-        windows: list[dict] = []
+    def _oauth_accounts(self, summary: dict) -> list[dict]:
         accounts = summary.get("oauth_accounts") if isinstance(summary, dict) else {}
         connected = accounts.get("connected", []) if isinstance(accounts, dict) else []
-        for account in connected:
+        rows = []
+        for account in connected[:4]:
             if not isinstance(account, dict):
                 continue
-            provider_name = account.get("short_name") or account.get("display_name") or "Account"
-            for window in account.get("usage_windows") or []:
-                if not isinstance(window, dict):
-                    continue
-                windows.append({
-                    **window,
-                    "key": f'{account.get("provider_id", "oauth")}-{window.get("key", "usage")}',
-                    "title": f'{provider_name} {window.get("title") or "Usage"}',
-                })
-        return windows[:4]
-
-    def _oauth_account_chips(self, summary: dict) -> list[dict]:
-        accounts = summary.get("oauth_accounts") if isinstance(summary, dict) else {}
-        if not isinstance(accounts, dict):
-            return []
-        connected = accounts.get("connected") or []
-        available = accounts.get("available") or []
-        source = connected if connected else available
-        chips = []
-        for account in source[:4]:
-            if not isinstance(account, dict):
-                continue
-            chips.append({
+            reconnect = bool(account.get("reconnect_required"))
+            rows.append({
                 "provider_id": account.get("provider_id") or "",
                 "label": account.get("short_name") or account.get("display_name") or account.get("provider_id"),
-                "detail": account.get("account_label") if account.get("connected") else "Available",
-                "connected": bool(account.get("connected")),
+                "detail": "Reconnect needed" if reconnect else account.get("account_label") or "",
+                "reconnect_required": reconnect,
+                "logo": account.get("logo") or "",
+                "logo_mono": bool(account.get("logo_mono")),
+                "usage_windows": [
+                    window for window in account.get("usage_windows") or [] if isinstance(window, dict)
+                ][:2],
             })
-        return chips
+        return rows
 
     async def execute(self, banners: list = [], frontend_context: dict = {}, **kwargs):
         # Optional logic: only show specific cards if plugins aren't already configured.
@@ -143,14 +127,12 @@ class DiscoveryCardsExtension(Extension):
             else "",
             "cta_text": "Connect accounts" if not connected_count else "Manage accounts",
             "cta_action": "open-plugin-config:_oauth",
+            "cta_position": "top" if connected_count else "bottom",
             "dismissible": True,
             "priority": 40,
             "show_in_onboarding": True,
-            "account_chips": self._oauth_account_chips(oauth_summary),
+            "accounts": self._oauth_accounts(oauth_summary),
         }
-        usage_windows = self._oauth_usage_windows(oauth_summary)
-        if usage_windows:
-            oauth_card["usage_windows"] = usage_windows
         banners.append(oauth_card)
 
         # 6. Direct chat with a coding agent, until it is chosen in the Agent Client Protocol settings

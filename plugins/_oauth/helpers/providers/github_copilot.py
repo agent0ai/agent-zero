@@ -201,6 +201,8 @@ class GitHubCopilotOAuthProvider:
             short_name="GitHub Copilot",
             model_provider_id=GITHUB_COPILOT_PROVIDER_ID,
             icon="github",
+            logo="/plugins/_oauth/webui/assets/copilot.svg",
+            logo_mono=True,
             auth_flow="device_code",
             default_model=CURATED_MODELS[0],
             default_models=list(CURATED_MODELS),

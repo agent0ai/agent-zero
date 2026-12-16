@@ -73,6 +73,7 @@ class GeminiApiOAuthProvider:
             short_name="Google Cloud",
             model_provider_id=GEMINI_API_PROVIDER_ID,
             icon="google",
+            logo="/plugins/_oauth/webui/assets/gemini.svg",
             auth_flow="browser_pkce",
             default_model="gemini-3.5-flash",
             default_models=list(CURATED_MODELS),
