@@ -1,0 +1,188 @@
+<script type="module">
+  import { store } from "/plugins/_a0_acp/webui/direct-chat-store.js";
+</script>
+
+<!-- the Agents picker of direct chat: present only while that way is chosen in this plugin's settings -->
+<div x-data x-effect="$el.closest('.model-context-strip')?.classList.toggle('acp-chat-on', !!$store.acpChat?.enabled && !!$store.acpChat.agent)">
+<template x-if="$store.acpChat?.enabled && $store.chats?.selectedContext">
+  <div class="acp-chat"
+       x-data="{ open: '' }"
+       x-init="
+         $nextTick(() => $el.closest('.model-context-strip')?.prepend($el));
+         $store.acpChat.refresh($store.chats.selected);
+         $watch('$store.chats.selected', id => $store.acpChat.refresh(id));
+         $watch('$store.chats.selectedContext?.running', running => running || $store.acpChat.refresh($store.chats.selected));
+       "
+       @click.outside="open = ''"
+       @keydown.escape.window="open = ''">
+
+    <!-- who answers this chat -->
+    <div class="model-switcher-anchor">
+      <button type="button" class="btn-icon-action model-switcher-btn"
+              :class="{ 'has-override': !!$store.acpChat.agent }"
+              aria-haspopup="menu" :aria-expanded="open === 'agent'"
+              :aria-description="$store.acpChat.title() + ' answers this chat'"
+              @click="
+                open = open === 'agent' ? '' : 'agent';
+                if (open) $store.acpChat.loadReady();
+              ">
+        <template x-if="$store.acpChat.logo($store.acpChat.agent)">
+          <img class="acp-chat-logo" :class="{ mono: $store.acpChat.mono($store.acpChat.agent) }" :src="$store.acpChat.logo($store.acpChat.agent)" alt="">
+        </template>
+        <template x-if="!$store.acpChat.logo($store.acpChat.agent)">
+          <x-icon style="font-size: 16px;" name="terminal"></x-icon>
+        </template>
+        <span class="model-switcher-label" x-text="$store.acpChat.agent ? $store.acpChat.title() : 'Agents'"></span>
+        <x-icon style="font-size: 0.7rem;" :name="open === 'agent' ? 'expand_less' : 'expand_more'"></x-icon>
+      </button>
+
+      <div class="model-switcher-dropdown acp-chat-dropdown" role="menu" x-show="open === 'agent'" x-transition.opacity style="display: none;">
+        <button type="button" class="model-switcher-item acp-chat-item" :class="{ active: !$store.acpChat.agent }"
+                @click="$store.acpChat.set(''); open = ''">
+          <span class="acp-chat-logo acp-chat-a0" aria-hidden="true"></span>
+          <span class="acp-chat-name">Agent Zero</span>
+          <x-icon x-show="!$store.acpChat.agent" style="font-size: 15px;" name="check"></x-icon>
+        </button>
+        <div class="model-switcher-divider"></div>
+        <!-- only the agents installed where they run, and the one answering this chat -->
+        <template x-for="agent in $store.acpChat.listed" :key="agent.id">
+          <button type="button" class="model-switcher-item acp-chat-item"
+                  :class="{ active: $store.acpChat.agent === agent.id, missing: $store.acpChat.missing(agent.id) }"
+                  @click="$store.acpChat.set(agent.id); open = ''">
+            <template x-if="$store.acpChat.logo(agent.id)">
+              <img class="acp-chat-logo" :class="{ mono: $store.acpChat.mono(agent.id) }" :src="$store.acpChat.logo(agent.id)" alt="">
+            </template>
+            <template x-if="!$store.acpChat.logo(agent.id)">
+              <x-icon class="acp-chat-logo" style="font-size: 16px;" name="terminal"></x-icon>
+            </template>
+            <span class="acp-chat-name" x-text="agent.title"></span>
+            <span class="acp-chat-hint" x-show="$store.acpChat.missing(agent.id)">Not installed</span>
+            <x-icon x-show="$store.acpChat.agent === agent.id" style="font-size: 15px;" name="check"></x-icon>
+          </button>
+        </template>
+        <div class="acp-chat-note" x-show="!$store.acpChat.ready">Looking for your coding agents…</div>
+        <div class="acp-chat-note" x-show="$store.acpChat.ready && !$store.acpChat.ready.length"
+             x-text="'No coding agents found ' + ($store.acpChat.host ? 'on your connected computer.' : 'inside Agent Zero.')"></div>
+        <div class="acp-chat-connect" x-show="!$store.acpChat.host">
+          <x-icon aria-hidden="true" name="computer"></x-icon>
+          <span>For the agents on your computer, open Agent Zero in A0 Launcher or run <code>a0</code> in your terminal and connect.
+            <a href="https://www.agent-zero.ai/p/docs/launcher/#host-access" target="_blank" rel="noopener">How</a></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- the agent's own model and effort, or what keeps it from starting -->
+    <template x-if="$store.acpChat.agent && $store.acpChat.loading && !$store.acpChat.options.length">
+      <span class="acp-chat-loading" x-text="'Starting ' + $store.acpChat.title() + '…'"></span>
+    </template>
+    <template x-if="$store.acpChat.agent && $store.acpChat.problem && !$store.acpChat.loading">
+      <div class="model-switcher-anchor">
+        <button type="button" class="btn-icon-action model-switcher-btn acp-chat-problem"
+                aria-haspopup="dialog" :aria-expanded="open === 'problem'" :aria-description="$store.acpChat.problem.heading"
+                @click="open = open === 'problem' ? '' : 'problem'">
+          <x-icon style="font-size: 16px;" name="warning"></x-icon>
+          <span class="model-switcher-label" x-text="$store.acpChat.problem.label"></span>
+          <x-icon style="font-size: 0.7rem;" :name="open === 'problem' ? 'expand_less' : 'expand_more'"></x-icon>
+        </button>
+        <div class="model-switcher-dropdown acp-chat-dropdown acp-chat-help" role="dialog" x-show="open === 'problem'" x-transition.opacity style="display: none;">
+          <strong x-text="$store.acpChat.problem.heading"></strong>
+          <p x-text="$store.acpChat.problem.text"></p>
+          <button type="button" class="model-switcher-item acp-chat-item" @click="open = ''; $store.acpChat.loadOptions()">
+            <x-icon style="font-size: 16px;" name="refresh"></x-icon>
+            <span class="acp-chat-name">Check again</span>
+          </button>
+        </div>
+      </div>
+    </template>
+    <template x-for="option in ($store.acpChat.agent && !$store.acpChat.problem ? $store.acpChat.options : [])" :key="option.id + option.category">
+      <div class="model-switcher-anchor">
+        <button type="button" class="btn-icon-action model-switcher-btn"
+                aria-haspopup="menu" :aria-expanded="open === option.category" :aria-description="option.name"
+                @click="open = open === option.category ? '' : option.category">
+          <x-icon style="font-size: 16px;" :name="option.category === 'model' ? 'neurology' : 'psychology'"></x-icon>
+          <span class="model-switcher-label" x-text="$store.acpChat.label(option)"></span>
+          <x-icon style="font-size: 0.7rem;" :name="open === option.category ? 'expand_less' : 'expand_more'"></x-icon>
+        </button>
+        <div class="model-switcher-dropdown acp-chat-dropdown" role="menu" x-show="open === option.category" x-transition.opacity style="display: none;">
+          <template x-for="entry in option.values" :key="entry.value">
+            <button type="button" class="model-switcher-item acp-chat-item" :class="{ active: $store.acpChat.value(option) === entry.value }"
+                    @click="$store.acpChat.choose(option, entry.value); open = ''">
+              <span class="acp-chat-name">
+                <span x-text="entry.name"></span>
+                <small x-show="$store.acpChat.describe(entry)" x-text="$store.acpChat.describe(entry)"></small>
+              </span>
+              <x-icon x-show="$store.acpChat.value(option) === entry.value" style="font-size: 15px;" name="check"></x-icon>
+            </button>
+          </template>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+</div>
+
+<style>
+  .acp-chat { display: contents; }
+  /* a coding agent answers: Agent Zero's own preset, effort, profile and context controls do not apply */
+  .model-context-strip.acp-chat-on > :not(.acp-chat) { display: none !important; }
+  .acp-chat-dropdown { min-width: 260px; }
+  .acp-chat-connect {
+    display: flex;
+    gap: 8px;
+    max-width: 260px;
+    margin-top: 4px;
+    padding: 8px 10px 6px;
+    border-top: 1px solid var(--color-border);
+    color: var(--color-text-secondary);
+    font-size: 0.7rem;
+    line-height: 1.4;
+    white-space: normal;
+  }
+  .acp-chat-connect x-icon { flex: none; font-size: 15px; }
+  .acp-chat-connect a { color: inherit; text-decoration: underline; }
+  .acp-chat-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--color-text);
+    font-family: inherit;
+    text-align: left;
+  }
+  .acp-chat-item.missing .acp-chat-name,
+  .acp-chat-item.missing .acp-chat-logo { opacity: 0.5; }
+  .acp-chat-name { flex: 1; min-width: 0; }
+  .acp-chat-name small {
+    display: block;
+    opacity: 0.65;
+    font-size: 0.7rem;
+    line-height: 1.3;
+    white-space: normal;
+  }
+  .acp-chat-hint, .acp-chat-loading {
+    opacity: 0.6;
+    color: var(--color-text-secondary);
+    font-size: 0.7rem;
+    white-space: nowrap;
+  }
+  .acp-chat-loading { align-self: center; padding: 0 6px; }
+  .acp-chat-problem { color: var(--color-warning-text, #e79c23); }
+  .acp-chat-help { min-width: 300px; max-width: 340px; white-space: normal; }
+  .acp-chat-help strong { display: block; padding: 8px 10px 0; font-size: 0.8rem; }
+  .acp-chat-help p { margin: 4px 10px 8px; font-size: 0.75rem; line-height: 1.4; opacity: 0.8; }
+  .acp-chat-logo { width: 16px; height: 16px; flex: none; border-radius: 3px; }
+  body:not(.light-mode) img.acp-chat-logo.mono { filter: invert(1); }
+  .acp-chat-a0 {
+    background: currentColor;
+    -webkit-mask: url("/public/darkSymbol.svg") center / contain no-repeat;
+    mask: url("/public/darkSymbol.svg") center / contain no-repeat;
+  }
+  .acp-chat-note {
+    padding: 6px 10px 8px;
+    color: var(--color-text-secondary);
+    font-size: 0.7rem;
+    line-height: 1.35;
+  }
+</style>

@@ -78,7 +78,7 @@ Direct child DOX files:
 
 | Child | Scope |
 | --- | --- |
-| [_a0_acp/AGENTS.md](_a0_acp/AGENTS.md) | Agent Client Protocol: editor sessions and delegation to external ACP agents. |
+| [_a0_acp/AGENTS.md](_a0_acp/AGENTS.md) | Agent Client Protocol: editor sessions, delegation to external ACP agents and direct chat with them. |
 | [_a0_cleaner/AGENTS.md](_a0_cleaner/AGENTS.md) | Container storage scans, automatic housekeeping, reviewed cleanup and scheduler integration. |
 | [_a0_connector/AGENTS.md](_a0_connector/AGENTS.md) | HTTP and WebSocket connector integration with remote tools and runtime bridges. |
 | [_a2a_chat/AGENTS.md](_a2a_chat/AGENTS.md) | FastA2A agent-to-agent chat tool. |

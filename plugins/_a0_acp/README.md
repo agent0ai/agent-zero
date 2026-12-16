@@ -28,5 +28,17 @@ A0 CLI or A0 Launcher. Each coding agent uses its own installation and sign-in.
 Agent Zero never signs in for it, reads its credentials or calls its vendor.
 See the [Coding Agents and Editors guide](../../docs/guides/coding-agents.md).
 
+## Direct chat
+
+Choosing **Direct chat** in the settings adds an Agents picker below the
+message box. The agent picked for a chat answers it itself: the plugin replaces
+the chat's model turn (`Agent.monologue`) with one ACP turn, so no Agent Zero
+model sits in between. `helpers/direct_chat_client.py` is a small
+standard-library ACP client that runs where the agent lives, on the connected
+computer through host code execution or as a subprocess in the container, and
+reports the turn as JSON events that `helpers/direct_chat.py` turns into
+replies and steps. Direct chat is off by default and adds nothing to the
+interface until it is chosen.
+
 On startup, Agent Zero removes retired `usr/plugins/a0_acp` installations and
 their project or agent overrides. The bundled `_a0_acp` configuration is kept.

@@ -11,10 +11,10 @@ Agent Zero speaks the [Agent Client Protocol](https://agentclientprotocol.com)
   chat with Agent Zero through A0 CLI.
 
 In both, Agent Zero's own model runs the chat. To let a coding agent answer a
-chat itself, with no Agent Zero model in between and no API key, install the
-community plugin **ACP Direct Chat** from the Plugin Hub. The Agent Client
-Protocol settings link to it. In a direct chat the agent works with its own
-tools, not Agent Zero's.
+chat itself, with no Agent Zero model in between and no API key, choose
+**Direct chat** in the Agent Client Protocol settings and save. An **Agents**
+picker then appears below the message box. In a direct chat the agent works
+with its own tools, not Agent Zero's. See [Direct chat](#direct-chat).
 
 ## Delegate to a coding agent
 
@@ -91,6 +91,34 @@ needs a sign-in or reaches a limit, Agent Zero tells you and waits.
   key or a missing default model is the usual cause.
 - **Pi prints its version and skills before every answer:** set
   `"quietStartup": true` in `~/.pi/agent/settings.json`.
+
+## Direct chat
+
+Direct chat hands a chat's turns to a coding agent. It answers on its own
+plan, so the chat needs no API key.
+
+1. Open Settings, then Agent Client Protocol. Choose **Direct chat** and save.
+2. In a chat, open the **Agents** picker below the message box and choose an
+   agent. It lists the agents installed where they run: on your connected
+   computer, or inside Agent Zero when none is connected.
+
+From then on that chat is answered by the agent you picked:
+
+- Its messages stream in as replies, and its thoughts and actions appear as
+  steps. **Stop** stops it, and follow-ups continue the same session.
+- **Model** and **Effort** pickers appear next to the agent when it offers
+  them. Agent Zero's own preset, effort and profile selectors are hidden.
+- Choose **Agent Zero** in the picker to hand the chat back.
+- A new chat starts with your last choice. The settings can set Agent Zero or
+  one agent for new chats instead.
+- The agent names the chat: first your opening words, then its own title.
+- Add an agent of your own in the settings: a name and the command that
+  starts it in ACP mode, for example `gemini --acp`.
+
+Agent Zero's tools and memory recall are not part of a direct chat. With a
+model connected, memory still saves these sessions next to your other chats.
+If Agent Zero holds your message at its model setup card, picking an agent
+sends it.
 
 ## Use Agent Zero from your editor
 

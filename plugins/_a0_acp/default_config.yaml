@@ -5,3 +5,6 @@ host_file_access: read_write
 host_code_execution: true
 session_history: true
 
+direct_chat: false
+new_chats: last
+custom_agents: []

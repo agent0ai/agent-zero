@@ -153,8 +153,8 @@ class DiscoveryCardsExtension(Extension):
             oauth_card["usage_windows"] = usage_windows
         banners.append(oauth_card)
 
-        # 6. Direct chat with a coding agent, until the community plugin for it is installed
-        if not plugins.find_plugin_dir("acp_direct_chat"):
+        # 6. Direct chat with a coding agent, until it is chosen in the Agent Client Protocol settings
+        if not (plugins.get_plugin_config("_a0_acp") or {}).get("direct_chat"):
             banners.append({
                 "id": "discovery-acp-direct-chat",
                 "type": "hero",
