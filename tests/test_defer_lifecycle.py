@@ -206,7 +206,32 @@ def test_active_task_can_restart_from_its_snapshot():
         task.kill(terminate_thread=True)
 
 
-def test_async_result_waits_on_the_caller_loop_and_leaves_the_task_alone():
+def test_pending_async_result_does_not_block_interpreter_exit():
+    script = """
+import asyncio
+import threading
+from helpers.defer import DeferredTask
+
+waiting = threading.Event()
+child = DeferredTask("child").start_task(asyncio.sleep, 60)
+
+async def parent():
+    # Signal only once result() has yielded control to the parent loop.
+    asyncio.get_running_loop().call_soon(waiting.set)
+    await child.result()
+
+caller = DeferredTask("parent").start_task(parent)
+assert waiting.wait(5)
+assert caller.is_alive() and child.is_alive()
+# Deliberately leave both tasks running as the interpreter exits.
+"""
+    subprocess.run(
+        [sys.executable, "-c", script], timeout=10, check=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+
+def test_async_result_timeout_and_cancellation_leave_the_task_running():
     task = DeferredTask(thread_name=f"result-{uuid.uuid4().hex}")
     release = threading.Event()
 
@@ -215,31 +240,24 @@ def test_async_result_waits_on_the_caller_loop_and_leaves_the_task_alone():
             await asyncio.sleep(0.01)
         return "done"
 
-    def pool_threads():
-        return {t for t in threading.enumerate() if t.name.startswith("asyncio_")}
-
     async def waiters():
-        before = pool_threads()
         task.start_task(work)
         with pytest.raises(TimeoutError):
             await task.result(timeout=0.05)
         waiter = asyncio.create_task(task.result())
-        await asyncio.sleep(0.05)
-        parked = pool_threads() - before
+        await asyncio.sleep(0)
         waiter.cancel()
         with pytest.raises(asyncio.CancelledError):
             await waiter
         alive = task.is_alive()
         release.set()
-        return parked, alive, await task.result(timeout=2)
+        return alive, await task.result(timeout=2)
 
     try:
-        parked, alive, result = asyncio.run(waiters())
+        alive, result = asyncio.run(waiters())
     finally:
         release.set()
         task.kill(terminate_thread=True)
-    # A pool thread blocked on the result holds interpreter exit until the task ends.
-    assert not parked
     assert alive
     assert result == "done"
 

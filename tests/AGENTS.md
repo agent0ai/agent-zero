@@ -42,6 +42,7 @@
 
 - File destination changes need the tool, connector permission, and text freshness checks in `test_destination_files.py` and the real guest path and read-only mount check in `test_proot_runtime.py`.
 - Install root `requirements.txt` for application dependencies and suite tooling; plugin sandboxes still install their own runtime requirements. `test_browser_cdp.py` and `test_browser_cdp_actions.py` exercise the guest transport and captured form controls in a disposable profile. Set `CHROMIUM_BINARY` to the installed full executable when it is outside PATH. `test_browser_dom_security.py` uses the same native pipe and a loopback fixture for both origins. Keep Chromium site isolation enabled when checking page and isolated worlds.
+- `test_defer_lifecycle.py` checks interpreter exit in a subprocess with a parent still awaiting its child. Leave both tasks running to exercise shutdown.
 - Run `pytest` for broad changes.
 - Run `node --test tests/test_canvas_modes.mjs tests/test_component_moves.mjs` for workspace routing, close guards and retained component and extension moves; verify shared modal and isolated Save As rendering in a real browser.
 - Run `node --test tests/test_file_browser_views.mjs` for independent chat/embedded views, selection, and shared browser configuration. Run `pytest tests/test_file_browser_actions.py tests/test_file_browser_navigation.py` for local Trash, ZIP, exact names, concurrent uploads and picker contracts.
