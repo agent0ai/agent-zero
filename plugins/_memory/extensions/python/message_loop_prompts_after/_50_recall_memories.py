@@ -188,9 +188,13 @@ class RecallMemories(Extension):
                 )
                 return {}
         
-        # otherwise use the message and history as query
+        # otherwise search for the request alone: the embedding model reads only the start
+        # of a text, and history (the greeting first) would take most of that from the request
         else:
-            query = user_instruction + "\n\n" + history
+            content = loop_data.user_message.content if loop_data.user_message else ""
+            if isinstance(content, dict):
+                content = content.get("user_message") or content.get("user_intervention") or ""
+            query = str(content).strip()
 
         # if there is no query (or just dash by the LLM), do not continue
         if not query or len(query) <= 3:

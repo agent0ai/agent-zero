@@ -494,15 +494,16 @@ async def test_recall_returns_the_same_facts_with_episodes_present(timeline, mon
     agent = SimpleNamespace(
         read_prompt=lambda _name, **_kwargs: "prompt",
         parse_prompt=lambda _name, **kwargs: next(iter(kwargs.values())),
-        history=SimpleNamespace(output_text=lambda: "what did we do about the release?", all_messages=lambda: [SimpleNamespace(sequence=7)]),
+        history=SimpleNamespace(output_text=lambda: "ai: a greeting", all_messages=lambda: [SimpleNamespace(sequence=7)]),
         context=chat("chat-2"),
     )
+    asked = SimpleNamespace(content={"user_message": "what did we do about the release?"}, output_text=lambda: "user: {}")
     chats = {}
     monkeypatch.setattr(episodes, "AgentContext", SimpleNamespace(get=chats.get, all=lambda: list(chats.values())))
 
     async def recall():
         return await recall_module.RecallMemories(agent=agent).search_memories(
-            log_item=SimpleNamespace(update=lambda **_kwargs: None), loop_data=LoopData())
+            log_item=SimpleNamespace(update=lambda **_kwargs: None), loop_data=LoopData(user_message=asked))
 
     # facts sit at cosine 0.6 to the query, every episode at 1.0
     timeline.db.put([Document(page_content=f"fact {i}", metadata={"id": f"fact{i}", "area": area})
@@ -525,7 +526,11 @@ async def test_recall_returns_the_same_facts_with_episodes_present(timeline, mon
                      for text, seq in [("a kept", [7, 9]), ("a dropped", [3, 6])]])
     own = await recall()
     assert sorted(entry.splitlines()[1] for entry in own["episodes"].split("\n\n")) == ["a dropped", "a fold"]
-    assert len(embedded) == 3
+    # the search is for the request itself, without the history around it
+    assert embedded == ["what did we do about the release?"] * 3
+
+    asked.content = {"attachments": ["a.png"]}
+    assert await recall() == {} and len(embedded) == 3
 
 
 def test_recall_skips_what_superiors_and_subordinates_wrote_since_the_chat_began(monkeypatch):

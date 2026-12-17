@@ -108,7 +108,8 @@ async def test_recall_with_a_saved_config_returns_a_former_solution_as_a_memory(
     )
 
     result = await recall_module.RecallMemories(agent=agent).search_memories(
-        log_item=SimpleNamespace(update=lambda **_kwargs: None), loop_data=LoopData())
+        log_item=SimpleNamespace(update=lambda **_kwargs: None),
+        loop_data=LoopData(user_message=SimpleNamespace(content="the port is busy again", output_text=lambda: "")))
 
     assert result == {"memories": {"memories": docs()[0].page_content}}
 
