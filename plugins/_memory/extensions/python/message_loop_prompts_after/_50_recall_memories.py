@@ -4,7 +4,7 @@ from agent import LoopData
 from helpers import cache, dirty_json, errors, log, plugins
 
 # Direct import - this extension lives inside the memory plugin
-from plugins._memory.helpers.episodes import dated
+from plugins._memory.helpers.episodes import dated, recall_filter
 from plugins._memory.helpers.memory import Memory, get_agent_memory_subdir
 from plugins._memory.tools.memory import DEFAULT_THRESHOLD as DEFAULT_MEMORY_THRESHOLD
 
@@ -218,14 +218,12 @@ class RecallMemories(Extension):
         )
 
         # search for episodes; the setting is newer than configs saved before it
-        # this chat's own unfolded episodes are skipped while its history still holds their messages
-        held = next((int(message.sequence or 0) for message in self.agent.history.all_messages()), 0)
         episodes_max_result = set.get("memory_recall_episodes_max_result", 3)
         episodes = await db.search_similarity_threshold(
             query=query,
             limit=episodes_max_result,
             threshold=set["memory_recall_similarity_threshold"],
-            filter=f"area == '{Memory.Area.EPISODES.value}' and start <= end and (level > 0 or chat != '{self.agent.context.id}' or seq[1] < {held})",
+            filter=recall_filter(self.agent),  # not what the agent's history already holds
             embedding=embedding,
         )
 

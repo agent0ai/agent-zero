@@ -44,6 +44,42 @@ def _settings(agent: Agent) -> dict | None:
     return settings
 
 
+def lineage(context: AgentContext) -> set[str]:
+    """IDs of the chats that delegated down to this one and of those it delegated to."""
+    def parent(ctx: AgentContext) -> str:
+        return str(ctx.get_output_data("parent_context_id") or "")
+
+    line, above = set(), parent(context)
+    while above and above not in line:
+        line.add(above)
+        above = parent(superior) if (superior := AgentContext.get(above)) else ""
+    children: dict[str, list[str]] = {}
+    for other in AgentContext.all():
+        children.setdefault(parent(other), []).append(other.id)
+    below = [context.id]
+    while below:
+        new = [child for child in children.get(below.pop(), []) if child not in line]
+        line.update(new)
+        below += new
+    return line
+
+
+def recall_filter(agent: Agent):
+    """What auto-recall may bring back: episodes the agent's history does not already hold."""
+    context = agent.context
+    held = next((int(message.sequence or 0) for message in agent.history.all_messages()), 0)
+    # The chat's own unfolded episodes are skipped while its history still holds their messages.
+    own = Memory._get_comparator(
+        f"area == '{AREA}' and start <= end and (level > 0 or chat != '{context.id}' or seq[1] < {held})"
+    )
+    # So are those its superiors and subordinates wrote since it began: the same work told from the other
+    # side, which it holds as the assignment it got or the result it received.
+    line, began = lineage(context), _stamp(context.created_at.astimezone(Localization.get().get_tzinfo()))
+    return lambda metadata: own(metadata) and not (
+        metadata["level"] == 0 and metadata["chat"] in line and metadata["end"] >= began
+    )
+
+
 def start_turn(agent: Agent, loop_data: LoopData):
     if not _settings(agent):
         # Off means off: what happens meanwhile is not recorded later either.
@@ -96,7 +132,9 @@ async def record(agent: Agent, log_item: LogItem):
         log_item.update(heading="No new messages for an episode")
         return False
     end = now()
-    text = history.output_text([out for message in messages for out in message.output()], "assistant", "user")
+    # A subordinate is asked by its superior: named so, an entry never puts those requests in the user's mouth.
+    asker = "superior agent" if agent.number else "user"
+    text = history.output_text([out for message in messages for out in message.output()], "assistant", asker)
     text = await agent.call_utility_model(
         system=agent.read_prompt("memory.episode.sys.md"),
         message=agent.read_prompt("memory.episode.msg.md", content=text[-MAX_MSGS_CHARS:]),
