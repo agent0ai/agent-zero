@@ -103,7 +103,9 @@ class MemoryConsolidator:
 
         except asyncio.TimeoutError:
             PrintStyle().error(f"Memory consolidation timeout for area {area}")
-            return {"success": False, "memory_ids": []}
+            # A slow utility model must not cost the memory: it is stored as it came, unconsolidated.
+            db = await Memory.get(self.agent)
+            return {"success": False, "memory_ids": [await db.insert_text(new_memory, metadata)]}
 
         except Exception as e:
             PrintStyle().error(f"Memory consolidation error for area {area}: {str(e)}")
