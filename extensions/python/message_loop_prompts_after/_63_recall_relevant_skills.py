@@ -31,18 +31,10 @@ class RecallRelevantSkills(Extension):
         if not matches:
             return
 
-        lines: list[str] = []
-        for skill in matches:
-            name = skill.name.strip().replace("\n", " ")[:100]
-            desc = (skill.description or "").replace("\n", " ").strip()
-            if len(desc) > 220:
-                desc = desc[:220].rstrip() + "…"
-            lines.append(f"- {name}: {desc}")
-
-        if not lines:
-            return
+        # The system catalog already describes each skill.
+        names = [skill.name.strip().replace("\n", " ")[:100] for skill in matches]
 
         loop_data.extras_temporary["relevant_skills"] = self.agent.read_prompt(
             "agent.system.skills.relevant.md",
-            skills="\n".join(lines),
+            skills=", ".join(names),
         )

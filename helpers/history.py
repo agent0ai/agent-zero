@@ -1,9 +1,7 @@
 from abc import abstractmethod
-import asyncio
 from collections import OrderedDict
 from collections.abc import Mapping
 import json
-import math
 import uuid
 from typing import Coroutine, Literal, TypedDict, cast, Union, Dict, List, Any
 from helpers import messages, tokens, settings
@@ -13,16 +11,15 @@ from plugins._model_config.helpers.model_config import get_chat_model_config
 
 
 BULK_MERGE_COUNT = 3
-TOPICS_MERGE_COUNT = 3
+COMPRESSION_TARGET_RATIO = 0.8
 CURRENT_TOPIC_RATIO = 0.5
 HISTORY_TOPIC_RATIO = 0.3
 HISTORY_BULK_RATIO = 0.2
-CURRENT_TOPIC_ATTENTION_COMPRESSION = 0.65 # compress current topic's attention window to 65% of size
+CURRENT_TOPIC_ATTENTION_COMPRESSION = CURRENT_TOPIC_RATIO * COMPRESSION_TARGET_RATIO
 HISTORY_TOPIC_ATTENTION_COMPRESSION = 0 # compress history topic's attention window to 0% of size - only request and response remain intact
 LARGE_MESSAGE_TO_CURRENT_TOPIC_RATIO = 0.5
 LARGE_MESSAGE_TO_HISTORY_TOPIC_RATIO = 0.2
 RAW_MESSAGE_OUTPUT_TEXT_TRIM = 100
-COMPRESSION_TARGET_RATIO = 0.8
 
 
 class RawMessage(TypedDict):
@@ -231,25 +228,12 @@ class Topic(Record):
         return self.summary
 
     def compress_large_messages(self, message_ratio: float = CURRENT_TOPIC_RATIO * LARGE_MESSAGE_TO_CURRENT_TOPIC_RATIO) -> bool:
-        from plugins._model_config.helpers.model_config import get_chat_model_config
-        chat_cfg = get_chat_model_config()
-        ctx_length = int(chat_cfg.get("ctx_length", 128000))
-        ctx_history = float(chat_cfg.get("ctx_history", 0.7))
-        msg_max_size = (
-            ctx_length
-            * ctx_history
-            * message_ratio
-        )
+        msg_max_size = self.history._get_ctx_size_for_history() * message_ratio
         large_msgs = []
         for m, tok in zip(self.messages, self._message_tokens()):
-            if m.summary:
-                continue
-            # TODO refactor this
-            out = m.output()
-            text = output_text(out)
-            leng = len(text)
-            if tok > msg_max_size:
-                large_msgs.append((m, tok, leng, out))
+            if not m.summary and tok > msg_max_size:
+                out = m.output()
+                large_msgs.append((m, tok, len(output_text(out)), out))
         large_msgs.sort(key=lambda x: x[1], reverse=True)
         for msg, tok, leng, out in large_msgs:
             trim_to_chars = leng * (msg_max_size / tok)
@@ -280,19 +264,36 @@ class Topic(Record):
 
     async def compress_attention(self, ratio: float = CURRENT_TOPIC_ATTENTION_COMPRESSION) -> bool:
 
-        middle = len(self.messages) - 2
-        if middle < 2:
+        # Keep the initiating request and latest result. Size the oldest span by
+        # tokens, not turn count: one long tool result can dominate the window.
+        if len(self.messages) < 4:
             return False
-        cnt_to_sum = middle - math.floor(middle * ratio)
-        if cnt_to_sum < 1:
-            return False
-        msg_to_sum = self.messages[1 : cnt_to_sum + 1]
+        weights = self._message_tokens()
+        remove = sum(weights) - int(self.history._get_ctx_size_for_history() * ratio)
+        budget = self.history._summary_budget()
+        msg_to_sum = []
+        selected = 0
+        for msg, weight in zip(self.messages[1:-1], weights[1:-1]):
+            if selected + weight > budget:
+                break
+            msg_to_sum.append(msg)
+            selected += weight
+            if selected >= remove and len(msg_to_sum) >= 2:
+                break
+        if not msg_to_sum:
+            # The utility model can be much smaller than the chat model.
+            # Don't repeatedly submit a first record that cannot fit.
+            return self.compress_large_messages(budget / self.history._get_ctx_size_for_history())
         summary = await self.summarize_messages(msg_to_sum)
+        if not summary or not summary.strip():
+            return False
         sum_msg_content = self.history.agent.parse_prompt(
             "fw.msg_summary.md", summary=summary
         )
         sum_msg = Message(False, sum_msg_content)
-        self.messages[1 : cnt_to_sum + 1] = [sum_msg]
+        if sum_msg.get_tokens() >= selected:
+            return False
+        self.messages[1 : len(msg_to_sum) + 1] = [sum_msg]
         return True
 
     async def summarize_messages(self, messages: list[Message]):
@@ -561,7 +562,7 @@ class History(Record):
             )
 
             # safeguard against infinite loop in case LLM bloats the summary for some reason
-            if (curr + hist + bulk) >= prev_total:
+            if (curr + hist + bulk) <= target or (curr + hist + bulk) >= prev_total:
                 break
             prev_total = curr + hist + bulk
 
@@ -593,49 +594,65 @@ class History(Record):
 
     async def compress_topics(self) -> bool:
 
-        # 1. first identify large messages and compress them cheaply
+        # Hand off a contiguous run of completed topics in one call rather
+        # than summarizing every middle and then summarizing those summaries.
+        budget = self._summary_budget()
+        keep = self._get_ctx_size_for_history() * COMPRESSION_TARGET_RATIO * HISTORY_TOPIC_RATIO
+        remove = self.get_topics_tokens() - keep
+        bulk = Bulk(history=self)
+        selected = 0
         for topic in self.topics:
-            if topic.compress_large_messages(HISTORY_TOPIC_RATIO*LARGE_MESSAGE_TO_HISTORY_TOPIC_RATIO):
-                return True
-
-        # 2. summarize topics attention window one by one
-        for topic in self.topics:
-            if await topic.compress_attention(HISTORY_TOPIC_ATTENTION_COMPRESSION):
-                return True
-
-        # 3. move oldest topics to bulks in chunks
-        if self.topics:
-            count = TOPICS_MERGE_COUNT if len(self.topics) >= TOPICS_MERGE_COUNT else 1
-            chunk = self.topics[:count]
-            bulk = Bulk(history=self)
-            bulk.records.extend(chunk)
-            await bulk.summarize()
+            weight = topic.get_tokens()
+            if selected + weight > budget:
+                break
+            bulk.records.append(topic)
+            selected += weight
+            if selected >= remove:
+                break
+        if bulk.records:
+            summary = await bulk.summarize()
+            if not summary or not summary.strip() or bulk.get_tokens() >= selected:
+                return False
             self.bulks.append(bulk)
-            self.topics[:count] = []
+            del self.topics[:len(bulk.records)]
             return True
-        return False
+        if not self.topics:
+            return False
+        oldest = self.topics[0]
+        limit = min(
+            HISTORY_TOPIC_RATIO * LARGE_MESSAGE_TO_HISTORY_TOPIC_RATIO,
+            budget / self._get_ctx_size_for_history(),
+        )
+        if oldest.compress_large_messages(limit):
+            return True
+        return await oldest.compress_attention(HISTORY_TOPIC_ATTENTION_COMPRESSION)
+
+    def _summary_budget(self) -> int:
+        from plugins._model_config.helpers.model_config import get_utility_model_config
+
+        cfg = get_utility_model_config(self.agent)
+        length = int(cfg.get("ctx_length") or 128000)
+        return int(length * float(cfg.get("ctx_input", 0.7)))
 
     async def compress_bulks(self):
-        # merge bulks if possible
-        compressed = await self.merge_bulks_by(BULK_MERGE_COUNT)
-        # remove oldest bulk if necessary
-        if not compressed:
-            self.bulks.pop(0)
-            return True
-        return compressed
+        return await self.merge_bulks_by(BULK_MERGE_COUNT)
 
     async def merge_bulks_by(self, count: int):
-        # if bulks is empty, return False
-        if len(self.bulks) == 0:
+        # Merge only the oldest batch. Rewriting the whole archive also
+        # re-summarizes any trailing singleton without freeing useful space.
+        batch = self.bulks[:count]
+        if len(batch) < 2:
             return False
-        # merge bulks in groups of count, even if there are fewer than count
-        bulks = await asyncio.gather(
-            *[
-                self.merge_bulks(self.bulks[i : i + count])
-                for i in range(0, len(self.bulks), count)
-            ]
-        )
-        self.bulks = bulks
+        budget = self._summary_budget()
+        selected = sum(bulk.get_tokens() for bulk in batch)
+        while len(batch) > 1 and selected > budget:
+            selected -= batch.pop().get_tokens()
+        if len(batch) < 2:
+            return False
+        merged = await self.merge_bulks(batch)
+        if not merged.summary or not merged.summary.strip() or merged.get_tokens() >= selected:
+            return False
+        self.bulks[:len(batch)] = [merged]
         return True
 
     async def merge_bulks(self, bulks: list[Bulk]) -> Bulk:

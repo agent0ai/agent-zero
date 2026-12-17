@@ -725,6 +725,7 @@ def test_agents_md_protocol_excludes_project_root_and_keeps_subdir(
     )
     projects.create_project("demo", {"title": "Demo"})
     (tmp_path / "AGENTS.md").write_text("framework doc", encoding="utf-8")
+    (tmp_path / "usr" / "AGENTS.md").write_text("workspace doc", encoding="utf-8")
     project_root = tmp_path / "usr" / "projects" / "demo"
     (project_root / "AGENTS.md").write_text("project root doc", encoding="utf-8")
     api_dir = project_root / "api"
@@ -736,8 +737,11 @@ def test_agents_md_protocol_excludes_project_root_and_keeps_subdir(
         [str(api_dir / "handler.py")],
     )
 
-    assert "framework doc" in protocol
-    assert "api doc" in protocol
+    assert "framework doc" not in protocol
+    assert protocol.count("workspace doc") == 1
+    assert protocol.index("workspace doc") < protocol.index("api doc")
+    framework = projects.build_agents_md_protocol("demo", [str(tmp_path / "prompts")])
+    assert framework.count("framework doc") == 1
     assert "project root doc" not in protocol
 
 

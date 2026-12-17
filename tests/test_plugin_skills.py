@@ -129,3 +129,13 @@ async def test_web_search_skill_declares_the_search_engine_tool(monkeypatch):
     assert type(tool).__name__ == "SearchEngine"
     agent.loop_data.current_tool = tool
     await EnforceToolPolicy(agent).execute(tool_name="search_engine", tool_args={"query": "agent zero docs"})
+
+
+def test_sandboxing_skill_is_discoverable_for_guest_failures(monkeypatch):
+    plugin = ROOT / "plugins/_sandboxing"
+    skill = skills.skill_from_markdown(plugin / "skills/sandboxing/SKILL.md")
+    assert skill and skill.name == "sandboxing" and len(skill.description) <= 100
+    monkeypatch.setattr(skills, "list_skills", lambda *args, **kwargs: [skill])
+    assert skills.search_skills("sandbox permission denied", limit=1)[0].name == skill.name
+    prompt = (plugin / "prompts/agent.extras.code_execution_destinations.md").read_text()
+    assert "load `sandboxing`" in prompt and "Simulated root" in prompt

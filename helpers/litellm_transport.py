@@ -444,13 +444,16 @@ class LiteLLMTransport:
                 scope = {"affinity": self.policy.cache_key, "tools": response_kwargs.get("tools")}
                 self.history_prefix_hash = responses_history.prefix_hashes(prefix, scope)[-1]
                 self.history_extras = responses_history.prompt_extras(prompt, prefix)
-                if self.history_extras and isinstance(context.get("extras"), str):
-                    self.history_extras = context["extras"]
-                    prompt = deepcopy(prefix)
-                    responses_history.append_extras(prompt, self.history_extras)
-                response_kwargs["input"] = responses_history.project_history(
-                    prompt, context.get("groups", []), scope,
+                masked_extras = context.get("extras") if self.history_extras else None
+                replayed: list[str] = []
+                projected = responses_history.project_history(
+                    prefix if isinstance(masked_extras, str) else prompt,
+                    context["groups"], scope, replayed_extras=replayed,
                 )
+                if isinstance(masked_extras, str):
+                    self.history_extras = responses_history.compact_extras(masked_extras, replayed)
+                    responses_history.append_extras(projected, self.history_extras)
+                response_kwargs["input"] = projected
         return {
             "model": self.model,
             "stream": stream,

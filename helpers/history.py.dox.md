@@ -72,7 +72,7 @@
 - `_is_embedded_data(obj: object) -> bool`
 - `_json_dumps(obj)`
 - `_json_loads(obj)`
-- Notable constants/configuration names: `BULK_MERGE_COUNT`, `TOPICS_MERGE_COUNT`, `CURRENT_TOPIC_RATIO`, `HISTORY_TOPIC_RATIO`, `HISTORY_BULK_RATIO`, `CURRENT_TOPIC_ATTENTION_COMPRESSION`, `HISTORY_TOPIC_ATTENTION_COMPRESSION`, `LARGE_MESSAGE_TO_CURRENT_TOPIC_RATIO`, `LARGE_MESSAGE_TO_HISTORY_TOPIC_RATIO`, `RAW_MESSAGE_OUTPUT_TEXT_TRIM`, `COMPRESSION_TARGET_RATIO`.
+- Notable constants/configuration names: `BULK_MERGE_COUNT`, `CURRENT_TOPIC_RATIO`, `HISTORY_TOPIC_RATIO`, `HISTORY_BULK_RATIO`, `CURRENT_TOPIC_ATTENTION_COMPRESSION`, `HISTORY_TOPIC_ATTENTION_COMPRESSION`, `LARGE_MESSAGE_TO_CURRENT_TOPIC_RATIO`, `LARGE_MESSAGE_TO_HISTORY_TOPIC_RATIO`, `RAW_MESSAGE_OUTPUT_TEXT_TRIM`, `COMPRESSION_TARGET_RATIO`.
 
 ## Runtime Contracts
 
@@ -82,10 +82,11 @@
 - `Message.from_dict()` normalizes legacy AI Responses metadata through `LLMResult.metadata()` so loaded chats shed transient payloads while unrelated metadata and non-AI tool-result inputs remain intact.
 - `Message.from_dict()` passes saved token counts to the constructor to avoid recounting restored messages. It still restores the saved value after the summary, preserving zero/missing-count lazy recalculation against the summarized content.
 - Topic token totals and large-message compression include retained extras snapshots when the selected model uses Responses. Chat Completions keeps text-only accounting. Summarized messages/topics no longer contribute snapshot overhead; unchanged records conservatively count it even when replay eligibility later changes.
+- Automatic compression starts only above the effective chat history limit. Use the utility `ctx_length × ctx_input` as a batch estimate. Size active middle spans by token weight, preserving the first and last messages during summarization. Batch contiguous oldest finished topics into a bulk with original records, falling back to partial compression for an oversized topic. Merge only the oldest fitting group of at least two bulks. Reject blank or non-shrinking summaries; stop once the combined history reaches 80% of its limit. Per-record truncation remains a separate fallback.
 - `output_langchain()` removes leading assistant messages after grouping so provider histories always begin with a user turn; the WebUI greeting remains persisted and displayed but is not sent as an orphaned assistant message.
 - `_json_dumps()` emits compact JSON (`","`, `":"` separators) for serialized history and generated non-string user-turn content.
 - Observed side-effect areas: filesystem writes, filesystem deletion, model calls, plugin state, settings/state persistence, secret handling.
-- Imported dependency areas include: `abc`, `asyncio`, `collections`, `collections.abc`, `enum`, `helpers`, `json`, `langchain_core.messages`, `math`, `plugins._model_config.helpers.model_config`, `typing`, `uuid`.
+- Imported dependency areas include: `abc`, `collections`, `collections.abc`, `enum`, `helpers`, `json`, `langchain_core.messages`, `plugins._model_config.helpers.model_config`, `typing`, `uuid`.
 
 ## Key Concepts
 

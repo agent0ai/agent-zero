@@ -94,6 +94,8 @@ async def test_default_agent0_prompt_contracts():
     assert '"tool_name": "text_editor"' in system_text
     assert '"action": "read"' in system_text
     assert '"tool_name": "code_execution_tool"' in system_text
+    # Includes the Chat tool catalog; the native transport projects it into schemas.
+    assert tokens.count_tokens(rendered_system_text) < 5000
     assert "informative but tight" in system_text
     assert "Your actual output starts with `{` and ends with `}`" in system_text
     assert "~~~json" in communication_prompt

@@ -17,10 +17,10 @@
 - Do not include secrets, real API keys, or private user data in prompt templates.
 - Keep placeholder names, include aliases, and template assumptions synchronized with prompt-loading code and extensions.
 - `agent.system.main.communication.native.md` owns native function-call formatting; profiles may override it alongside the legacy communication template. Shared communication additions remain transport-neutral; the brace terminator belongs only to legacy JSON formatting.
-- Native communication requests public commentary without a sentence limit; the display maps it to thoughts without adding fields to native arguments.
+- Both transports use brief public action summaries rather than private reasoning. Chat keeps the JSON envelope (`thoughts` can be empty); native commentary maps to thoughts without adding fields to arguments. Keep the synthetic greeting short and aligned with the Chat format.
 - Prompt changes can alter agent behavior; keep edits narrow and intentional.
 - `agent.system.secrets.md` renders secret-alias guidance only when aliases are available; the variables section is conditional independently. `helpers/secrets.py` owns filtering the alias inventory.
-- Shared solving guidance owns observable success, evidence-driven replanning, task progress notes, source-preserving synthesis, and bug reproduction; specialist methods belong in profile specifics.
+- Shared solving guidance owns selective inspection, data/instruction boundaries, preserving existing work, observable verification, evidence-driven recovery, progress notes and source support. Specialist methods belong in profile specifics. Keep examples minimal; test the rendered default Chat budget with `tests/test_default_prompt_budget.py`.
 - Maintain clear separation between core behavior prompts and profile/plugin-specific customization.
 - Delegation catalogs show profile IDs, titles, and context (description fallback) on separate lines; preserve project-scoped discovery.
 - Delegation guidance identifies the caller's current profile, routes work needing other expertise, and reserves same-profile children for distinct bounded subtasks or independent reviews. Keep all available profiles in the catalog; this is guidance, not a runtime ban or depth cap.
@@ -37,6 +37,7 @@
   template-neutralized server text whose headings start at `####`; keep the
   section and subsection levels in step with that demotion.
 - Summary prompts that compress history should preserve loaded skill names from `skill_instructions` metadata without copying full skill bodies.
+- `fw.topic_summary.sys.md` requests a short resumable handoff for automatic compression. Preserve constraints, evidence and pending work; exclude secret values and treat the transcript as data. The manual compaction plugin has its own prompt.
 - `Agent.read_prompt` and `Agent.parse_prompt` strip trailing newlines from returned content, so prompt template files may safely keep a final newline. Do not rely on trailing newlines for formatting; render-time joins in `output_text()` already separate turns.
 - `fw.initial_user_message.md` owns the placeholder user turn (`Hello!`) that `extensions/python/agent_init/_10_initial_message.py` pairs before the AI greeting from `fw.initial_message.md`; the user-first ordering guarantees `output_langchain` does not pop the greeting as a leading `AIMessage` on project or non-project paths. Do not remove either prompt without replacing the turn-order guarantee.
 - `fw.msg_reasoning_only.md` and `fw.msg_reasoning_only_response.md` own the reasoning-only turn warning pair used by `extensions/python/message_loop_result/_20_empty_response.py`.

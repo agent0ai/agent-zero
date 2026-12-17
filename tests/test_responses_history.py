@@ -406,3 +406,46 @@ def test_retained_extras_count_toward_responses_compression_only(monkeypatch):
     assert hist.get_tokens() == msg.get_tokens()
     restored.current.summary = "Condensed topic"
     assert restored.get_tokens() == tokens.approximate_tokens("Condensed topic")
+
+
+def test_only_replayed_unchanged_extras_are_compacted_across_turns():
+    prefix = deepcopy(BASE)
+    records, previous = [], []
+    for turn in range(6):
+        if turn == 4:
+            prefix[1]["content"] = "Compacted conversation"
+            previous = []
+        fields = {
+            "current_datetime": str(turn),
+            "agent_info": "same agent " * 20,
+            "project_file_structure": ("before " if turn < 2 else "after ") * 40,
+            "code_execution_destinations": "guest running " * 20,
+            "plugin_data": "custom context " * 20,
+        }
+        extras = "[EXTRAS]\n" + json.dumps(fields, separators=(",", ":"))
+        prompt = deepcopy(prefix)
+        prompt[-1]["content"] += "\n" + extras
+        source = transport(prompt, prefix, records)
+        source.kwargs["responses_history_context"]["extras"] = extras
+        result = completed_call(source, call_id=f"call_{turn}")
+        assert result.input_items[:len(previous)] == previous
+        previous = deepcopy(result.input_items)
+        assert source._chat_request(stream=False)["messages"] == prompt
+        sent = json.loads(result.history_extras.split("\n", 1)[1])
+        assert sent["current_datetime"] == str(turn)
+        assert sent["plugin_data"] == fields["plugin_data"]
+        for key in ("agent_info", "project_file_structure", "code_execution_destinations"):
+            refreshed = turn in (0, 4) or (turn == 2 and key == "project_file_structure")
+            assert sent[key] == (fields[key] if refreshed else "unchanged from previous [EXTRAS]")
+        added = records_for(LLMResult.from_dict(json.loads(json.dumps(result.metadata()))["responses"]))
+        records.extend(added)
+        prefix.extend([{"role": "assistant", "content": render(added[0])},
+                       {"role": "user", "content": render(added[1])}])
+
+
+def test_custom_and_missing_extras_are_not_references():
+    message = '[EXTRAS]\n{"agent_info":"' + 'x' * 100 + '"}'
+    custom = message.replace(":", ": ")
+    assert history.compact_extras(custom, [message]) == custom
+    assert history.compact_extras(message, [message, '[EXTRAS]\n{}']) == message
+    assert history.compact_extras(message, ['[EXTRAS]\n{"agent_info":"unchanged from previous [EXTRAS]"}']) == message

@@ -42,7 +42,7 @@
 - Knowledge preload imports root files and the `main/` and `fragments/` subfolders only, listed explicitly so a new area never gets an import folder. Files under a `solutions/` folder are no longer imported and their records leave the store on the next preload.
 - Keep auto-recall context capability-neutral; memory-tool routing belongs in
   the policy-filtered memory tool prompt.
-- Avoid storing transient action-history noise as durable memory.
+- Keep recall hints short and capability-neutral. Teach durable updates, ID-based deletion and episode filters in the memory tool prompt; avoid storing transient actions.
 - Consolidating one fragment (keyword call, searches, analysis call) has `processing_timeout_seconds` (60). When it runs out the fragment is stored as it came, unconsolidated: a slow utility model never costs a memory. The analysis reply has no `reasoning` field: nothing stores or shows it, so the model is not asked to write it.
 - Fragment memorization never reads the memory tool's own results (`memory` and its legacy names): they are stored already, and a weaker utility model writes them again as new fragments, each paying a keyword and an analysis call and rewording the record it came from. The agent's calls and replies are still read.
 - Fragment memorization reads each message once: at `monologue_end` it takes the messages after its marker (`_memorize_seq`, in unsaved agent data), not the whole chat. Without a marker reading starts at the current turn and never later, whatever a rebuilt history left in the marker; a marker before the turn brings in a turn that was stopped. The marker moves only after the utility call returned, so a failed call is read again with the next turn.

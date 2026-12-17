@@ -6,4 +6,4 @@ path: {{project_path}}
 rules:
 - work inside {{project_path}}
 - do not rename project dir or change `.a0proj` unless asked
-- follow active project instructions when provided
+- follow project instructions supplied in `[PROTOCOL]`; no need to rescan `.a0proj` for them

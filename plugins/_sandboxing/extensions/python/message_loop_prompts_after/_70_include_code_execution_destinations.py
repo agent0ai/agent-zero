@@ -12,10 +12,15 @@ class IncludeCodeExecutionDestinations(Extension):
         if self.agent is None:
             return
         destinations = await get_code_execution_destinations(self.agent)
-        lines = [
-            f"- `{item.id}` — {item.label} ({item.status}): {item.description}"
-            for item in destinations
-        ]
+        lines = []
+        sandboxes: dict[tuple[str, str], list[str]] = {}
+        for item in destinations:
+            if item.kind == "sandbox" and item.id != "default":
+                sandboxes.setdefault((item.status, item.description), []).append(f"`{item.id}`")
+            else:
+                lines.append(f"- `{item.id}` — {item.label} ({item.status}): {item.description}")
+        for (status, description), names in sandboxes.items():
+            lines.append(f"- {', '.join(names)} ({status}): {description}")
         loop_data.extras_temporary["code_execution_destinations"] = self.agent.read_prompt(
             "agent.extras.code_execution_destinations.md",
             destinations="\n".join(lines),

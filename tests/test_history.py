@@ -54,3 +54,103 @@ def test_restored_message_without_token_count_recounts_using_summary(monkeypatch
     assert counted == ["user: original", "user: summary"]
     assert restored.get_tokens() == 7
     assert len(counted) == 2
+
+
+@pytest.fixture
+def compact_history(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from plugins._model_config.helpers import model_config
+
+    agent = SimpleNamespace(
+        read_prompt=lambda name, **kwargs: str(kwargs),
+        parse_prompt=lambda name, summary: summary,
+        call_utility_model=AsyncMock(return_value="Short handoff"),
+    )
+    monkeypatch.setattr(history, "get_chat_model_config", lambda current: {"ctx_length": 20000, "ctx_history": 0.5})
+    monkeypatch.setattr(model_config, "get_utility_model_config", lambda current: {"ctx_length": 20000})
+    return history.History(agent)
+
+
+@pytest.mark.asyncio
+async def test_active_compaction_sizes_by_tokens_and_preserves_tail(compact_history):
+    hist = compact_history
+    for i, size in enumerate([500, 2200, 2100, 2200, 800, 900, 900, 400]):
+        hist.add_message(bool(i % 2), f"step {i}", tokens=size)
+    original = list(hist.current.messages)
+    assert not await hist.compress()  # exactly at the budget
+    hist.add_message(False, "latest", tokens=100)
+    assert await hist.compress()
+    hist.agent.call_utility_model.assert_awaited_once()
+    assert hist.current.messages[0] is original[0]
+    assert hist.current.messages[1].content == "Short handoff"
+    assert hist.current.messages[2:-1] == original[4:]
+    assert hist.current.messages[-1].content == "latest"
+    assert not await hist.compress()
+
+
+@pytest.mark.asyncio
+async def test_completed_topics_batch_and_roundtrip(compact_history):
+    hist = compact_history
+    for topic in range(20):
+        hist.new_topic()
+        for step in range(5):
+            hist.add_message(bool(step % 2), f"topic {topic} step {step}", tokens=105)
+    original = hist.all_messages()
+    assert await hist.compress()
+    hist.agent.call_utility_model.assert_awaited_once()
+    assert len(hist.bulks) == 1 and len(hist.bulks[0].records) == 15
+    assert hist.all_messages() == original
+    assert hist.output()[0]["content"] == "Short handoff"
+    assert hist.output()[1]["content"] == "topic 15 step 0"
+    restored = history.deserialize_history(hist.serialize(), hist.agent)
+    assert restored.output() == hist.output()
+    assert not await restored.compress()
+
+
+@pytest.mark.asyncio
+async def test_small_utility_window_stops_at_total_target(compact_history, monkeypatch):
+    hist = compact_history
+    from plugins._model_config.helpers import model_config
+
+    monkeypatch.setattr(model_config, "get_utility_model_config", lambda current: {"ctx_length": 6200, "ctx_input": 0.5})
+    for i in range(10):
+        hist.add_message(False, f"request {i}", tokens=1000)
+        hist.new_topic()
+    hist.add_message(False, "new", tokens=200)
+    assert await hist.compress()
+    hist.agent.call_utility_model.assert_awaited_once()
+    assert len(hist.bulks[0].records) == 3
+    assert len(hist.topics) == 7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("summary", ["  ", "bloat " * 10000])
+@pytest.mark.parametrize("closed", [True, False])
+async def test_reject_useless_handoff_without_rewriting(compact_history, summary, closed):
+    hist = compact_history
+    for i in range(11):
+        hist.add_message(bool(i % 2), str(i), tokens=1000)
+    if closed:
+        hist.new_topic()
+    hist.agent.call_utility_model.return_value = summary
+    before = hist.serialize()
+    assert not await hist.compress()
+    assert hist.serialize() == before
+
+
+@pytest.mark.asyncio
+async def test_archive_merge_leaves_recent_summaries_and_singletons_alone(compact_history):
+    hist = compact_history
+    for i in range(4):
+        bulk = history.Bulk(hist)
+        bulk.summary = f"topic {i} " * 100
+        hist.bulks.append(bulk)
+    original = list(hist.bulks)
+    assert await hist.compress_bulks()
+    hist.agent.call_utility_model.assert_awaited_once()
+    assert hist.bulks[0].records == original[:3]
+    assert hist.bulks[1] is original[-1]
+    hist.bulks = hist.bulks[:1]
+    assert not await hist.compress_bulks()
+    hist.agent.call_utility_model.assert_awaited_once()

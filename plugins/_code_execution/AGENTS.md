@@ -8,7 +8,7 @@
 
 - `tools/` owns the code execution and input tools.
 - `helpers/` owns local shell and TTY session management.
-- `prompts/` owns execution prompt and runtime response fragments.
+- `prompts/` owns session, routing and execution instructions with one terminal example; live destinations and sandbox write limits belong in destination extras.
 - `default_config.yaml`, `plugin.yaml`, `extensions/`, and `webui/` own settings, metadata, hooks, and UI config.
 
 ## Local Contracts

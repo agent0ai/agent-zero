@@ -630,8 +630,12 @@ def build_agents_md_protocol(name: str, targets: Iterable[str] = ()) -> str:
         else ""
     }
     entries = []
+    # User projects inherit workspace rules, not the framework's contributor manual.
+    workspace = os.path.realpath(files.get_abs_path("usr"))
     for target in [get_project_folder(name), *targets]:
-        for path, content in get_agents_md_chain(files.get_abs_path(""), target):
+        inside_workspace = files.is_in_dir(os.path.realpath(files.fix_dev_path(target)), workspace)
+        root = workspace if inside_workspace else files.get_abs_path("")
+        for path, content in get_agents_md_chain(root, target):
             if (real := os.path.realpath(path)) not in seen:
                 seen.add(real)
                 entries.append((path, content))

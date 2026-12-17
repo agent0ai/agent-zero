@@ -711,6 +711,15 @@ def test_image_count_covers_raw_and_plain_history_content():
     assert sum(window["usage"].values()) == 100
 
 
+def test_deepseek_prompt_cache_hits():
+    assert usage.provider_usage_snapshot({"prompt_tokens": 2000, "prompt_cache_hit_tokens": 1536}) == {
+        "input_tokens": 2000, "cached_tokens": 1536,
+    }
+    assert usage.provider_usage_snapshot({
+        "prompt_tokens_details": {"cached_tokens": 0}, "prompt_cache_hit_tokens": 500,
+    }) == {"cached_tokens": 0}
+
+
 def test_provider_usage_is_optional():
     data = {}
     agent = SimpleNamespace(

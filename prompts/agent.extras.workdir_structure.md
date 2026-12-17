@@ -1,9 +1,4 @@
-# File structure of working directory {{folder}}
-- this is filtered overview not full scan
-- list yourself if needed
-- maximum depth: {{max_depth}}
-- ignored:
+{{folder}} (filtered, depth {{max_depth}}; inspect further as needed)
+Ignored:
 {{gitignore}}
-
-## file tree
 {{file_structure}}

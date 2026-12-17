@@ -20,7 +20,7 @@
 - Preserve public helper APIs used by core code and plugins unless all callers, docs, and tests are updated.
 - Use structured parsers and serializers for YAML, JSON, paths, and URLs instead of ad hoc string handling.
 - Keep path handling constrained to intended roots for user files, uploads, downloads, projects, and workdirs.
-- Project metadata defaults must remain backwards-compatible; missing `include_agents_md` is treated as enabled, project instruction file content is injected with an explicit source path, and active-project AGENTS.md path-chain guidance is assembled into prompt protocol without duplicating the project root AGENTS.md. The protocol also covers folders recorded per agent by `remember_agents_md_target`, listing each file once, parents first.
+- Project metadata defaults must remain backwards-compatible; missing `include_agents_md` is treated as enabled, project instruction file content is injected with an explicit source path, and active-project AGENTS.md path-chain guidance is assembled into prompt protocol without duplicating the project root AGENTS.md. Workspace targets inherit from `usr/`, not the framework root. The protocol also covers folders recorded per agent by `remember_agents_md_target`, listing each file once, parents first.
 - Do not hardcode secrets, provider keys, local absolute paths, or environment-specific values.
 - `helpers.ws_limits` owns the process-start WebSocket payload ceiling shared by
   transport configuration and connector capability negotiation. Protocol

@@ -196,7 +196,42 @@ def prepare_groups(
     return groups
 
 
-def project_history(items: list[dict], groups: list[dict], scope: dict) -> list[dict]:
+_EXTRAS_HEADER = "[EXTRAS]\n"
+_REPEATABLE = ("agent_info", "code_execution_destinations", "project_file_structure")
+_UNCHANGED = "unchanged from previous [EXTRAS]"
+
+
+def compact_extras(current: str, replayed: list[str]) -> str:
+    """Reference only snapshots actually present in this provider request."""
+    if not replayed or not current.startswith(_EXTRAS_HEADER):
+        return current
+    values = _json_object(current[len(_EXTRAS_HEADER):])
+    if not values or _EXTRAS_HEADER + _extras_json(values) != current:
+        return current  # custom formatting or malformed/masked JSON
+    pending = {
+        key for key in _REPEATABLE
+        if isinstance(values.get(key), str) and len(values[key]) > len(_UNCHANGED)
+    }
+    for snapshot in reversed(replayed):
+        if not pending or not snapshot.startswith(_EXTRAS_HEADER):
+            break
+        previous = _json_object(snapshot[len(_EXTRAS_HEADER):]) or {}
+        for key in pending.copy():
+            if previous.get(key) == _UNCHANGED:
+                continue
+            pending.remove(key)
+            if previous.get(key) == values[key]:
+                values[key] = _UNCHANGED
+    return _EXTRAS_HEADER + _extras_json(values)
+
+
+def _extras_json(values: dict) -> str:
+    return json.dumps(values, ensure_ascii=False, separators=(",", ":"))
+
+
+def project_history(
+    items: list[dict], groups: list[dict], scope: dict, *, replayed_extras: list[str] | None = None,
+) -> list[dict]:
     indices = {value: index for index, value in enumerate(prefix_hashes(items, scope))}
     replacements = {}
     extras = {}
@@ -235,6 +270,8 @@ def project_history(items: list[dict], groups: list[dict], scope: dict) -> list[
     while index < len(items):
         if index in extras:
             append_extras(result, extras[index])
+            if replayed_extras is not None:
+                replayed_extras.append(extras[index])
         if index in replacements:
             result.extend(deepcopy(replacements[index]))
             index += 2

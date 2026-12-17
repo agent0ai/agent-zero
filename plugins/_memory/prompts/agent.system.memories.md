@@ -1,8 +1,4 @@
 # Memories on the topic
-- following are memories about current topic
-- do not overly rely on them they might not be relevant
-- when timestamps are present, use them as a soft staleness signal: newer/current memories usually win for mutable facts
-- old memories can still be valid durable preferences or project facts; do not ignore or delete them only because they are old
-- if memories conflict, prefer the newest/current fact and ignore superseded older fragments
+Check relevance. Prefer current evidence for mutable facts; age alone does not invalidate preferences or project facts.
 
 {{memories}}

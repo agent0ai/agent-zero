@@ -8,7 +8,7 @@
 
 - `tools/text_editor.py` owns method dispatch and agent-facing tool behavior.
 - `helpers/` owns file operations, patch requests, context patching, stale-read tracking, and patch state. `helpers/log.py` owns the shared local/remote editor log factory.
-- `prompts/` owns read/write/patch success and error messages.
+- `prompts/` owns a shared routing and UI-intent guide, the three patch forms, and read/write/patch success and error messages.
 - `default_config.yaml`, `plugin.yaml`, `README.md`, `extensions/`, and `webui/` own defaults, metadata, docs, hooks, and config UI.
 
 ## Local Contracts

@@ -239,6 +239,7 @@ def provider_usage_snapshot(value: Any) -> dict[str, int | float]:
             input_details.get("cache_read_tokens"),
             value.get("cache_read_input_tokens"),
             value.get("cached_tokens"),
+            value.get("prompt_cache_hit_tokens"),
         ),
         "output_tokens": (
             value.get("output_tokens"),

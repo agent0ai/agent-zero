@@ -554,7 +554,14 @@ def test_loaded_skills_extension_keeps_reattachments_under_budget(
 def test_relevant_skill_recall_uses_raw_user_message(monkeypatch):
     queries: list[str] = []
     module = _load_relevant_skills_extension(monkeypatch, queries)
-    agent = types.SimpleNamespace()
+    skill = types.SimpleNamespace(name="browser-automation", description="Already in catalog")
+
+    def search(query, **kwargs):
+        queries.append(query)
+        return [skill]
+
+    monkeypatch.setattr(module.skills_helper, "search_skills", search)
+    agent = types.SimpleNamespace(read_prompt=lambda name, **kwargs: kwargs["skills"])
     loop_data = types.SimpleNamespace(
         iteration=0,
         user_message=types.SimpleNamespace(
@@ -571,6 +578,7 @@ def test_relevant_skill_recall_uses_raw_user_message(monkeypatch):
     asyncio.run(module.RecallRelevantSkills(agent).execute(loop_data=loop_data))
 
     assert queries == ["Open a browser and take a screenshot."]
+    assert loop_data.extras_temporary["relevant_skills"] == "browser-automation"
 
 
 def test_relevant_skill_recall_skips_blocked_skills_tool(monkeypatch):

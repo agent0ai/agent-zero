@@ -40,6 +40,7 @@
   typography.
 - Provider rows are exposed only when the provider or transport reports their
   values; unavailable price and cache data render no row.
+- Accept DeepSeek `prompt_cache_hit_tokens` as a fallback after standard provider cache counters, including explicit zero. The popover percentage still uses reported total input as denominator.
 - Global `show_breakdown`, `show_price`, `show_cache_hit`, and `show_tokens`
   settings default to true and apply on each usage refresh or popover opening.
   Hiding the breakdown also hides its empty state; hiding all provider rows
