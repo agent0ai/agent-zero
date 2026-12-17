@@ -41,12 +41,11 @@ class FakeDb:
 
 
 class FakeAgent:
-    def __init__(self, number=0):
-        self.number = number
+    def __init__(self, chat="chat-1"):
         self.data = {}
         self.history = History(agent=self)
         self.logs = []
-        self.context = SimpleNamespace(id="chat-1", log=SimpleNamespace(log=self._log))
+        self.context = SimpleNamespace(id=chat, log=SimpleNamespace(log=self._log))
         self.summaries = []
         self.release = None
         self.summarizing = threading.Event()
@@ -238,19 +237,25 @@ def test_a_clock_that_steps_back_cannot_put_the_start_after_the_end(db, monkeypa
     assert [(metadata["start"], metadata["end"]) for _, metadata in db.docs] == [("2026-12-02T08:30:00", "2026-12-02T08:30:00")]
 
 
-def test_subordinates_and_disabled_episodes_record_nothing(db, monkeypatch):
-    subordinate = FakeAgent(number=1)
+def test_a_subordinate_records_its_own_chat(db):
+    # a subordinate is the top agent of its own chat: same recording, its own marker and chat id
+    subordinate = FakeAgent(chat="child-1")
     subordinate.start_turn()
     subordinate.say(True)
-    assert subordinate.step(final=True) is None
+    subordinate.step(final=True).result_sync(5)
 
+    assert [(metadata["chat"], metadata["seq"]) for _, metadata in db.docs] == [("child-1", [1, 2])]
+    assert subordinate.data[episodes.DATA_NAME_SEQ] == 2
+
+
+def test_disabled_episodes_record_nothing(db, monkeypatch):
     monkeypatch.setattr(episodes.plugins, "get_plugin_config", lambda *_args: {"memory_episodes_enabled": False})
     agent = FakeAgent()
     agent.start_turn()
     agent.say(True)
     assert agent.step(final=True) is None
 
-    assert db.docs == [] and subordinate.data == {} and agent.data == {}
+    assert db.docs == [] and agent.data == {}
 
 
 def test_work_done_while_episodes_are_off_is_not_recorded_once_they_are_back_on(db, monkeypatch):

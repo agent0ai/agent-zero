@@ -39,8 +39,7 @@ def dated(doc: Document) -> str:
 
 def _settings(agent: Agent) -> dict | None:
     settings = plugins.get_plugin_config("_memory", agent)
-    # Subordinates are not recorded: their work reaches the superior as a tool result.
-    if agent.number or not settings or not settings.get("memory_episodes_enabled", True):
+    if not settings or not settings.get("memory_episodes_enabled", True):
         return None
     return settings
 
