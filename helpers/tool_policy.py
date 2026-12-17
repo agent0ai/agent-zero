@@ -25,6 +25,8 @@ LEGACY_TOOL_IDS["plugin:_behavior_adjustment:behavior_adjustment"] = (
     "plugin:_memory:behaviour_adjustment",
     "plugin:_behavior_adjustment:behaviour_adjustment",
 )
+# Forget is retired: its saved permission now governs delete, the action that replaced it.
+LEGACY_TOOL_IDS[action_policy_id(MEMORY_TOOL_ID, "delete")] = (action_policy_id(MEMORY_TOOL_ID, "forget"),)
 
 
 @dataclass(frozen=True)
@@ -315,8 +317,8 @@ def resolve_tool(
             tool_id, tool_args if tool_args is not None else {spec.argument: action}
         )
         decisions = [
-            _resolve_policy_ids(policy, tool_id, policy_ids | {action_policy_id(tool_id, value)})
-            for value in actions
+            _resolve_policy_ids(policy, tool_id, policy_ids | {action_id, *LEGACY_TOOL_IDS.get(action_id, ())})
+            for action_id in (action_policy_id(tool_id, value) for value in actions)
         ]
         decision = next((decision for decision in decisions if decision.allowed == discovery), decisions[0])
     else:

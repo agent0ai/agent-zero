@@ -622,7 +622,7 @@ def test_skills_tool_read_file_action_reads_inside_skill_dir(
     assert "Use labels before typing." in response.message
 
 
-def test_memory_forget_action_deletes_matching_memories(monkeypatch):
+def test_memory_delete_takes_a_list_or_string_of_ids_and_forget_is_gone(monkeypatch):
     _install_tool_stub(monkeypatch)
     monkeypatch.syspath_prepend(str(Path.cwd()))
 
@@ -630,9 +630,9 @@ def test_memory_forget_action_deletes_matching_memories(monkeypatch):
         def __init__(self) -> None:
             self.calls = []
 
-        async def delete_documents_by_query(self, **kwargs):
+        async def delete_documents_by_ids(self, **kwargs):
             self.calls.append(kwargs)
-            return ["memory-1"]
+            return kwargs["ids"]
 
     fake_db = FakeDb()
 
@@ -645,32 +645,21 @@ def test_memory_forget_action_deletes_matching_memories(monkeypatch):
 
     sys.modules.pop("plugins._memory.tools.memory", None)
     module = importlib.import_module("plugins._memory.tools.memory")
-    tool = module.MemoryTool(
-        _FakeAgent(),
-        "memory",
-        None,
-        {
-            "action": "forget",
-            "query": "codex memory forget token",
-            "threshold": 0.99,
-            "filter": "area=='codex_sweep'",
-        },
-        "",
-        None,
-    )
 
-    response = asyncio.run(tool.execute(**tool.args))
+    def run(**args):
+        tool = module.MemoryTool(_FakeAgent(), "memory", None, args, "", None)
+        return asyncio.run(tool.execute(**tool.args)).message
 
-    assert response.message == "deleted 1"
+    assert run(action="delete", ids=["a1", " b2 ", ""]) == "deleted 2"
+    assert run(action="delete", ids="c3, d4,") == "deleted 2"
     assert fake_db.calls == [
-        {
-            "query": "codex memory forget token",
-            "threshold": 0.99,
-            "filter": "area=='codex_sweep'",
-            "include_exact": True,
-            "cascade": True,
-        }
+        {"ids": ["a1", "b2"], "cascade": True},
+        {"ids": ["c3", "d4"], "cascade": True},
     ]
+
+    # the removed action reaches no store method
+    run(action="forget", query="everything", threshold=0)
+    assert len(fake_db.calls) == 2
 
 
 def test_memory_load_action_coerces_numeric_string_args(monkeypatch):

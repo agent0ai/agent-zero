@@ -9,8 +9,8 @@
 - `helpers/memory.py` owns the memory areas (`main`, `fragments`, `episodes`), FAISS store loading, embedding metadata, and knowledge preload.
 - `helpers/episodes.py` owns episodic memory: the per-chat marker, recording, and folding with its group size (5). The `monologue_start`, `message_loop_end` and `monologue_end` extensions only call it.
 - `helpers/knowledge_import.py` and `helpers/memory_consolidation.py` own import and consolidation behavior.
-- `tools/memory.py` owns the single `memory` tool whose `action` arg selects load, save, delete or forget.
-- Legacy `tools/memory_{load,save,delete,forget}.py` files re-export that implementation for saved prompts/calls. Their names fix the action regardless of supplied arguments; only `memory` is advertised to models.
+- `tools/memory.py` owns the single `memory` tool whose `action` arg selects load, save or delete.
+- Legacy `tools/memory_{load,save,delete}.py` files re-export that implementation for saved prompts/calls. Their names fix the action regardless of supplied arguments; only `memory` is advertised to models.
 - The memory tool logs messages as its own `memory` type with icon verb headlines; `extensions/webui/get_message_handler/` owns the shared `MEM` badge presentation in the behavior adjustment brain pink accent and `extensions/webui/get_process_step_types/` registers the types.
 - `get_tool_message_handler` reuses the memory renderer for saved `type="tool"` logs with legacy memory names.
 - Memory search steps show the recorded action, query, match count and a short excerpt when recall returns matches. Saved `memory_load` calls use this summary even when they have no action field. Full results stay in View details.
@@ -21,7 +21,9 @@
 ## Local Contracts
 
 - Keep memory scoped by configured subdirectory/context.
-- Shared tool policy preserves saved per-action memory permissions in both unified and legacy calls; an allowed load must not grant save, delete or forget. Explicit tool-wide blocks cover every alias.
+- Shared tool policy preserves saved per-action memory permissions in both unified and legacy calls; an allowed load must not grant save or delete. Explicit tool-wide blocks cover every alias.
+- Deleting needs IDs the agent has seen: `delete` takes `ids` as a list (or the comma-separated string of older calls) and removes those records plus the ones derived from them. There is no delete by query for the agent. The retired `forget` did that, and its exact-match pass removed every record whose text or metadata contained the query. `Memory.delete_documents_by_query` stays for fragment replacement only and matches by similarity alone.
+- `helpers.tool_policy` reads a saved `memory_forget` permission as the `delete` permission, so a profile that blocked forget has delete blocked.
 - `helpers/native_store.py` keeps IDs, text, JSON metadata, model identity and float32 vectors transactionally in `memory.sqlite3`. Search uses native FAISS in the framework; a filtered search ranks the whole index, so nearer records the filter rejects never hide a match, and stops at the caller's score floor. Migrate legacy document records using the restricted reader and existing embedding cache. Preserve legacy files and abort on unsupported records. Re-embed stored text when the model changes.
 - Delayed recall results must survive `LoopData` replacement, stay scoped to the originating memory/profile/project, and be consumed once by the next prompt; do not persist live task objects into chat JSON.
 - The `load` action accepts numeric `threshold` and `limit` values as native numbers or numeric strings and coerces them before vector search.

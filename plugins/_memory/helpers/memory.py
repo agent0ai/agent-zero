@@ -234,17 +234,10 @@ class Memory:
         return sorted(docs, key=lambda doc: str(doc.metadata.get("end") or doc.metadata.get("timestamp") or ""), reverse=True)
 
     async def delete_documents_by_query(
-        self,
-        query: str,
-        threshold: float,
-        filter: str = "",
-        *,
-        include_exact: bool = False,
-        cascade: bool = False,
+        self, query: str, threshold: float, filter: str = ""
     ):
         k = 100
         removed = []
-        removed_ids: set[str] = set()
 
         while True:
             # Perform similarity search with score
@@ -253,33 +246,14 @@ class Memory:
             )
             removed += docs
 
-            # Extract document IDs and filter based on score
-            document_ids = [result.metadata["id"] for result in docs]
-            removed_ids.update(str(doc_id) for doc_id in document_ids)
-
             # Delete documents with IDs over the threshold score
+            document_ids = [result.metadata["id"] for result in docs]
             if document_ids:
                 await self.db.adelete(ids=document_ids)
 
             # If fewer than K document IDs, break the loop
             if len(document_ids) < k:
                 break
-
-        if include_exact:
-            exact_docs = self._find_exact_query_docs(query, filter, removed_ids)
-            if exact_docs:
-                exact_ids = [doc.metadata["id"] for doc in exact_docs]
-                await self.db.adelete(ids=exact_ids)
-                removed += exact_docs
-                removed_ids.update(str(doc_id) for doc_id in exact_ids)
-
-        if cascade and removed_ids:
-            related_docs = self._find_related_docs_by_ids(removed_ids)
-            if related_docs:
-                related_ids = [doc.metadata["id"] for doc in related_docs]
-                await self.db.adelete(ids=related_ids)
-                removed += related_docs
-                removed_ids.update(str(doc_id) for doc_id in related_ids)
 
         return removed
 
@@ -335,28 +309,6 @@ class Memory:
             doc_id = guids.generate_id(10)  # random ID
             if not self.db.get_by_ids(doc_id):  # check if exists
                 return doc_id
-
-    def _find_exact_query_docs(
-        self, query: str, filter: str, skip_ids: set[str]
-    ) -> list[Document]:
-        needle = _normalize_memory_match_text(query)
-        if len(needle) < 3:
-            return []
-
-        docs: list[Document] = []
-        comparator = Memory._get_comparator(filter) if filter else None
-        for doc in self.db.get_all_docs().values():
-            doc_id = str(doc.metadata.get("id", ""))
-            if not doc_id or doc_id in skip_ids:
-                continue
-            if comparator and not comparator(doc.metadata):
-                continue
-            haystack = _normalize_memory_match_text(
-                f"{doc.page_content}\n{json.dumps(doc.metadata, sort_keys=True, default=str)}"
-            )
-            if needle in haystack:
-                docs.append(doc)
-        return docs
 
     def _find_related_docs_by_ids(
         self, ids: set[str], filter: str = ""
@@ -436,10 +388,6 @@ def get_custom_knowledge_subdir_abs(agent: Agent) -> str:
 def reload():
     # clear the memory index, this will force all DBs to reload
     Memory.index = {}
-
-
-def _normalize_memory_match_text(value: str) -> str:
-    return " ".join(str(value or "").casefold().split())
 
 
 def _metadata_references_any(value: Any, ids: set[str]) -> bool:

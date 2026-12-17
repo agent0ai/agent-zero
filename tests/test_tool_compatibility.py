@@ -28,13 +28,13 @@ def test_malformed_submit_does_not_submit_remote_input(value):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["load", "save", "delete", "forget"])
+@pytest.mark.parametrize("action", ["load", "save", "delete"])
 async def test_legacy_memory_calls_use_new_implementation_and_fixed_action(monkeypatch, action):
     root = Path(__file__).resolve().parents[1]
     cls = load_classes_from_file(str(root / f"plugins/_memory/tools/memory_{action}.py"), Tool)[0]
     assert cls is MemoryTool
     tool = cls(None, f"memory_{action}", None, {}, "", None)
-    handlers = {name: AsyncMock(return_value=name) for name in ("load", "save", "delete", "forget")}
+    handlers = {name: AsyncMock(return_value=name) for name in ("load", "save", "delete")}
     for name, handler in handlers.items():
         monkeypatch.setattr(tool, f"_{name}", handler)
     assert await tool.execute(action="delete", query="saved prompt") == action

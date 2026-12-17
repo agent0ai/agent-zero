@@ -51,7 +51,7 @@ def test_responses_function_tools_use_prompt_declared_names(monkeypatch, tmp_pat
         """
         ### memory
         durable memory operations with action dispatch
-        - `action`: load, save, delete, or forget
+        - `action`: load, save, or delete
         ```json
         {"tool_name": "memory", "tool_args": {"action": "load", "query": "responses naming"}}
         ```

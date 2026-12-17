@@ -1058,9 +1058,13 @@ def memory_policy_agent(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("default,allowed,blocked,expected", [
     ("block", ["plugin:_memory:memory_load"], [], ["load"]),
-    ("allow", [], ["plugin:_memory:memory_delete", "plugin:_memory:memory_forget"], ["load", "save"]),
-    ("block", ["plugin:_memory:memory"], [], ["load", "save", "delete", "forget"]),
-    ("allow", ["plugin:_memory:memory"], ["plugin:_memory:memory_delete"], ["load", "save", "forget"]),
+    ("allow", [], ["plugin:_memory:memory_delete"], ["load", "save"]),
+    ("block", ["plugin:_memory:memory"], [], ["load", "save", "delete"]),
+    ("allow", ["plugin:_memory:memory"], ["plugin:_memory:memory_delete"], ["load", "save"]),
+    # the retired forget permission governs delete: a profile that blocked forget finds delete blocked
+    ("allow", [], ["plugin:_memory:memory_forget"], ["load", "save"]),
+    ("allow", ["plugin:_memory:memory_delete"], ["plugin:_memory:memory_forget"], ["load", "save"]),
+    ("block", ["plugin:_memory:memory_forget"], [], ["delete"]),
     ("allow", ["plugin:_memory:memory_load"], ["plugin:_memory:memory"], []),
     ("block", [], [], []),
 ])
@@ -1075,7 +1079,7 @@ async def test_unified_memory_preserves_action_permissions_in_discovery_and_exec
     assert set(names) == ({"memory"} if expected else set())
     if expected:
         assert schemas[0]["parameters"]["properties"]["action"]["enum"] == expected
-        if len(expected) < 4:
+        if len(expected) < len(tool_policy.MEMORY_ACTIONS):
             assert "Permitted memory actions for this agent: " + ", ".join(expected) in schemas[0]["description"]
     for action in tool_policy.MEMORY_ACTIONS:
         for name, args in (("memory", {"action": f" {action.upper()} "}), (f"memory_{action}", {"action": "delete"})):

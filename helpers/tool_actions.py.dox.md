@@ -7,7 +7,7 @@
 ## Ownership
 
 - `BUNDLED_ACTIONS` records canonical actions, selector arguments, defaults, and equivalent aliases. It contains no tool imports or model calls.
-- `action_policy_id` appends `:<action>` to the canonical tool ID; memory retains its four existing `memory_<action>` IDs.
+- `action_policy_id` appends `:<action>` to the canonical tool ID; memory retains its existing `memory_<action>` IDs.
 - `requested_actions` resolves actual call arguments, including execution reset flags and parallel start/wait/collect behavior.
 
 ## Local Contracts
