@@ -156,6 +156,7 @@ from plugins._browser.helpers.extension_manager import (
     uninstall_browser_extension,
 )
 import plugins._browser.helpers.extension_manager as browser_extension_manager_module
+from plugins._browser.sandbox.cdp import CDPError
 from plugins._browser.sandbox.runtime import BrowserPage, _BrowserRuntimeCore, _BrowserScreencast
 from plugins._browser.helpers.sandbox import BrowserConnection, upload_request
 from plugins._browser.helpers.url import normalize_url
@@ -2496,6 +2497,17 @@ async def test_requests_queued_behind_a_failed_launch_share_its_error_and_later_
     with pytest.raises(RuntimeError):
         await core.ensure_started()
     assert launches == [True, True]
+
+
+@pytest.mark.anyio
+async def test_an_unreadable_extension_folder_is_named_before_chromium_starts(monkeypatch, tmp_path):
+    folder = tmp_path / 'extension'
+    folder.mkdir()  # no readable manifest, as the guest sees a folder its user cannot read
+    core = _BrowserRuntimeCore('extension', profile=str(tmp_path / 'profile'), downloads=str(tmp_path / 'downloads'),
+                               launch_config={'args': [], 'proxy': None, 'extensions': {'active_paths': [str(folder)]}})
+    monkeypatch.setattr(core.interactive_view, 'ensure_display', lambda: pytest.fail('display started'))
+    with pytest.raises(CDPError, match=re.escape(f'Chromium cannot read the extension folder {folder} (')):
+        await core._start()
 
 
 @pytest.mark.parametrize('content', ['', '{"download": {"default_dir', 'null'])

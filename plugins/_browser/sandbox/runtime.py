@@ -735,6 +735,13 @@ class _BrowserRuntimeCore:
         self._prepare_download_preferences()
         self._release_orphaned_profile_singleton()
         launch_config = self.launch_config
+        for path in launch_config["extensions"]["active_paths"]:
+            # Chromium answers an extension it cannot read with a dialog and no window.
+            try:
+                (Path(path) / "manifest.json").open("rb").close()
+            except OSError as exc:
+                raise CDPError(f"Chromium cannot read the extension folder {path} ({exc.strerror}). "
+                               "Reinstall the extension or turn it off in Browser settings.") from None
         self.on_startup('display', 'Starting browser display')
         browser_display = await asyncio.to_thread(self.interactive_view.ensure_display)
         launch_args = list(launch_config["args"])
