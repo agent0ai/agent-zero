@@ -75,8 +75,7 @@ Provide your analysis as a JSON object with this exact structure:
     "historical_notes": "summary of older information",
     "importance_score": 0.8,
     "consolidation_type": "description of consolidation performed"
-  },
-  "reasoning": "brief explanation of decision and consolidation strategy"
+  }
 }
 ```
 
