@@ -103,11 +103,11 @@ pins.project.add("beta");
 assert.equal(store.groups("chat")[0].id, "beta");
 pins.project.clear();
 store.config.sort_by = "created";
+const beforeFolderMove = apiCalls.length;
 await store.reorder("project", "beta", "alpha", false, store.groups("chat"));
-assert.equal(store.config.sort_by, "manual", "reordering folders switches creation sorting to manual");
-assert.equal(apiCalls.at(-1)[1].settings.sort_by, "manual", "folder reorders persist manual sorting");
+assert.equal(store.config.sort_by, "created", "reordering folders preserves thread sorting");
+assert.deepEqual(apiCalls.slice(beforeFolderMove).map(([url]) => url), ["/plugins/_sidebar_folders/layout"]);
 assert.deepEqual(store.groups("chat").map((g) => g.id), ["beta", "alpha", ""]);
-store.config.sort_by = "created";
 await store.reorder("chat", "b", "a", false, chats.topLevelContexts());
 assert.equal(store.config.sort_by, "manual");
 assert.deepEqual(store.groups("chat").find((g) => g.id === "alpha").rows.map((row) => row.id), ["b", "a"]);
@@ -200,7 +200,7 @@ for (const [dragKind, kind, project, ids] of [
   const rows = () => dragKind === "project" ? store.groups(kind) : store.roots(kind);
   const hover = (index) => dragKind === "project"
     ? [kind, ids[index]] : [kind, project, rows().find((row) => row.id === ids[index])];
-  for (const sort of ["created", "recent", "manual"]) {
+  for (const sort of ["created", "recent", "name", "manual"]) {
     for (const [from, to] of [[0, 1], [1, 0], [1, 2], [2, 1]]) {
       for (const clientY of [1, 39]) {
         store.order[dragKind] = [...ids];
@@ -215,7 +215,7 @@ for (const [dragKind, kind, project, ids] of [
         const expected = [...before];
         expected.splice(to, 0, expected.splice(from, 1)[0]);
         assert.deepEqual(rows().map((row) => row.id), expected, `${dragKind}: either half of a neighbor swaps once from ${sort} sorting`);
-        assert.equal(store.config.sort_by, "manual");
+        assert.equal(store.config.sort_by, dragKind === "project" ? sort : "manual");
       }
     }
   }
@@ -285,7 +285,7 @@ for (const [id, hovered, clientY, expected] of [
   if (!expected) assert.equal(store.dropTarget, null, "pinned-folder boundaries do not advertise invalid insertion lines");
   await store.drop(dropEvent, "chat", hovered);
   assert.deepEqual(store.groups("chat").map((group) => group.id), expected || folderOrder);
-  assert.equal(store.config.sort_by, expected ? "manual" : "created");
+  assert.equal(store.config.sort_by, "created");
   if (!expected) assert.equal(apiCalls.length, callsBefore, "rejected folder drops never save an order or change sorting");
   assert.deepEqual([...pins.project], folderOrder.slice(0, 3), "folder reordering never changes pin state");
 }
