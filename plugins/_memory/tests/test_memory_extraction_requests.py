@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 import plugins._memory.extensions.python.monologue_end._50_memorize_fragments as fragments_ext
-import plugins._memory.extensions.python.monologue_end._51_memorize_solutions as solutions_ext
 from agent import LoopData
 from helpers import plugins as plugins_helper
 
@@ -142,31 +141,10 @@ def test_fragments_different_model_omits_system_prompt_and_protocol_extras(monke
     assert "[EXTRAS]" not in joined
 
 
-def test_solutions_request_is_native_list_with_instruction_last(monkeypatch):
-    agent = _FakeAgent()
-    kwargs = _run_memorize(solutions_ext.MemorizeSolutions, agent, monkeypatch, solutions_ext)
-
-    assert kwargs is not None
-    messages = kwargs["messages"]
-    assert kwargs.get("background") is True
-    assert any(isinstance(m, AIMessage) and m.content == "latest assistant turn" for m in messages)
-    assert isinstance(messages[-1], HumanMessage)
-    assert messages[-1].content == "INSTRUCTION FROM memory.solutions_sum.sys.md"
-
-
-def test_solutions_different_model_omits_system_prompt(monkeypatch):
-    agent = _FakeAgent(chat_model_name="openai/gpt-test", utility_model_name="other/util-model")
-    kwargs = _run_memorize(solutions_ext.MemorizeSolutions, agent, monkeypatch, solutions_ext)
-
-    messages = kwargs["messages"]
-    assert not any(isinstance(m, SystemMessage) for m in messages)
-    assert isinstance(messages[-1], HumanMessage)
-
-
 def test_no_fixed_length_clamp_remains():
     import inspect
 
-    for module in (fragments_ext, solutions_ext):
+    for module in (fragments_ext,):
         source = inspect.getsource(module)
         assert "MAX_MSGS_CHARS" not in source
         assert "concat_messages" not in source

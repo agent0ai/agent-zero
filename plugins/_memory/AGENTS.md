@@ -17,7 +17,7 @@
 - `api/` and `webui/` own memory dashboard and knowledge reindex/import flows.
 - `extensions/webui/` owns the welcome-screen Memory card and the quick-actions dropdown entries.
 - `prompts/`, `default_config.yaml`, and `plugin.yaml` own memory prompts, defaults, and metadata.
-- `extensions/python/monologue_end/_50_memorize_fragments.py` and `_51_memorize_solutions.py` own automatic fragment and solution extraction; they build native message history for the utility model via `call_utility_model(messages=...)`.
+- `extensions/python/monologue_end/_50_memorize_fragments.py` owns automatic fragment extraction; it builds native message history for the utility model via `call_utility_model(messages=...)`.
 
 ## Local Contracts
 
