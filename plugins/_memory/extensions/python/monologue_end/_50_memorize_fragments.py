@@ -14,6 +14,12 @@ from plugins._memory.tools.memory import DEFAULT_THRESHOLD as DEFAULT_MEMORY_THR
 
 
 DATA_NAME_SEQ = "_memorize_seq"  # last message read for fragments; not saved with the chat
+MEMORY_TOOLS = {"memory", "memory_load", "memory_save", "memory_delete"}
+
+
+def _from_memory(message) -> bool:
+    content = message.content
+    return isinstance(content, dict) and "tool_result" in content and content.get("tool_name") in MEMORY_TOOLS
 
 
 class MemorizeMemories(Extension):
@@ -66,7 +72,10 @@ class MemorizeMemories(Extension):
             if not messages:
                 log_item.update(heading="No new messages to memorize.")
                 return
-            msgs_text = output_text([out for message in messages for out in message.output()], "assistant", "user")
+            # What the memory tool returned is stored already. Read again it comes back as new
+            # fragments, each paying for its consolidation and rewording the record it came from.
+            msgs_text = output_text(
+                [out for message in messages if not _from_memory(message) for out in message.output()], "assistant", "user")
             # Keep only recent context to avoid utility-model context-window overflow.
             MAX_MSGS_CHARS = 80000
             if len(msgs_text) > MAX_MSGS_CHARS:

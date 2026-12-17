@@ -87,3 +87,18 @@ def test_reading_starts_at_this_turn_after_a_restart_or_a_rebuilt_history(monkey
     agent.turn("fourth")
 
     assert agent.read[-2:] == ["user: third\nassistant: answer to third", "user: fourth\nassistant: answer to fourth"]
+
+
+def test_what_the_memory_tool_returned_is_not_read_again(monkeypatch):
+    agent = make_agent(monkeypatch)
+    user = agent.history.add_message(False, "what is heron?")
+    agent.history.add_message(False, {"tool_name": "memory", "tool_result": "id: a1\nContent: heron is the staging server"})
+    agent.history.add_message(False, {"tool_name": "search_engine", "tool_result": "a heron is a wading bird"})
+    last = agent.history.add_message(True, "the staging server")
+
+    log = SimpleNamespace(update=lambda **_kwargs: None)
+    asyncio.run(module.MemorizeMemories(agent=agent).memorize(LoopData(user_message=user), log))
+
+    assert "what is heron?" in agent.read[-1] and "wading bird" in agent.read[-1] and "the staging server" in agent.read[-1]
+    assert "a1" not in agent.read[-1] and "heron is the staging server" not in agent.read[-1]
+    assert agent.data[module.DATA_NAME_SEQ] == last.sequence
