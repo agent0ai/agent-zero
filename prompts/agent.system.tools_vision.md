@@ -11,17 +11,7 @@ rules:
 - the tool result includes loaded/skipped image totals and the corresponding path lists
 example:
 ```json
-{
-  "thoughts": [
-    "I need to compare the screenshots."
-  ],
-  "headline": "Comparing screenshots",
-  "tool_name": "vision_load",
-  "tool_args": {
-    "paths": ["/path/to/before.png", "/path/to/after.png"],
-    "query": "Compare the error-banner alignment."
-  }
-}
+{"tool_name": "vision_load", "tool_args": {"paths": ["/path/to/before.png", "/path/to/after.png"], "query": "Compare the error-banner alignment."}}
 ```
 
 For file paths, use `destination` to choose `default`, a named sandbox, `host`, or `local` (the default). Image references and inline images keep their usual handling.

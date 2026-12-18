@@ -17,7 +17,7 @@
 - Do not include secrets, real API keys, or private user data in prompt templates.
 - Keep placeholder names, include aliases, and template assumptions synchronized with prompt-loading code and extensions.
 - `agent.system.main.communication.native.md` owns native function-call formatting; profiles may override it alongside the legacy communication template. Shared communication additions remain transport-neutral; the brace terminator belongs only to legacy JSON formatting.
-- Both transports use brief public action summaries rather than private reasoning. Chat keeps the JSON envelope (`thoughts` can be empty); native commentary maps to thoughts without adding fields to arguments. Keep the synthetic greeting short and aligned with the Chat format.
+- Both transports use brief public action summaries. Chat shows the full JSON envelope only in the communication example and the synthetic greeting, each with a non-empty thought; tool examples show only `tool_name` and `tool_args`. Native commentary maps to thoughts without adding fields to arguments. Keep the synthetic greeting short and aligned with the Chat format.
 - Prompt changes can alter agent behavior; keep edits narrow and intentional.
 - `agent.system.secrets.md` renders secret-alias guidance only when aliases are available; the variables section is conditional independently. `helpers/secrets.py` owns filtering the alias inventory.
 - Shared solving guidance owns selective inspection, data/instruction boundaries, preserving existing work, observable verification, evidence-driven recovery, progress notes and source support. Specialist methods belong in profile specifics. Keep examples minimal; test the rendered default Chat budget with `tests/test_default_prompt_budget.py`.

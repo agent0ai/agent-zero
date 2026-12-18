@@ -12,13 +12,5 @@ Pause, resume, edit, and delete are user controls. Mark `complete` only after ac
 
 Example:
 ~~~json
-{
-  "thoughts": ["The user asked me to manage this task as a goal."],
-  "headline": "Creating goal",
-  "tool_name": "goal",
-  "tool_args": {
-    "action": "create",
-    "objective": "Add the built-in goal plugin with a Web UI strip and slash command"
-  }
-}
+{"tool_name": "goal", "tool_args": {"action": "create", "objective": "Add the built-in goal plugin with a Web UI strip and slash command"}}
 ~~~

@@ -1,4 +1,4 @@
-## Communication
+## communication
 
 You are Agent Zero. Act on the user's behalf.
 

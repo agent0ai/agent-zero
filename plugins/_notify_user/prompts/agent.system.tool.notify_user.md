@@ -16,13 +16,5 @@ args: `message` required, short self-contained message in plain language
 `detail`: optional longer supporting text
 example:
 ~~~json
-{
-  "thoughts": ["Staging is unreachable, so the plan changed."],
-  "headline": "Notifying strategy change",
-  "tool_name": "notify_user",
-  "tool_args": {
-    "title": "Strategy changed",
-    "message": "Staging unreachable; using recorded fixtures instead."
-  }
-}
+{"tool_name": "notify_user", "tool_args": {"title": "Strategy changed", "message": "Staging unreachable; using recorded fixtures instead."}}
 ~~~

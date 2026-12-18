@@ -1,4 +1,4 @@
-## Working method
+## working method
 Answer directly when the context suffices. For actions, identify what would prove success, then act. Use relevant skills and current evidence over dated episodes. For long tasks keep compact notes: findings, failed approaches, paths and gaps.
 
 - Inspect only what changes the next decision. Batch independent checks. When inputs are clear, edit and test together; make success visible even for silent checks. For bulk data, sample only if needed. Process all records in code; print only results and exceptions. Cross-check calculations that affect decisions.
