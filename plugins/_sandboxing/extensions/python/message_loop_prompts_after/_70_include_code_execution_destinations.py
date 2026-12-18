@@ -18,7 +18,8 @@ class IncludeCodeExecutionDestinations(Extension):
             if item.kind == "sandbox" and item.id != "default":
                 sandboxes.setdefault((item.status, item.description), []).append(f"`{item.id}`")
             else:
-                lines.append(f"- `{item.id}` — {item.label} ({item.status}): {item.description}")
+                status = "" if item.status in {"available", "default"} else f" ({item.status})"
+                lines.append(f"- `{item.id}` — {item.label}{status}: {item.description}")
         for (status, description), names in sandboxes.items():
             lines.append(f"- {', '.join(names)} ({status}): {description}")
         loop_data.extras_temporary["code_execution_destinations"] = self.agent.read_prompt(

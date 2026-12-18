@@ -72,7 +72,7 @@ def test_prompt_groups_equivalent_sandboxes_without_losing_routing(monkeypatch):
 
     async def destinations(agent):
         return [
-            ExecutionDestination("default", "sandbox", "Project", "Writable project"),
+            ExecutionDestination("default", "sandbox", "Project", "Writable project", status="default"),
             ExecutionDestination("local", "local", "System", "Framework only"),
             ExecutionDestination("alpha", "sandbox", "Sandbox alpha", "offline", status="stopped"),
             ExecutionDestination("beta", "sandbox", "Sandbox beta", "offline", status="stopped"),
@@ -85,7 +85,8 @@ def test_prompt_groups_equivalent_sandboxes_without_losing_routing(monkeypatch):
     loop = SimpleNamespace(extras_temporary={})
     asyncio.run(prompt.IncludeCodeExecutionDestinations(agent).execute(loop))
     text = loop.extras_temporary["code_execution_destinations"]
-    assert "Writable project" in text and "Framework only" in text
+    assert "- `default` — Project: Writable project" in text
+    assert "- `local` — System: Framework only" in text
     assert "`alpha`, `beta` (stopped): offline" in text
     assert "`gamma` (running): offline" in text
     assert "`sandbox:host` (stopped): online" in text
