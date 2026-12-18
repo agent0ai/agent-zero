@@ -11,13 +11,21 @@ const PLUGIN = "_sidebar_folders";
 const SORTS = ["recent", "created", "name", "manual"];
 const SEARCH_MODES = ["standard", "compact", "none"];
 let menuExitTimer = null;
+let pendingLayout = Promise.resolve();
+
+// Serialize reads, new-chat placement and drag saves so stale responses cannot undo a later edit.
+function queueLayout(operation) {
+  const result = pendingLayout.then(operation);
+  pendingLayout = result.catch(() => {}); // The caller handles the error; keep the queue usable.
+  return result;
+}
 
 function timestamp(value) {
   return typeof value === "number" ? value : Date.parse(value || "") || 0;
 }
 
 export const store = createStore("sidebarFolders", {
-  config: { folder_view: true, sort_by: "created", project_filter: "*", status_filter: "all", activity_filter: "all", search_mode: "standard" },
+  config: { folder_view: true, sort_by: "created", new_chat_position: "bottom", project_filter: "*", status_filter: "all", activity_filter: "all", search_mode: "standard" },
   searchQuery: "",
   searchResults: {},
   searchedQuery: "",
@@ -71,6 +79,7 @@ export const store = createStore("sidebarFolders", {
       const config = {
         folder_view: result.data?.folder_view !== false,
         sort_by: SORTS.includes(result.data?.sort_by) ? result.data.sort_by : "created",
+        new_chat_position: result.data?.new_chat_position === "top" ? "top" : "bottom",
         project_filter: typeof result.data?.project_filter === "string" ? result.data.project_filter : "*",
         status_filter: ["all", "running", "idle"].includes(result.data?.status_filter) ? result.data.status_filter : "all",
         activity_filter: ["all", "1", "3", "7", "30"].includes(result.data?.activity_filter) ? result.data.activity_filter : "all",
@@ -83,13 +92,11 @@ export const store = createStore("sidebarFolders", {
     }
   },
 
-  async loadOrder() {
-    try {
+  loadOrder() {
+    return queueLayout(async () => {
       const result = await callJsonApi(`/plugins/${PLUGIN}/layout`, {});
       if (JSON.stringify(result.order) !== JSON.stringify(this.order)) this.order = result.order;
-    } catch (error) {
-      this.report(error);
-    }
+    }).catch((error) => this.report(error));
   },
 
   async setConfig(change) {
@@ -103,7 +110,7 @@ export const store = createStore("sidebarFolders", {
       if (!result.ok) throw new Error(result.error || "Could not save folder settings");
       this.config = config;
       if (config.search_mode === "none") this.clearSearch();
-      if ("folder_view" in change || "sort_by" in change || "search_mode" in change) this.closeMenu();
+      if ("folder_view" in change || "sort_by" in change || "new_chat_position" in change || "search_mode" in change) this.closeMenu();
     } catch (error) {
       this.report(error);
     } finally {
@@ -399,6 +406,15 @@ export const store = createStore("sidebarFolders", {
     if (scope && event.target?.contains?.(scope.owner)) this.dismissMenus();
   },
 
+  placeNewChat(id) {
+    if (!id || this.config.sort_by !== "manual" || this.config.new_chat_position !== "top") return;
+    return queueLayout(async () => {
+      const result = await callJsonApi(`/plugins/${PLUGIN}/layout`, { action: "prepend_chat", chat_id: id });
+      if (!result.ok) throw new Error(result.error || "Could not position new chat");
+      this.order.chat = result.order.chat;
+    }).catch((error) => this.report(error));
+  },
+
   async newChat(project) {
     const id = await chats.newChat(project);
     if (id && !this.isOpen("chat", project)) this.toggleFolder("chat", project);
@@ -545,6 +561,10 @@ export const store = createStore("sidebarFolders", {
   },
 
   async reorder(kind, id, target, after, rows) {
+    return queueLayout(() => this.saveReorder(kind, id, target, after, rows));
+  },
+
+  async saveReorder(kind, id, target, after, rows) {
     const ids = [...new Set([...rows.map((row) => row.id), ...this.order[kind]])].filter((item) => item !== id);
     const index = target === undefined ? ids.length : ids.indexOf(target);
     ids.splice(index < 0 ? ids.length : index + Number(after), 0, id);
