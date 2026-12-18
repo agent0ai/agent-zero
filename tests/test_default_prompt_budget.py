@@ -208,6 +208,16 @@ After
     assert '~~~python\nprint("keep me fenced")\n~~~' in rendered
 
 
+def test_json_fence_removal_compacts_examples_without_extra_blank_lines():
+    from helpers import files
+
+    prompt = 'Use:\n~~~json\n{\n  "tool_name": "goal",\n  "tool_args": {"action": "get"}\n}\n~~~\n\nNext\n~~~json\n{"a": 1,}\n~~~\n'
+
+    rendered = files.remove_code_fences(prompt, language="json")
+
+    assert rendered == 'Use:\n{"tool_name":"goal","tool_args":{"action":"get"}}\n\nNext\n{"a": 1,}\n'
+
+
 @pytest.mark.asyncio
 async def test_tiny_local_profile_prompt_is_action_first_json_contract():
     system_text = await _build_system_text("tiny-local")
