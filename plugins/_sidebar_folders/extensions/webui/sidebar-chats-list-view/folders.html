@@ -2,6 +2,7 @@
 <head><script type="module" src="/plugins/_sidebar_folders/webui/sidebar-folders-store.js"></script></head>
 <body>
   <div x-data="{ kind: 'chat' }" class="sidebar-folder-host"
+    @chat-created.document="$store.sidebarFolders.placeNewChat($event.detail?.ctxid)"
     x-create="$store.sidebarFolders.mountList('chat')" x-destroy="$store.sidebarFolders.unmountList('chat')">
     <x-component path="/plugins/_sidebar_folders/webui/search.html"></x-component>
     <x-component path="/plugins/_sidebar_folders/webui/folder-list.html"></x-component>

@@ -11,7 +11,7 @@ _lock = threading.RLock()
 class Layout(ApiHandler):
     async def process(self, input: Input, request: Request) -> Output:
         action = input.get("action", "get")
-        if action not in ("get", "save"):
+        if action not in ("get", "save", "prepend_chat"):
             return Response("Invalid layout action", 400)
         if action == "save":
             kind, ids = input.get("kind"), input.get("ids")
@@ -24,7 +24,17 @@ class Layout(ApiHandler):
 
         with _lock:
             saved = kvp.get_persistent(STORE_KEY, {})
+            # Read and prepend under the same lock so concurrent creations keep both IDs.
             order = {kind: saved.get(kind, []) for kind in KINDS}
+            if action == "prepend_chat":
+                chat_id = input.get("chat_id")
+                if not isinstance(chat_id, str) or not chat_id.strip() or len(chat_id) > 512:
+                    return Response("Invalid chat ID", 400)
+                if chat_id not in order["chat"]:
+                    if len(order["chat"]) >= 10000:
+                        return Response("Sidebar chat order is full", 400)
+                    order["chat"] = [chat_id, *order["chat"]]
+                    kvp.set_persistent(STORE_KEY, order)
             if action == "save":
                 order[input["kind"]] = input["ids"]
                 kvp.set_persistent(STORE_KEY, order)
