@@ -246,10 +246,8 @@ async def test_project_prompt_does_not_load_agents_md_without_project(monkeypatc
         context = FakeContext()
 
         def read_prompt(self, prompt_file: str, **kwargs) -> str:
-            if prompt_file == "agent.system.projects.main.md":
-                return "project context may be active"
-            if prompt_file == "agent.system.projects.inactive.md":
-                return "no active project"
+            if prompt_file in ("agent.system.projects.main.md", "agent.system.projects.inactive.md"):
+                return ""
             raise AssertionError(f"Unexpected prompt file: {prompt_file}")
 
     monkeypatch.setattr(
@@ -258,11 +256,12 @@ async def test_project_prompt_does_not_load_agents_md_without_project(monkeypatc
         lambda _name: (_ for _ in ()).throw(AssertionError("unexpected AGENTS load")),
     )
 
-    await project_prompt.build_prompt.__wrapped__(  # type: ignore[attr-defined]
+    prompt = await project_prompt.build_prompt.__wrapped__(  # type: ignore[attr-defined]
         FakeAgent(),
         loop_data=loop_data,
     )
 
+    assert prompt == ""
     assert "agents_md_instructions" not in loop_data.protocol_persistent
     assert "project_instructions" not in loop_data.protocol_persistent
 

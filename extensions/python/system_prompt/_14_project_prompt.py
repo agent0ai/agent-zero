@@ -22,7 +22,7 @@ class ProjectPrompt(Extension):
 
 @extensible
 async def build_prompt(agent: Agent, loop_data: LoopData | None = None) -> str:
-    result = agent.read_prompt("agent.system.projects.main.md")
+    parts = [agent.read_prompt("agent.system.projects.main.md")]
     project_name = agent.context.get_data(projects.CONTEXT_DATA_KEY_PROJECT)
     if loop_data:
         loop_data.protocol_persistent.pop("agents_md_instructions", None)
@@ -42,9 +42,9 @@ async def build_prompt(agent: Agent, loop_data: LoopData | None = None) -> str:
                 "agent.protocol.projects.instructions.md",
                 **project_vars,
             )
-        result += "\n\n" + agent.read_prompt(
-            "agent.system.projects.active.md", **project_vars
+        parts.append(
+            agent.read_prompt("agent.system.projects.active.md", **project_vars)
         )
     else:
-        result += "\n\n" + agent.read_prompt("agent.system.projects.inactive.md")
-    return result
+        parts.append(agent.read_prompt("agent.system.projects.inactive.md"))
+    return "\n\n".join(part for part in parts if part.strip())
