@@ -43,6 +43,16 @@ A2A enables direct communication between multiple Agent Zero instances. This all
 > [!IMPORTANT]
 > The API token changes when you update your Agent Zero credentials. Existing connections will need to be reconfigured with the new token.
 
+## Public Agent Card URL
+
+Set `A2A_PUBLIC_URL` to the externally reachable A2A base URL when other agents should discover this instance through its agent card:
+
+```
+A2A_PUBLIC_URL=http://agent.example.com/a2a
+```
+
+Trailing slashes are removed. The card's primary `url` uses this value, while FastA2A's default `http://localhost:8000` remains advertised as a JSON-RPC `additionalInterfaces` entry. When `A2A_PUBLIC_URL` is unset, the card retains only the library default. Authentication is still required; do not put the API token in `A2A_PUBLIC_URL`.
+
 ## Connection URL Format
 
 The basic A2A connection URL follows this format:

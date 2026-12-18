@@ -100,3 +100,80 @@ def test_a2a_proxy_uses_streaming_enabled_fast_a2a_wrapper(monkeypatch):
     proxy._configure()
 
     assert isinstance(proxy.app, module.AgentZeroFastA2A)
+
+
+def test_a2a_public_url_defaults_to_library_url(monkeypatch):
+    monkeypatch.delenv("A2A_PUBLIC_URL", raising=False)
+    module = _load_fasta2a_server(monkeypatch)
+
+    assert module.get_a2a_public_url() == "http://localhost:8000"
+
+
+def test_a2a_public_url_uses_configured_fleet_endpoint(monkeypatch):
+    monkeypatch.setenv("A2A_PUBLIC_URL", "http://agent0-6.cybertribe.com/a2a/")
+    module = _load_fasta2a_server(monkeypatch)
+    class RecordingFastA2A(module.AgentZeroFastA2A):
+        def __init__(self, **kwargs):
+            self.url = kwargs["url"]
+
+    monkeypatch.setitem(vars(module), "AgentZeroFastA2A", RecordingFastA2A)
+    proxy = object.__new__(module.DynamicA2AProxy)
+
+    proxy._configure()
+
+    assert proxy.app.url == "http://agent0-6.cybertribe.com/a2a"
+
+
+def test_a2a_agent_card_retains_library_url_as_additional_interface(monkeypatch):
+    from fasta2a.schema import agent_card_ta
+
+    module = _load_fasta2a_server(monkeypatch)
+    body = json.dumps({
+        "name": "Agent Zero",
+        "description": "Fleet test agent",
+        "url": "http://agent0-6.cybertribe.com/a2a",
+        "version": "1.0.0",
+        "protocolVersion": "0.2.5",
+        "capabilities": {"streaming": True},
+        "defaultInputModes": ["application/json"],
+        "defaultOutputModes": ["application/json"],
+        "skills": [],
+    }).encode()
+
+    card = json.loads(module._advertise_default_interface(
+        body, "http://agent0-6.cybertribe.com/a2a"
+    ))
+
+    assert card["url"] == "http://agent0-6.cybertribe.com/a2a"
+    assert card["additionalInterfaces"] == [
+        {"transport": "JSONRPC", "url": "http://localhost:8000"}
+    ]
+    agent_card_ta.validate_python(card)
+
+
+def test_a2a_agent_card_endpoint_advertises_public_and_default_urls(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("A2A_PUBLIC_URL", "http://agent0-6.cybertribe.com/a2a")
+    module = _load_fasta2a_server(monkeypatch)
+    proxy = object.__new__(module.DynamicA2AProxy)
+    proxy._configure()
+
+    response = asyncio.run(proxy.app._agent_card_endpoint(None))
+    card = json.loads(response.body)
+
+    assert card["url"] == "http://agent0-6.cybertribe.com/a2a"
+    assert card["additionalInterfaces"] == [
+        {"transport": "JSONRPC", "url": "http://localhost:8000"}
+    ]
+    assert card["capabilities"]["streaming"] is True
+
+
+def test_a2a_agent_card_does_not_duplicate_default_interface(monkeypatch):
+    module = _load_fasta2a_server(monkeypatch)
+
+    card = json.loads(module._advertise_default_interface(
+        b'{"url":"http://localhost:8000"}', "http://localhost:8000/"
+    ))
+
+    assert "additionalInterfaces" not in card
