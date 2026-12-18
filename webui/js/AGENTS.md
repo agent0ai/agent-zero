@@ -20,7 +20,7 @@
 - `overflow.js` owns the reusable `x-overflow` directive for constrained flex rows. It observes layout and late plugin content, collapses trailing controls behind `more_horiz`, and opens their original panels without moving or reinitializing Alpine nodes.
 - The directive draws `overflow-divider` borders from `data-overflow-section` adjacency, so hidden entries never leave a stray divider.
 - `icons.js` owns `<x-icon>`, icon-name validation, the name property/attribute bridge, and helpers that read or update both the first-party custom element and legacy plugin ligature spans.
-- `messages.js` owns native message/process-step rendering, safe Markdown and HTML conversion, and KaTeX delimiter handling.
+- `messages.js` owns native message/process-step rendering, safe Markdown and HTML conversion, and KaTeX delimiter handling. Process-group headers show the start date and time using the configured time zone and clock format.
 - Tool handlers can pass `displayKvps` and optional display content to `drawMessageToolSimple`. View details and copy still use the recorded arguments and output. Keep logged actions and tool headings.
 - The MCP handler shows a short excerpt of long results and uses the logged canonical name for missing tools. Keep provider-specific formats out of the shared renderer.
 - `messages.js` routes unhandled log types through `drawMessageTool`, preserving generic tool-step presentation. Before raw-log grouping it resolves unregistered types from cached and incoming records through `getMessageHandler`; types selecting `drawMessageTool` join the process-step set. Explicit custom standalone handlers remain standalone. Keep the legacy `drawMessageDefault` export for plugin compatibility.
