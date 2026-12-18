@@ -209,6 +209,8 @@ def test_editor_open_files_are_scoped_to_active_context(office_state):
     assert "Second Editor Note.md" not in prompt_context
     assert "First private body" not in prompt_context
     assert "Unsaved ctx-a text" not in prompt_context
+    assert f"- {first['path']} (active, unsaved edits)" in prompt_context
+    assert "file_id" not in prompt_context and "text_editor" not in prompt_context
 
 
 def test_markdown_save_tracks_version_history(office_state):

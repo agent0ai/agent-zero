@@ -3,3 +3,7 @@ title: Editor
 description: Text and code editor surface for Agent Zero canvas and floating modal workflows.
 version: 1.0.0
 always_enabled: true
+settings_sections:
+  - agent
+per_project_config: true
+per_agent_config: true

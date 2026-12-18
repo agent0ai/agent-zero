@@ -293,7 +293,8 @@ def test_editor_plugin_owns_markdown_sessions_and_active_context_extras():
     assert 'action == "activate"' in editor_api
     assert 'event == "editor_activate"' in editor_ws
     assert "[EDITOR OPEN FILES]" in read("plugins", "_editor", "prompts", "agent.extras.editor_open_files.md")
-    assert "Content is omitted" in editor_context
+    assert "content omitted" in editor_context
+    assert "open_files_in_extras" in editor_extras
     assert "self.agent.context.id" in editor_extras
     assert "editor_open_files" in editor_extras
     assert not (PROJECT_ROOT / "plugins" / "_office" / "helpers" / "markdown_sessions.py").exists()
