@@ -32,6 +32,8 @@
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Agent Zero wraps `FastA2A` with `AgentZeroFastA2A` so the generated agent card sets `capabilities.streaming` to `true` by default.
+- `get_a2a_public_url()` reads `A2A_PUBLIC_URL`, trims trailing slashes, and falls back to FastA2A's `http://localhost:8000` default when unset. Set this to the externally reachable base `/a2a` URL, not the token-bearing URL.
+- `_advertise_default_interface()` preserves the library-default `http://localhost:8000` as a `JSONRPC` entry in the standard A2A `additionalInterfaces` list whenever a different public URL is configured. The primary `url` remains the configured public endpoint, and an already-default primary is not duplicated.
 - Observed side-effect areas: filesystem writes, filesystem deletion, settings/state persistence, secret handling, scheduler state.
 - Imported dependency areas include: `agent`, `asyncio`, `atexit`, `contextlib`, `helpers`, `helpers.persist_chat`, `helpers.print_style`, `initialize`, `json`, `starlette.requests`, `starlette.responses`, `threading`, `typing`, `uuid`.
 

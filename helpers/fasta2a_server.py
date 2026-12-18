@@ -7,7 +7,7 @@ from typing import Any, List
 import contextlib
 import threading
 
-from helpers import settings, projects
+from helpers import settings, projects, dotenv
 from starlette.responses import Response as StarletteResponse
 from starlette.requests import Request
 
@@ -62,6 +62,32 @@ except ImportError:  # pragma: no cover – library not installed
 
 _PRINTER = PrintStyle(italic=True, font_color="purple", padding=False)
 
+A2A_DEFAULT_URL = "http://localhost:8000"
+
+
+def get_a2a_public_url() -> str:
+    """Return the externally reachable A2A URL advertised to peers."""
+    return (dotenv.get_dotenv_value("A2A_PUBLIC_URL") or A2A_DEFAULT_URL).rstrip("/")
+
+
+def _advertise_default_interface(agent_card_body: bytes, public_url: str) -> bytes:
+    """Keep the library-default endpoint discoverable alongside the public URL."""
+    agent_card = json.loads(agent_card_body)
+    public_url = public_url.rstrip("/")
+    if public_url != A2A_DEFAULT_URL:
+        interfaces = agent_card.get("additionalInterfaces")
+        if not isinstance(interfaces, list):
+            interfaces = []
+        if not any(
+            isinstance(interface, dict)
+            and interface.get("url") == A2A_DEFAULT_URL
+            and interface.get("transport") == "JSONRPC"
+            for interface in interfaces
+        ):
+            interfaces.append({"transport": "JSONRPC", "url": A2A_DEFAULT_URL})
+        agent_card["additionalInterfaces"] = interfaces
+    return json.dumps(agent_card, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
 
 def _enable_streaming_capability(agent_card_body: bytes) -> bytes:
     """Return an agent-card JSON body with A2A streaming enabled."""
@@ -79,7 +105,8 @@ class AgentZeroFastA2A(FastA2A):  # type: ignore[misc]
 
     async def _agent_card_endpoint(self, request: Request) -> StarletteResponse:
         response = await super()._agent_card_endpoint(request)
-        body = _enable_streaming_capability(response.body)
+        body = _advertise_default_interface(response.body, get_a2a_public_url())
+        body = _enable_streaming_capability(body)
         self._agent_card_json_schema = body
         return StarletteResponse(content=body, media_type="application/json")
 
@@ -268,6 +295,7 @@ class DynamicA2AProxy:
             new_app = AgentZeroFastA2A(  # type: ignore
                 storage=storage,
                 broker=broker,
+                url=get_a2a_public_url(),
                 name="Agent Zero",
                 description=(
                     "A general AI assistant that can execute code, manage files, browse the web, and "
