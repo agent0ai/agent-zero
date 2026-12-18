@@ -60,6 +60,15 @@ def report_startup_failure(failure):
         title='Browser could not start', display_time=0, group='browser-startup-failed', id='browser-startup-failed')
 
 
+def local_file_mounts():
+    """Read-only binds at their own paths, so file:// URLs the agent writes open in place."""
+    from helpers import settings
+    folders = {Path(files.get_abs_path('usr/projects')), Path(files.fix_dev_path(settings.get_settings()['workdir_path']))}
+    for folder in folders:
+        folder.mkdir(parents=True, exist_ok=True)
+    return [SandboxMount(folder.resolve(), str(folder)) for folder in sorted(folders)]
+
+
 def upload_request(path='', paths=None):
     if paths is not None and not isinstance(paths, list):
         raise ValueError('paths must be a list of file paths')
@@ -132,6 +141,7 @@ class BrowserConnection:
             worker.mounts = [SandboxMount(self.profile.resolve(), str(self.profile), False),
                              SandboxMount(self.downloads.resolve(), str(self.downloads), False)]
             worker.mounts.extend(SandboxMount(Path(path).resolve(), path) for path in launch['extensions']['active_paths'])
+            worker.mounts.extend(local_file_mounts())
             display_bundle = Path('/usr/local/lib/tuxee-gui')
             if (display_bundle / 'bin/tuxee-Xvnc').is_file():
                 worker.mounts.append(SandboxMount(display_bundle, '/opt/tuxee-gui'))
