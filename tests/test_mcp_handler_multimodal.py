@@ -118,6 +118,7 @@ def mcp_handler_module(monkeypatch, tmp_path):
     mcp_types = ModuleType("mcp.types")
     mcp_types.CallToolResult = _FakeCallToolResult
     mcp_types.ListToolsResult = type("ListToolsResult", (), {})
+    mcp_types.PaginatedRequestParams = SimpleNamespace
     monkeypatch.setitem(sys.modules, "mcp.types", mcp_types)
 
     module = importlib.import_module("helpers.mcp_handler")
