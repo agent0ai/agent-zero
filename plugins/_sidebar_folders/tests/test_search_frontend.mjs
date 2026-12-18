@@ -14,7 +14,7 @@ function setup() {
   const store = vm.runInNewContext(`${source}\nstore`, {
     createStore:(_,value)=>value,
     callJsonApi:(url)=>url.endsWith('/search') ? new Promise((resolve,reject)=>pending.push({resolve,reject})) : Promise.resolve({ok:true}),
-    toastFrontendError:message=>errors.push(message), chats, tasks,
+    toastFrontendNotice:(_type,message)=>errors.push(message), chats, tasks,
     sidebar:{unregisterRowListExtension(){},rowMenuClose(){}}, projects:{projectList:[{name:'project',title:'Project'}]},
     pins:{isPinned:()=>false,isProjectPinned:()=>false,sortItems:(_,rows)=>rows},
     document:{activeElement:null,querySelector:()=>null},clearTimeout,console,

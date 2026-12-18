@@ -30,7 +30,7 @@ const header = `
 const { chats, tasks, projects, pins, sidebar } = globalThis.__foldersTest;
 const createStore = (_name, model) => model;
 const callJsonApi = (...args) => globalThis.__folderApi(...args);
-const toastFrontendError = (message) => { throw new Error(message); };
+const toastFrontendNotice = (_type, message) => { throw new Error(message); };
 `;
 const { store } = await import(`data:text/javascript;base64,${Buffer.from(header + source.slice(source.indexOf("const PLUGIN"))).toString("base64")}`);
 globalThis.__folderApi = async (url, data) => {
@@ -443,6 +443,13 @@ assert.equal(store.order, unchangedOrder, "an unchanged focus refresh retains or
 savedOrder.chat.push("new-chat");
 await store.loadOrder();
 assert.notEqual(store.order, unchangedOrder, "changed ordering is still applied");
+
+const loudError = console.error;
+console.error = () => {};
+globalThis.__folderApi = async () => { throw new TypeError("Failed to fetch"); };
+await Promise.all([store.loadConfig(), store.loadOrder()]);
+console.error = loudError;
+assert.equal(store.config, unchangedConfig, "a failed background refresh keeps the config and shows no toast");
 
 const originalContexts = chats.contexts;
 let parentReads = 0;
