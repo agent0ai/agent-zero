@@ -4,8 +4,13 @@ This image provides Python 3.13, pip and IPython in the global Python environmen
 plus Git, ripgrep, Node.js 22, npm and npx. Both official runtime images use Debian 13 (Trixie).
 It contains no Agent Zero framework dependencies or user data.
 
-`agent-zero-sandbox:4` is the default for new sandboxes. Both Agent Zero Docker
-builds include an OCI bundle at `/opt/agent-zero/sandbox-image-v4`, outside the
+The default tools also include curl, wget, OpenSSH clients, jq, Mike Farah's yq,
+SQLite, archive utilities, fd, rsync, process and network diagnostics, editors,
+tmux, uv, Git LFS, ShellCheck and a C/C++ toolchain. See [install.sh](install.sh)
+for the full list. Network and process visibility still depend on guest permissions.
+
+`agent-zero-sandbox:5` is the default for new sandboxes. Both Agent Zero Docker
+builds include an OCI bundle at `/opt/agent-zero/sandbox-image-v5`, outside the
 source and user-data mounts. No registry publication or manual import is needed.
 The first sandbox creation unpacks that bundle into the normal disk cache,
 without network access. Later starts reuse the cached image and private files.
@@ -17,7 +22,7 @@ the same recipe used by Docker builds. This needs internet access and working
 `a0-proot`, `skopeo` and `umoci`; host Python packages remain untouched. Builds are
 serialized and cached, and never run as part of ordinary WebUI startup.
 Existing sandboxes retain their pinned digest and explicit image settings are
-preserved. Earlier built-in defaults resolve to v4 for new sandboxes. Existing guests still need their
+preserved. Earlier built-in defaults resolve to v5 for new sandboxes. Existing guests still need their
 original cached image. Rebuilding cannot substitute a different digest for a lost pinned
 base; preserve the image cache with your sandbox backups.
 
