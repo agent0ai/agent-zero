@@ -40,7 +40,7 @@ def test_http_dispatches_contained_user_api_handler(tmp_path, monkeypatch) -> No
     (tmp_path / "usr" / "escaped.py").write_text(
         handler_source, encoding="utf-8"
     )
-    monkeypatch.setattr(login, "get_credentials_hash", lambda: "credential-hash")
+    monkeypatch.setattr(login, "get_session_token", lambda: "credential-hash")
 
     cache.clear(CACHE_AREA)
     try:
@@ -67,7 +67,7 @@ def test_http_dispatches_contained_user_api_handler(tmp_path, monkeypatch) -> No
 
 def test_existing_api_sources_keep_precedence(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(files, "_base_dir", str(tmp_path))
-    monkeypatch.setattr(login, "get_credentials_hash", lambda: "credential-hash")
+    monkeypatch.setattr(login, "get_session_token", lambda: "credential-hash")
 
     builtin_file = tmp_path / "api" / "shared.py"
     builtin_file.parent.mkdir(parents=True)
@@ -144,10 +144,10 @@ def test_user_webui_manifest_asset_is_served_from_its_declared_url(
         runtime.register_http_routes()
 
         client = app.test_client()
-        monkeypatch.setattr(login, "get_credentials_hash", lambda: "credential-hash")
+        monkeypatch.setattr(login, "get_session_token", lambda: "credential-hash")
         assert client.get(asset_url).status_code == 302
 
-        monkeypatch.setattr(login, "get_credentials_hash", lambda: None)
+        monkeypatch.setattr(login, "get_session_token", lambda: None)
         builtin_response = client.get("/extensions/webui/route-probe/probe.js")
         assert builtin_response.status_code == 200
         assert builtin_response.get_data(as_text=True) == "export default false;"
