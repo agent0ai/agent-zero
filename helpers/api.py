@@ -177,10 +177,10 @@ def requires_auth(f):
     async def decorated(*args, **kwargs):
         from helpers import login
 
-        user_pass_hash = login.get_credentials_hash()
-        if not user_pass_hash:
+        session_token = login.get_session_token()
+        if not session_token:
             return await f(*args, **kwargs)
-        if session.get("authentication") != user_pass_hash:
+        if session.get("authentication") != session_token:
             return redirect(url_for("login_handler", next=get_current_request_next_url()))
         return await f(*args, **kwargs)
 
