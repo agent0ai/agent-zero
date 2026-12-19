@@ -276,7 +276,7 @@ class UiRouteHandlers:
             password = dotenv.get_dotenv_value("AUTH_PASSWORD")
 
             if request.form["username"] == user and request.form["password"] == password:
-                session["authentication"] = login.get_credentials_hash()
+                session["authentication"] = login.get_session_token()
                 return redirect(next_url or fallback_url)
             else:
                 await asyncio.sleep(1)
