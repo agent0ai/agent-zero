@@ -411,9 +411,27 @@ class BackupService:
                 zipf.writestr("metadata.json", json.dumps(metadata, indent=2))
 
                 # Add files
+                backup_root = os.path.realpath(self.agent_zero_root) if self.agent_zero_root else ""
                 for file_info in matched_files:
                     real_path = file_info["real_path"]
                     archive_path = file_info["path"].lstrip('/')
+
+                    # A symlink inside the tree can resolve to a file outside
+                    # it. The archive is meant to hold the tree, and the restore
+                    # side already refuses an entry that lands outside the root
+                    # (_translate_restore_path), so a link that escapes is
+                    # skipped here instead of being followed and archived.
+                    if backup_root and os.path.islink(real_path):
+                        try:
+                            if os.path.commonpath([backup_root, os.path.realpath(real_path)]) != backup_root:
+                                PrintStyle().warning(
+                                    f"Warning: Skipping {real_path}: the symlink resolves outside the backup root"
+                                )
+                                continue
+                        except ValueError:
+                            # Different drives or an unparsable path: no shared
+                            # root, so it is outside.
+                            continue
 
                     try:
                         if os.path.exists(real_path) and os.path.isfile(real_path):
@@ -501,6 +519,20 @@ class BackupService:
                 archive_files = [name for name in zipf.namelist()
                                  if name not in ["metadata.json", "checksums.json"]]
 
+                # Files removed by clean_before_restore are gone by the time the
+                # real restore loop reaches them, so the conflict policy must not
+                # be evaluated against them here.
+                files_to_delete = []
+                deleted_target_paths = set()
+                if clean_before_restore:
+                    # Use user-edited metadata for clean operations so patterns from ACE editor are used
+                    files_to_delete = await self._find_files_to_clean_with_user_metadata(backup_metadata, original_backup_metadata)
+                    deleted_target_paths = {
+                        os.path.realpath(delete_info["real_path"])
+                        for delete_info in files_to_delete
+                        if delete_info.get("real_path")
+                    }
+
                 # Create pathspec for restore patterns if provided
                 restore_spec = None
                 if restore_include_patterns or restore_exclude_patterns:
@@ -544,8 +576,11 @@ class BackupService:
                         })
                         continue
 
-                    # Check file conflict policy for existing files
-                    if os.path.exists(target_path):
+                    # Check file conflict policy for existing files. A target the
+                    # clean step removes does not conflict, because the real
+                    # restore reaches it after the delete has happened.
+                    target_survives_clean = os.path.realpath(target_path) not in deleted_target_paths
+                    if os.path.exists(target_path) and target_survives_clean:
                         if overwrite_policy == "skip":
                             skipped_files.append({
                                 "archive_path": archive_path,
@@ -561,12 +596,6 @@ class BackupService:
                         "target_path": target_path,
                         "action": "restore"
                     })
-
-                # Handle clean before restore if requested
-                files_to_delete = []
-                if clean_before_restore:
-                    # Use user-edited metadata for clean operations so patterns from ACE editor are used
-                    files_to_delete = await self._find_files_to_clean_with_user_metadata(backup_metadata, original_backup_metadata)
 
                 # Combine delete and restore operations for preview
                 all_operations = files_to_delete + files_to_restore

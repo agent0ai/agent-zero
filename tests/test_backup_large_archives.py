@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import zipfile
 from pathlib import Path
@@ -82,8 +83,6 @@ async def test_portable_backup_round_trip_preserves_vps_connections(
                 expected = '{"setting":"from-vps"}\n'
             assert (destination_root / name).read_text() == expected
         assert stale_file.exists() is not clean
-        if clean and overwrite_policy == "skip":
-            pytest.xfail("Pre-existing preview applies skip policy before simulating cleanup")
         assert preview["restore_count"] == len(result["restored_files"])
     finally:
         archive.unlink()
@@ -420,3 +419,46 @@ async def test_restore_preserves_logical_paths_for_contained_symlinks(
     assert result["errors"] == []
     if not exclude_file:
         assert result["restored_files"][0]["target_path"] == str(root / relative_path)
+
+
+@pytest.mark.asyncio
+async def test_backup_skips_a_symlink_that_resolves_outside_the_root(tmp_path):
+    """The archive holds the tree, not whatever a link inside it points at.
+
+    Restore already refuses an entry that lands outside the root; create has to
+    agree, or a link planted in the tree carries a host file into the archive.
+    """
+    secret = tmp_path / "outside-secret.txt"
+    secret.write_text("TOP-SECRET-OUTSIDE-ROOT\n")
+
+    root = tmp_path / "a0"
+    (root / "usr").mkdir(parents=True)
+    (root / "usr" / "notes.txt").write_text("inside\n")
+    os.symlink(str(secret), str(root / "usr" / "leak.txt"))
+
+    service = BackupService()
+    service.agent_zero_root = str(root)
+    service.base_paths = {str(root): str(root)}
+
+    async def environment():
+        return {"agent_zero_root": str(root)}
+
+    monkeypatch_attr = service._get_environment_info
+    service._get_environment_info = environment
+    try:
+        metadata = service.get_default_backup_metadata()
+        archive = await service.create_backup(metadata["include_patterns"], metadata["exclude_patterns"])
+        try:
+            with zipfile.ZipFile(archive) as archive_file:
+                names = archive_file.namelist()
+                assert any(name.endswith("usr/notes.txt") for name in names), names
+                assert not any("leak" in name for name in names), names
+                for name in names:
+                    if name.endswith(".json"):
+                        continue
+                    assert b"TOP-SECRET" not in archive_file.read(name), name
+        finally:
+            Path(archive).unlink()
+            Path(archive).parent.rmdir()
+    finally:
+        service._get_environment_info = monkeypatch_attr
