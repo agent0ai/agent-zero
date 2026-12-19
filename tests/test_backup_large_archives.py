@@ -82,8 +82,6 @@ async def test_portable_backup_round_trip_preserves_vps_connections(
                 expected = '{"setting":"from-vps"}\n'
             assert (destination_root / name).read_text() == expected
         assert stale_file.exists() is not clean
-        if clean and overwrite_policy == "skip":
-            pytest.xfail("Pre-existing preview applies skip policy before simulating cleanup")
         assert preview["restore_count"] == len(result["restored_files"])
     finally:
         archive.unlink()
