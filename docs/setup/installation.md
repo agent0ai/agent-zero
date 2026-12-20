@@ -247,6 +247,9 @@ Application code is installed directly in `/a0`; persist only `/a0/usr` for
 ordinary Docker installs. In-app code updates survive restarts, but container
 replacement uses the replacement image's code. If you previously mounted all
 of `/a0`, follow [the mount migration guide](../guides/local-folders.md#moving-from-a-whole-a0-mount).
+Sandboxes are created again in the new container with their files; see
+[Keep Sandboxes Across Container Updates](../guides/local-folders.md#keep-sandboxes-across-container-updates)
+to keep their installed packages too.
 
 1. Keep the current container running
 2. `docker pull agent0ai/agent-zero:latest`
@@ -437,6 +440,10 @@ host is `/a0/usr/reports` to Agent Zero. Edits and deletions affect both sides.
 Without persistent storage, stopping the container keeps data, but deleting
 the container loses it. A named Docker volume is another persistence option,
 as used by the quick-start command above.
+
+Packages installed inside sandboxes live outside `/a0/usr`. To keep them when
+you replace the container, see
+[Keep Sandboxes Across Container Updates](../guides/local-folders.md#keep-sandboxes-across-container-updates).
 
 > [!CAUTION]
 > Do **not** map the entire `/a0` directory: it contains the application code and can break upgrades.

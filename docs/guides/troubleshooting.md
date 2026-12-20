@@ -69,6 +69,8 @@ Yes. Start with [API Integration](api-integration.md) for one-off services or
 **Usage**
 
 - **Terminal commands not executing:** Ensure the Docker container is running and properly configured.  Check which execution destination the tool selected. Check if the Docker image is updated by removing it from Docker Desktop app, and subsequently pulling it again.
+- **Packages installed in a sandbox are gone after moving to a new container:** The sandbox was created again with its files. Install the packages again, and see [Keep Sandboxes Across Container Updates](local-folders.md#keep-sandboxes-across-container-updates) to keep them next time.
+- **Browser does not start or forgets logins after restoring a backup into another instance:** The restored browser profile no longer belongs to the Browser's sandbox. Close Browser, delete the `usr/plugins/_browser/profile` folder, then open Browser again. It starts with a new profile, so sign in to your sites again.
 - **Agent Zero stuck on the update screen or not starting after an update:** If the browser stays on the updating screen for multiple minutes, reload the current browser window first. If the UI still does not come back, restart the Docker container. If it still does not recover, queue another self-update for the next startup and inspect the updater log.
 
 From the host, find the container name:

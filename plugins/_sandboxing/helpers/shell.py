@@ -34,6 +34,14 @@ class SandboxInteractiveSession(LocalInteractiveSession):
         )
         self.session = TTYSession(argv, launcher=True)
         await self.session.start()
+        try:
+            await self._ready()
+        except RuntimeError:
+            # A guest that stopped under its shell names the reason; a bare shell exit does not.
+            await asyncio.to_thread(manager.process_command, self.name, ["true"])
+            raise
+
+    async def _ready(self) -> None:
         if self.managed:
             await self._start_bash()
             return

@@ -1042,9 +1042,12 @@ class SandboxManager:
                     storage.prepare_workspace(data_root / name, gid=uid)
                 else:
                     storage.migrate_shared_group(data_root, shared_gid, registry)
+                    storage.adopt_binding(data_root, shared_gid, 0o710)
                     storage.prepare_workspace(workspace.parent, gid=uid, mode=0o710)
+                    storage.adopt_binding(workspace.parent, uid, 0o710)
                     seed = workspace_seed if workspace_seed and workspace_seed.is_dir() else None
                     storage.prepare_workspace(workspace, seed, gid=uid)
+                    storage.adopt_binding(workspace, uid, 0o770, uid=uid, child_gid=shared_gid)
                     mounts.insert(0, SandboxMount(workspace, "/workspace", False))
                 storage.link_sandbox_data(path / "data", data_root / name)
         state_root = self.config.instances_dir.parent
@@ -1058,6 +1061,7 @@ class SandboxManager:
         storage.prepare_workspace(shared, gid=shared_gid)
         if self.config.user_dir is not None and shared == self.config.user_dir / 'sandbox-shared':
             storage.migrate_shared_group(shared, shared_gid, registry, recursive=True)
+            storage.adopt_binding(shared, shared_gid, 0o770, child_gid=shared_gid)
         bindings.append((str(shared), '/shared'))
         plugins = self.config.plugins_dir
         if plugins is not None and plugins.is_dir() and not metadata.get('service'):

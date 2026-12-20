@@ -124,6 +124,32 @@ def prepare_workspace(path: Path, seed: Path | None = None, *, gid: int | None =
     return result.returncode == 0
 
 
+def adopt_binding(path: Path, gid: int, mode: int, *, uid: int | None = None, child_gid: int | None = None,
+                  leased_only=False) -> bool:
+    """Hand a kept managed directory to its current guest when its Linux group is not the leased one.
+
+    A recreated container or a restored backup keeps the files while the leases start over.
+    leased_only limits this to groups from the lease range, for folders a user may own.
+    """
+    fd = open_directory(path)
+    try:
+        root = f'/proc/self/fd/{fd}'
+        group = os.fstat(fd).st_gid
+        if group == gid or _has_acl(root) or leased_only and not 20000 <= group < 60000:
+            return False
+        if child_gid is not None:
+            def own(child, _path, info):
+                if child != fd and not (stat.S_ISREG(info.st_mode) and info.st_nlink > 1):
+                    os.chown(f'/proc/self/fd/{child}', -1 if uid is None else uid, child_gid)
+            _visit_tree(fd, path, own, children_first=True)
+        # The top directory changes last: an interrupted pass is repeated on the next launch.
+        os.chown(root, -1, gid)
+        os.chmod(root, mode)
+        return True
+    finally:
+        os.close(fd)
+
+
 def link_sandbox_data(link: Path, data: Path) -> None:
     target = Path(os.path.relpath(data, link.parent))
     try:

@@ -8,7 +8,7 @@ SSH, a nested daemon, or KVM.
 
 `code_execution_tool` now accepts `destination`:
 
-- `default` creates or wakes the configured default sandbox. With the automatic type setting, this sandbox is permanent and other new sandboxes are temporary. You can choose a type explicitly at creation.
+- `default` creates or wakes the configured default sandbox. With the automatic type setting, this sandbox and project sandboxes are permanent and other new sandboxes are temporary. You can choose a type explicitly at creation.
 - In a chat with an active project, `default` is that project's own sandbox, named `project-<name>`. The project folder is writable there at its usual path, such as `/a0/usr/projects/my-app`, and commands start in it. Dependencies you install stay with that project.
 - A listed sandbox name targets that sandbox; `sandbox:<name>` is always an
   unambiguous form.
@@ -45,11 +45,15 @@ On a fresh installation each sandbox has the following host paths.
 For additional persistent data, create a sibling of `workspace/` and bind it to the
 desired guest path. An explicit `/workspace` bind uses the selected source.
 Deleting or expiring a guest preserves its data. Recreating the same name
-reattaches it. Select **Sandbox — <name>** in Time Travel to restore that guest’s
+reattaches it, also in a new container or after restoring a backup: the new
+guest takes over the kept files. Select **Sandbox — <name>** in Time Travel to restore that guest’s
 user files. Project and workdir binds use their own workspace history.
 
 The runtime tree is excluded from Git, Docker build contexts, default user
 backups and filesystem observation by Time Travel and the plugin watchdog.
+It lives in the container, so a replaced container recreates guests without
+their installed packages unless `/a0/sandboxes` is a
+[named Docker volume](../../docs/guides/local-folders.md#keep-sandboxes-across-container-updates).
 Explicit storage settings override the default paths.
 
 A new guest starts with an empty `fs/`. PRoot resolves reads and directory
@@ -78,8 +82,9 @@ On Linux, guests share a numeric group for `/shared`. New workspaces use
 their guest's group. On older installations the original guest UID keeps
 its access to retained private files. Agent Zero repairs traversal on the
 common `usr/sandbox_data` directory and converts recognized legacy permissions
-inside the built-in `/shared` exchange. Existing private workspaces and custom
-mounts retain their host permissions. Docker bind mounts use these same numeric IDs.
+inside the built-in `/shared` exchange. Custom mounts retain their host permissions. Kept workspaces and `/shared`
+files whose Linux group no longer matches a sandbox, as after moving `usr/` to a
+new container, are handed to the current sandbox on launch. Docker bind mounts use these same numeric IDs.
 A writable mount of a folder under Agent Zero's `usr/`, such as a project, is the
 exception: its sandbox receives read and write access to that folder through an
 access rule for the sandbox's own Linux user. Owners and other users' access stay

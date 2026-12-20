@@ -120,8 +120,57 @@ its own code instead of the image's version.
 In-app source updates and core-code edits survive a container restart. When
 replacing the container, its application version comes from the replacement
 image. Only files under your persistent mounts survive; `/a0/usr` includes chats,
-settings, custom plugins and sandbox state. Pull the desired image before
+settings, custom plugins and the files in each sandbox's `/workspace`. Pull the desired image before
 recreating a container to keep its application version current.
+
+## Keep Sandboxes Across Container Updates
+
+Sandboxes store their images and the packages you install in them under
+`/a0/sandboxes`, inside the container. That folder survives restarts and in-app
+updates. When you replace the container, for example to move to a newer image,
+each sandbox is created again the first time it is used. Its `/workspace` files
+and your project folders come back, because they live in `/a0/usr`. Packages
+installed in the sandbox do not, and need to be installed again.
+
+To keep the packages too, add a named Docker volume for `/a0/sandboxes`:
+
+```bash
+docker run -d -p 127.0.0.1:5080:80 \
+  -v a0_usr:/a0/usr \
+  -v a0_sandboxes:/a0/sandboxes \
+  agent0ai/agent-zero
+```
+
+In Docker Compose, add the volume next to your `/a0/usr` mapping and declare it
+at the end of the file:
+
+```yaml
+services:
+  agent-zero:
+    image: agent0ai/agent-zero:latest
+    ports:
+      - "127.0.0.1:50080:80"
+    volumes:
+      - type: bind
+        source: ./agent-zero-data
+        target: /a0/usr
+      - a0_sandboxes:/a0/sandboxes
+
+volumes:
+  a0_sandboxes:
+```
+
+Use a named volume for this path, not a folder on your computer. Sandbox files
+depend on Linux file ownership, which a host folder on Windows or macOS may not
+keep.
+
+With the volume in place, existing sandboxes keep running on the sandbox image
+they were created from. New sandboxes use the image of the Agent Zero version
+you are running.
+
+A backup from **Settings -> Backup & Restore** contains `/a0/usr` only. Restoring
+it into another instance brings back sandbox files and projects, without the
+installed packages.
 
 ## Application Logs
 

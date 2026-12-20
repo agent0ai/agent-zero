@@ -93,6 +93,7 @@ def manager(tmp_path: Path, monkeypatch) -> SandboxManager:
     monkeypatch.setattr(storage, 'ensure_base', lambda *a: None)
     prepare_binding = storage.prepare_workspace
     monkeypatch.setattr(storage, 'prepare_workspace', lambda path, seed=None, **kw: prepare_binding(path, seed))
+    monkeypatch.setattr(storage, 'adopt_binding', lambda *a, **kw: False)
     monkeypatch.setattr(storage, 'grant_worker_input', lambda *a, **kw: None)
     monkeypatch.setattr(storage, 'traverse', lambda *a, **kw: None)
     monkeypatch.setattr(module, 'set_owner', lambda *a: None)
@@ -902,6 +903,48 @@ def test_granted_folder_stays_writable_by_its_guest_and_its_owner(tmp_path, monk
     monkeypatch.setattr(storage, "_mode_acl", lambda *a: pytest.fail("entry was granted again"))
     monkeypatch.setattr(storage, "_acl", lambda *a, augment=False, **kw: augment or pytest.fail("entry was granted again"))
     storage.grant_binding(project, guest, root=Path(tmp_path.anchor))
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")
+def test_recreated_guest_adopts_the_workspace_its_earlier_user_left(tmp_path):
+    from plugins._sandboxing.helpers import storage
+
+    earlier, guest, exchange = 20997, 20999, 20998
+    workspace = tmp_path / "sandbox_data/demo/workspace"
+    (workspace / "src").mkdir(parents=True)
+    (workspace / "src/app.py").write_text("kept")
+    (tmp_path / "outside").write_text("linked from elsewhere")
+    os.link(tmp_path / "outside", workspace / "alias")
+    for path in (workspace / "src", workspace / "src/app.py"):
+        os.chown(path, earlier, earlier)
+    os.chown(workspace, 0, earlier)
+    workspace.chmod(0o770)
+    os.chown(workspace.parent, 0, earlier)
+    workspace.parent.chmod(0o710)
+    for path in (tmp_path, workspace.parent.parent):
+        path.chmod(0o755)
+
+    def write():
+        return subprocess.run(
+            [sys.executable, "-I", "-c", "import os, sys; os.chdir(sys.argv[1]); "
+             "open('src/app.py', 'a').write('x'); open('src/new.py', 'w')", str(workspace)],
+            user=guest, group=exchange, extra_groups=[guest], cwd="/", stderr=subprocess.DEVNULL,
+        ).returncode
+
+    assert write() != 0
+    assert storage.adopt_binding(workspace.parent, guest, 0o710)
+    assert storage.adopt_binding(workspace, guest, 0o770, uid=guest, child_gid=exchange)
+    assert write() == 0
+    assert (workspace.stat().st_uid, workspace.stat().st_gid) == (0, guest)
+    assert (tmp_path / "outside").stat().st_uid == 0
+    # A folder in a user's own group is never taken from a plugin worker's owner.
+    os.chown(workspace, 0, 1000)
+    assert not storage.adopt_binding(workspace, guest, 0o770, uid=guest, child_gid=guest, leased_only=True)
+    os.chown(workspace, 0, guest)
+    # A workspace that already belongs to its guest is left alone without walking it.
+    os.chown(workspace / "src/app.py", earlier, earlier)
+    assert not storage.adopt_binding(workspace, guest, 0o770, uid=guest, child_gid=exchange)
+    assert (workspace / "src/app.py").stat().st_uid == earlier
 
 
 def test_deleting_a_project_removes_its_sandbox_and_data(manager, tmp_path, monkeypatch):

@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     image_import = commands.add_parser("import-image", help="Import a docker save archive into the sandbox image cache")
     image_import.add_argument("archive", type=Path)
     image_import.add_argument("reference", help="Cache reference, for example agent-zero-sandbox:local")
-    create = commands.add_parser("create")
+    create = commands.add_parser("create", help="Create and start a sandbox")
     create.add_argument("name")
     create.add_argument("--image", default="", help="Registry image; defaults to system configuration")
     create.add_argument("--standalone", action="store_true", help="Run detached; survive the caller and restore on A0 startup")
@@ -33,8 +33,16 @@ def main(argv: list[str] | None = None) -> int:
     create.add_argument("--host-root", action="store_true", help="Explicitly expose the host root at /host")
     create.add_argument("--temporary", action="store_true", help="Expire after the configured idle lifetime")
     create.add_argument("--command", nargs=argparse.REMAINDER, default=[])
-    for action in ("inspect", "disk-usage", "start", "stop", "restart", "delete", "exec"):
-        command = commands.add_parser(action)
+    for action, description in {
+        "inspect": "Show one sandbox's status, image and mounts",
+        "disk-usage": "Measure the disk space of one sandbox",
+        "start": "Start a stopped sandbox",
+        "stop": "Stop a running sandbox",
+        "restart": "Stop and start a sandbox",
+        "delete": "Delete a sandbox; files in its /workspace are kept",
+        "exec": "Run one command in a running sandbox and print its captured output",
+    }.items():
+        command = commands.add_parser(action, help=description)
         command.add_argument("name")
         if action == "exec":
             command.add_argument("argv", nargs=argparse.REMAINDER)
