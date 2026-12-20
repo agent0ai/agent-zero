@@ -13,7 +13,8 @@
 
 - Every skill folder must contain `SKILL.md`.
 - Keep frontmatter and directory-shape guidance synchronized with skill loader behavior.
-- Prefer plugin-scoped skills when the workflow is owned by a plugin.
+- Address the user building their own skills: placement defaults to `usr/skills/`, with project, agent-profile, and custom-plugin scopes under `usr/`. Bundled `skills/` and `plugins/` are a handoff to `a0-development`.
+- Validation uses only `skills_tool`, which works for skills anywhere; do not cite repository tests, which cover bundled skills only.
 
 ## Work Guidance
 
@@ -23,7 +24,7 @@
 
 ## Verification
 
-- Manually read `SKILL.md` for stale test commands and format assumptions.
+- Manually read `SKILL.md` for stale locations and format assumptions.
 - Run skill runtime tests when changing skill loader contracts.
 
 ## Child DOX Index

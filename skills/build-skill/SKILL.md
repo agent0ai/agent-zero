@@ -35,7 +35,7 @@ Use lowercase letters, digits, and hyphens. Prefer short verb-led names such as 
 ## Workflow
 
 1. Identify two or three real user requests that should trigger the skill.
-2. Decide whether the skill belongs in core `skills/` or inside a plugin's `plugins/<plugin>/skills/` directory.
+2. Decide where the skill lives (see Placement). The default is `usr/skills/<skill-name>/`.
 3. Write the frontmatter description with the core trigger condition and key context; add `triggers` for short user phrases that should rank highly in skill search or relevant-skill recall.
 4. Keep the body focused on procedure, contracts, failure handling, and the files/scripts to load next.
 5. Move long examples, schemas, policies, or variant-specific detail to one-level-deep `references/` files.
@@ -44,9 +44,16 @@ Use lowercase letters, digits, and hyphens. Prefer short verb-led names such as 
 
 ## Placement
 
-Use plugin-scoped skills when the skill exists to explain a plugin-owned tool or UI surface. Examples: Browser workflows belong under `_browser`; A0 CLI host tools belong under `_a0_connector`; Desktop canvas workflows belong under `_desktop`.
+Paths are relative to the Agent Zero root (`/a0` in Docker). Everything under `usr/` survives updates.
 
-Use root `skills/` for Agent Zero framework workflows that are not owned by one plugin, such as building skills, developing core features, or managing community plugins.
+| Scope | Location |
+| --- | --- |
+| Every chat (default) | `usr/skills/<skill-name>/` |
+| One project | `usr/projects/<project>/.a0proj/skills/<skill-name>/` |
+| One agent profile | `usr/agents/<profile>/skills/<skill-name>/` |
+| A tool or UI owned by a custom plugin | `usr/plugins/<plugin>/skills/<skill-name>/` |
+
+Root `skills/` and `plugins/` hold the skills bundled with Agent Zero and are replaced on update. Write there only when contributing to Agent Zero itself, and load `a0-development` for that.
 
 ## Writing Rules
 
@@ -59,16 +66,11 @@ Use root `skills/` for Agent Zero framework workflows that are not owned by one 
 
 ## Validation
 
-Run targeted checks after edits:
-
-```bash
-conda run -n a0 pytest tests/test_skills_runtime.py tests/test_tool_action_contracts.py -q
-```
-
-Also exercise the live path when the skill changes agent-facing tool behavior:
+Exercise the live path after edits:
 
 ```text
-1. Ask a short ordinary prompt that should discover the skill.
-2. Confirm the agent uses skills_tool search/load when appropriate.
-3. Confirm it calls the intended tool only after the skill is loaded when the tool is skill-gated.
+1. Search for the skill with skills_tool using a short ordinary phrase a user would type.
+2. Load it and confirm the frontmatter parses and the body reads as intended.
+3. Open each referenced script, reference, or asset with read_file to catch broken paths.
+4. When the skill gates a tool, confirm the tool is called only after the skill is loaded.
 ```

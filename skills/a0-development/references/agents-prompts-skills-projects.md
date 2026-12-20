@@ -66,6 +66,8 @@ Keep always-loaded `SKILL.md` concise. Move long examples, schemas, policies, an
 
 Use `build-skill` for skill creation and skill format work.
 
+After changing a bundled skill under `skills/` or `plugins/*/skills/`, run `pytest tests/test_skills_runtime.py`. That test covers bundled skills only.
+
 ## Projects
 
 Projects live under `usr/projects/<name>/` and store metadata in `.a0proj/`.
