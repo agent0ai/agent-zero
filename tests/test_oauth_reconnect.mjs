@@ -87,3 +87,7 @@ assert.equal(store.providerDetailOpen(provider), true);
 await store.handleProviderConnected(provider, { statusLoaded: true });
 assert.equal(store.providerDetailOpen(provider), true);
 assert.deepEqual(dismissed, ['toast-oauth-codex-reconnect']);
+await store.loadStatus({ silent: true });
+assert.equal(feedback.length, 0, 'a failed status poll stays quiet');
+await store.loadStatus();
+assert.equal(feedback.pop().type, 'error', 'a failed manual refresh still reports, without Copy');

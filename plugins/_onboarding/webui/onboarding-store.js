@@ -607,7 +607,7 @@ export const store = createStore("onboarding", {
         this.oauthConnecting = false;
         this.oauthConnectingProvider = "";
         this.stopOauthPolling();
-        globalThis.justToast?.(error?.message || "Could not connect account", "error");
+        globalThis.justToast?.(error?.message || "Could not connect account", "error", 5000, "", false);
         return;
       }
       if (Date.now() - this.oauthPollStartedAt > MAX_OAUTH_POLL_MS) {
