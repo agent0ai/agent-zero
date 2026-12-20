@@ -14,6 +14,7 @@ This plugin stores memories and knowledge embeddings in a FAISS-backed vector da
   - Stores embedding metadata so the index can be rebuilt if the embedding model changes.
 - **Knowledge preloading**
   - Loads configured knowledge directories into memory when a database is initialized: files in the root and in `main/` go to the `main` area, files in `fragments/` to `fragments`.
+  - CSV import keeps columns in file order, including columns with the same header. Unchanged files keep their previously indexed content until the source file changes.
 - **Memory tools**
   - Uses one `memory` tool with `load`, `save`, and `delete` actions. `load` without a query lists what matches the filter, newest first. `delete` takes the IDs that `load` returned, so the agent only removes memories it has seen.
   - Old `memory_load`, `memory_save`, and `memory_delete` calls use the same implementation. A profile that blocked the retired `forget` action has `delete` blocked. Existing action permissions remain effective; permission to load memory does not grant permission to delete it.
