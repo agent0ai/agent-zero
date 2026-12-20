@@ -11,33 +11,44 @@ from plugins._telegram_integration.helpers import telegram_client as tc
 from plugins._telegram_integration.helpers import scopes
 from plugins._telegram_integration.helpers.constants import (
     CTX_TG_CHAT_ID,
-    CTX_TG_HEARTBEAT_STOP,
-    CTX_TG_HEARTBEAT_TASK,
 )
 
 
 HEARTBEAT_INTERVAL_SECONDS = 180
 
 
+# Chat contexts can be rebuilt during a turn; runtime tasks cannot be persisted.
+# Run hooks for a given chat share the AgentContext background event loop.
+_heartbeats: dict[tuple[asyncio.AbstractEventLoop, str], tuple[asyncio.Task, asyncio.Event]] = {}
+
+
 async def start(context: AgentContext) -> None:
-    task = context.data.get(CTX_TG_HEARTBEAT_TASK)
-    if task and not task.done():
+    key = (asyncio.get_running_loop(), context.id)
+    active = _heartbeats.get(key)
+    if active and not active[0].done():
         return
 
     stop_event = asyncio.Event()
-    context.data[CTX_TG_HEARTBEAT_STOP] = stop_event
-    context.data[CTX_TG_HEARTBEAT_TASK] = asyncio.create_task(
-        _heartbeat_loop(context, stop_event, time.monotonic())
-    )
+    task = asyncio.create_task(_heartbeat_loop(context, stop_event, time.monotonic()))
+    _heartbeats[key] = (task, stop_event)
+
+    def forget_finished(finished: asyncio.Task) -> None:
+        current = _heartbeats.get(key)
+        if current and current[0] is finished:
+            del _heartbeats[key]
+
+    task.add_done_callback(forget_finished)
 
 
 async def stop(context: AgentContext) -> None:
-    stop_event = context.data.pop(CTX_TG_HEARTBEAT_STOP, None)
-    if stop_event:
-        stop_event.set()
+    key = (asyncio.get_running_loop(), context.id)
+    active = _heartbeats.pop(key, None)
+    if not active:
+        return
 
-    task = context.data.pop(CTX_TG_HEARTBEAT_TASK, None)
-    if task and not task.done():
+    task, stop_event = active
+    stop_event.set()
+    if not task.done():
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
