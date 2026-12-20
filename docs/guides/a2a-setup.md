@@ -99,6 +99,16 @@ If running Agent Zero in Docker:
 - **Different Hosts:** Use the public IP or domain name of the target instance
 - **Port Mapping:** Ensure the Agent Zero port is exposed in your Docker configuration
 
+## Behind a Reverse Proxy
+
+Agent Zero's agent card advertises the address it was fetched from, so each instance announces its own public URL with no setting. If your proxy handles HTTPS, tell Agent Zero to trust the proxy's forwarded headers by adding one environment variable to the container:
+
+```bash
+-e FORWARDED_ALLOW_IPS=PROXY_IP
+```
+
+Without it the card advertises `http://` instead of `https://`. Use `*` only when the container can be reached through the proxy alone.
+
 ## Security Considerations
 
 - **Token Protection:** Keep your API tokens secure - they provide full access to your Agent Zero instance
