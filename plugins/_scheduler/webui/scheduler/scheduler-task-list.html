@@ -92,24 +92,36 @@
                 <table class="data-table scheduler-task-table">
                     <thead>
                     <tr>
-                        <th class="col-name sortable" @click="$store.schedulerStore.changeSort('name')">
-                            Name
-                            <span class="sort-indicator"
-                                  x-show="$store.schedulerStore.sortField === 'name'"
-                                  :class="{'desc': $store.schedulerStore.sortDirection === 'desc'}">↑</span>
+                        <th class="col-name sortable" scope="col"
+                            :aria-sort="$store.schedulerStore.sortField === 'name' ? ($store.schedulerStore.sortDirection === 'desc' ? 'descending' : 'ascending') : null">
+                            <button type="button" class="scheduler-sort-button"
+                                    @click="$store.schedulerStore.changeSort('name')">
+                                Name
+                                <span class="sort-indicator" aria-hidden="true"
+                                      x-show="$store.schedulerStore.sortField === 'name'"
+                                      :class="{'desc': $store.schedulerStore.sortDirection === 'desc'}">↑</span>
+                            </button>
                         </th>
-                        <th class="col-state sortable" @click="$store.schedulerStore.changeSort('state')">
-                            State
-                            <span class="sort-indicator"
-                                  x-show="$store.schedulerStore.sortField === 'state'"
-                                  :class="{'desc': $store.schedulerStore.sortDirection === 'desc'}">↑</span>
+                        <th class="col-state sortable" scope="col"
+                            :aria-sort="$store.schedulerStore.sortField === 'state' ? ($store.schedulerStore.sortDirection === 'desc' ? 'descending' : 'ascending') : null">
+                            <button type="button" class="scheduler-sort-button"
+                                    @click="$store.schedulerStore.changeSort('state')">
+                                State
+                                <span class="sort-indicator" aria-hidden="true"
+                                      x-show="$store.schedulerStore.sortField === 'state'"
+                                      :class="{'desc': $store.schedulerStore.sortDirection === 'desc'}">↑</span>
+                            </button>
                         </th>
                         <th class="col-project">Project</th>
-                        <th class="col-lastrun sortable" @click="$store.schedulerStore.changeSort('last_run')">
-                            Last Run
-                            <span class="sort-indicator"
-                                  x-show="$store.schedulerStore.sortField === 'last_run'"
-                                  :class="{'desc': $store.schedulerStore.sortDirection === 'desc'}">↑</span>
+                        <th class="col-lastrun sortable" scope="col"
+                            :aria-sort="$store.schedulerStore.sortField === 'last_run' ? ($store.schedulerStore.sortDirection === 'desc' ? 'descending' : 'ascending') : null">
+                            <button type="button" class="scheduler-sort-button"
+                                    @click="$store.schedulerStore.changeSort('last_run')">
+                                Last Run
+                                <span class="sort-indicator" aria-hidden="true"
+                                      x-show="$store.schedulerStore.sortField === 'last_run'"
+                                      :class="{'desc': $store.schedulerStore.sortDirection === 'desc'}">↑</span>
+                            </button>
                         </th>
                         <th class="col-actions">Actions</th>
                     </tr>
@@ -228,6 +240,27 @@
     .scheduler-task-table .col-project { width: 20%; }
     .scheduler-task-table .col-lastrun { width: 23%; }
     .scheduler-task-table .col-actions { width: 20%; }
+
+    .scheduler-task-table th.sortable {
+        padding: 0;
+    }
+
+    .scheduler-sort-button {
+        display: block;
+        width: 100%;
+        padding: 0.75rem;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        text-align: inherit;
+        cursor: pointer;
+    }
+
+    .scheduler-sort-button:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: -3px;
+    }
 
     /* Scheduler-specific: Project color ball */
     .project-color-ball {
