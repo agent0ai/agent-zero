@@ -96,6 +96,7 @@ runpy.run_path(sys.argv[1], run_name='__main__')
 @pytest.mark.parametrize('failure', [RuntimeError('fixture setup failure'), asyncio.CancelledError()])
 async def test_setup_failure_cleans_owned_worker_before_retry(monkeypatch, tmp_path, failure):
     monkeypatch.setattr(sandbox, 'files', SimpleNamespace(get_abs_path=lambda *parts: str(tmp_path.joinpath(*parts))))
+    monkeypatch.setattr(sandbox, 'local_file_mounts', lambda: [])
     connection = sandbox.BrowserConnection('fixture')
     connection.profile = tmp_path / 'profile'
     connection.downloads = tmp_path / 'downloads'
