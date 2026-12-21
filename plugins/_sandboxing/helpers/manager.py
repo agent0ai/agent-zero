@@ -1078,9 +1078,10 @@ class SandboxManager:
             bindings.append((str(item.source), item.destination))
             if item.read_only:
                 readonly.append(str(item.source))
-            elif usr is not None and usr in item.source.parents and usr / 'sandbox_data' not in item.source.parents:
-                # A writable folder of Agent Zero's own user data, such as a project, is the guest's to edit.
-                storage.grant_binding(item.source, uid, root=usr)
+            elif usr is not None and item.source.is_relative_to(usr) and not any(
+                    item.source.is_relative_to(kept) for kept in (*private, shared)):
+                # Agent Zero's user data, or a folder of it such as a project, is every guest's to edit.
+                storage.grant_binding(item.source, shared_gid, root=usr, skip=(*private, shared))
             # Hide manager state even inside a broad user-directory binding.
             for hidden in private:
                 try:

@@ -851,7 +851,7 @@ def test_writable_user_folder_mount_is_granted_and_plugins_are_shared(manager, t
         folder.mkdir(parents=True)
     manager.config = dataclasses.replace(manager.config, user_dir=usr, plugins_dir=plugins, instance_id="instance")
     granted = []
-    monkeypatch.setattr(storage, "grant_binding", lambda path, uid, *, root: granted.append((path, root)))
+    monkeypatch.setattr(storage, "grant_binding", lambda path, gid, *, root, skip: granted.append((path, gid, skip)))
     monkeypatch.setattr(manager, "_launch", lambda *args: None)
     monkeypatch.setattr(manager, "_save_locked", lambda *args: None)
     manager.create("project-demo", mounts=[
@@ -859,50 +859,88 @@ def test_writable_user_folder_mount_is_granted_and_plugins_are_shared(manager, t
         SandboxMount(usr / "reference", "/mnt/reference", True),
         SandboxMount(outside, "/mnt/outside", False),
     ])
-    # Only the writable folder of Agent Zero's user data: not the workspace, usr itself or a host folder.
-    assert granted == [(project, usr)]
     config = json.loads((manager.config.instances_dir / "project-demo/bundle/config.json").read_text())
+    # Agent Zero's user data and the writable folder inside it, for the group all guests share:
+    # not the workspace, a read-only mount or a host folder. Managed trees keep their own ownership.
+    assert {(path, gid) for path, gid, _ in granted} == {(project, config["shared_gid"]), (usr, config["shared_gid"])}
+    assert all({usr / "sandbox_data", manager.config.shared_dir} <= set(skip) for *_, skip in granted)
     assert [str(plugins), "/a0/plugins"] in config["bindings"]
     assert str(plugins) in config["readonly"]
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")
-def test_granted_folder_stays_writable_by_its_guest_and_its_owner(tmp_path, monkeypatch):
+def test_granted_folder_stays_writable_by_every_guest_and_its_owner(tmp_path, monkeypatch):
     from plugins._sandboxing.helpers import storage
 
-    guest, owner = 20999, 20998
+    guest, owner, exchange = 20999, 20998, 20996
     project = tmp_path / "usr/projects/demo"
     (project / "src").mkdir(parents=True)
+    (project / "kept").mkdir()
     (project / "src/app.py").write_text("old")
     for path in (project, project / "src", project / "src/app.py"):
         path.chmod(path.stat().st_mode & ~0o022)
         os.chown(path, owner, owner)
     (project / "src/root.py").write_text("created by Agent Zero before the grant")
+    # An earlier launch left this guest a narrower rule of its own, which Linux consults before any group.
+    fd = os.open(project, os.O_RDONLY)
     try:
-        storage.grant_binding(project, guest, root=Path(tmp_path.anchor))
+        storage._acl(fd, guest, "--x")
     except OSError as exc:
         if exc.errno == errno.ENOTSUP:
             pytest.skip("filesystem has no POSIX ACLs")
         raise
+    finally:
+        os.close(fd)
+    storage.grant_binding(project, exchange, root=Path(tmp_path.anchor), skip=[project / "kept"])
 
-    def run(user, code):
+    def run(user, code, group=exchange):
         return subprocess.run(
-            [sys.executable, "-I", "-c", code], user=user, group=user, extra_groups=[], cwd=project,
+            [sys.executable, "-I", "-c", code], user=user, group=group, extra_groups=[], cwd=project,
         ).returncode
 
     assert run(guest, "open('src/app.py', 'a').write('x'); open('src/new.py', 'w').write('guest')") == 0
+    assert run(guest, "open('top.py', 'w').write('guest')") == 0
     (project / "src/later.py").write_text("written by Agent Zero after the grant")
     assert run(guest, "open('src/later.py', 'a').write('x')") == 0
+    # Another guest shares the group, so it edits what the first one and Agent Zero created.
+    assert run(20995, "[open(f'src/{name}.py', 'a').write('x') for name in ('app', 'new', 'later')]") == 0
+    assert not storage._has_acl(project / "kept")
     # The folder's owner can edit what the guest and Agent Zero created there.
     assert run(owner, "[open(f'src/{name}.py', 'a').write('x') for name in ('new', 'later', 'root')]") == 0
     assert (project / "src/app.py").stat().st_uid == owner
     assert not (project / "src/app.py").stat().st_mode & 0o002
-    assert run(20997, "open('src/app.py', 'a')") != 0
+    assert run(20997, "open('src/app.py', 'a')", 20997) != 0
 
     # A relaunch finds every entry granted and writes nothing.
     monkeypatch.setattr(storage, "_mode_acl", lambda *a: pytest.fail("entry was granted again"))
-    monkeypatch.setattr(storage, "_acl", lambda *a, augment=False, **kw: augment or pytest.fail("entry was granted again"))
-    storage.grant_binding(project, guest, root=Path(tmp_path.anchor))
+    monkeypatch.setattr(storage, "_acl", lambda *a, **kw: pytest.fail("entry was granted again"))
+    storage.grant_binding(project, exchange, root=Path(tmp_path.anchor), skip=[project / "kept"])
+
+
+def test_folder_that_refuses_access_rules_keeps_its_permissions(tmp_path, monkeypatch):
+    from plugins._sandboxing.helpers import storage
+
+    usr = tmp_path / "usr"
+    for folder in ("mounted/inner", "plain", "saving"):
+        (usr / folder).mkdir(parents=True)
+    seen = []
+
+    def grant(target, info, grants, kind):
+        name = Path(target).name
+        seen.append(name)
+        if name == "mounted":
+            raise OSError(errno.EROFS, "Read-only file system")
+        if name == "saving":
+            # Agent Zero replaced or deleted the entry after the walk listed it.
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+
+    monkeypatch.setattr(storage, "_grant", grant)
+    storage.grant_binding(usr, 20996, root=usr)
+    # The launch goes on, and nothing below the refusing folder is touched.
+    assert {"mounted", "plain", "saving"} <= set(seen) and "inner" not in seen
+    monkeypatch.setattr(storage, "_grant", lambda *a: (_ for _ in ()).throw(OSError(errno.EIO, "Input/output error")))
+    with pytest.raises(OSError):
+        storage.grant_binding(usr, 20996, root=usr)
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")
@@ -923,6 +961,8 @@ def test_recreated_guest_adopts_the_workspace_its_earlier_user_left(tmp_path):
     workspace.parent.chmod(0o710)
     for path in (tmp_path, workspace.parent.parent):
         path.chmod(0o755)
+    # pytest keeps its temporary root private; the guest still has to reach the test folder.
+    storage.traverse(tmp_path, guest, root=Path(tmp_path.anchor))
 
     def write():
         return subprocess.run(

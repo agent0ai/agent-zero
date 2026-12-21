@@ -85,12 +85,21 @@ common `usr/sandbox_data` directory and converts recognized legacy permissions
 inside the built-in `/shared` exchange. Custom mounts retain their host permissions. Kept workspaces and `/shared`
 files whose Linux group no longer matches a sandbox, as after moving `usr/` to a
 new container, are handed to the current sandbox on launch. Docker bind mounts use these same numeric IDs.
-A writable mount of a folder under Agent Zero's `usr/`, such as a project, is the
-exception: its sandbox receives read and write access to that folder through an
-access rule for the sandbox's own Linux user. Owners and other users' access stay
-as they were, the folder's owner keeps full access to what the sandbox creates,
-and files Agent Zero creates there later remain writable. Deleting a project
-also deletes its sandbox and that sandbox's data.
+Agent Zero's `usr/` is the exception, as is a writable mount of a folder inside
+it such as a project: sandboxes receive read and write access through an access
+rule for the Linux group they all share, so every sandbox can edit those files,
+settings and plugin code included. Owners and other users' access stay as they
+were, the folder's owner keeps full access to what a sandbox creates, and files
+Agent Zero creates there later remain writable; one it creates as private gains
+the rule at the next sandbox start. A file that was private to its
+owner becomes readable and writable for sandboxes too, so a tool that insists on
+a private key file, such as `ssh`, refuses a key kept in `usr/`: keep such keys
+in a folder mounted outside it. A restored browser profile is covered by the same
+rule and keeps its logins. A read-only mount inside
+`usr/`, or a filesystem without access rules, keeps its own permissions, and
+files that change while the rule is applied are passed over. The
+rule is checked on each sandbox start, which takes about a second per 150,000
+files. Deleting a project also deletes its sandbox and that sandbox's data.
 The manager tracks and stops processes by their distinct Linux UIDs.
 
 Every sandbox receives `/shared` and, by default, Agent Zero's `usr/` at

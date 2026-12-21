@@ -21,7 +21,7 @@ Use this for setup beyond ordinary project commands or for troubleshooting. Chec
 - Other tasks: reuse a task-specific temporary guest. `sandbox:<name>` disambiguates reserved names. Do not solve guest errors by switching to `local` or a connected host.
 - `sandbox` actions `list` and `inspect` identify the guest, image, mounts and state. Use `doctor` for startup failures. Inspect before resetting, stopping or replacing anything. Never delete an existing guest to repair it without authorization.
 - `/workspace` is the guest's normal working directory outside projects. Its managed data survives stop, expiry and ordinary guest deletion; recreating the same name can reconnect old data. Use a fresh name for a clean test. Deleting a project can remove its sandbox data too.
-- `/shared` exchanges files **across guests**. Use a unique subdirectory, not secrets. `/a0/plugins` is read-only. Treat `/a0/usr` as read-only except the active project and explicit writable mounts. A writable bind edits the real files.
+- `/shared` exchanges files **across guests**. Use a unique subdirectory, not secrets. `/a0/plugins` is read-only. `/a0/usr` is Agent Zero's real user data, writable from every guest: edits there are real. A writable bind edits the real files.
 - Guest-installed packages and private filesystem changes survive stop/start, not guest deletion or expiry. `/tmp` and `/run` are cleared on stop. Save deliverables to the requested durable location and verify them from the receiving side before cleanup.
 
 ## Diagnose the symptom
