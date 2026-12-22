@@ -286,8 +286,15 @@ class SecretsManager:
         """Create a streaming-aware secrets filter snapshotting current secret values."""
         return StreamingSecretsFilter(self.load_secrets())
 
-    def replace_placeholders(self, text: str) -> str:
-        """Replace secret placeholders with actual values"""
+    def replace_placeholders(self, text: str, strict: bool = False) -> str:
+        """Replace secret placeholders with actual values.
+
+        Args:
+            text: Input text that may contain placeholder aliases.
+            strict: When True, unknown placeholder keys raise RepairableException.
+                When False (default), unknown placeholders are left untouched so
+                documentation examples or literal text never abort the caller.
+        """
         if not text:
             return text
 
@@ -298,12 +305,14 @@ class SecretsManager:
             key = key.upper()
             if key in secrets:
                 return secrets[key]
-            else:
+            elif strict:
                 available_keys = ", ".join(secrets.keys())
                 error_msg = f"Secret placeholder '{alias_for_key(key)}' not found in secrets store.\n"
                 error_msg += f"Available secrets: {available_keys}"
 
                 raise RepairableException(error_msg)
+            else:
+                return match.group(0)
 
         return re.sub(self.PLACEHOLDER_PATTERN, replacer, text)
 

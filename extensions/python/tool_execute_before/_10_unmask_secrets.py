@@ -15,7 +15,21 @@ class UnmaskToolSecrets(Extension):
 
         secrets_mgr = get_secrets_manager(self.agent.context)
 
-        # Unmask placeholders in args for actual tool execution
-        for k, v in tool_args.items():
-            if isinstance(v, str):
-                tool_args[k] = secrets_mgr.replace_placeholders(v)
+        # Unmask placeholders in args for actual tool execution.
+        # Tolerant mode: unknown placeholder keys are left untouched so
+        # documentation examples or quoted syntax never abort the tool call.
+        self._unmask_value(tool_args, secrets_mgr)
+
+    def _unmask_value(self, value, secrets_mgr):
+        """Recursively substitute placeholders in nested tool args."""
+        if isinstance(value, str):
+            return secrets_mgr.replace_placeholders(value, strict=False)
+        if isinstance(value, dict):
+            for k, v in value.items():
+                value[k] = self._unmask_value(v, secrets_mgr)
+            return value
+        if isinstance(value, list):
+            for i, v in enumerate(value):
+                value[i] = self._unmask_value(v, secrets_mgr)
+            return value
+        return value
