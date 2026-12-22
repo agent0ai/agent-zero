@@ -1,4 +1,5 @@
 import codecs
+import io
 import asyncio, os, sys, platform, errno, signal
 
 from helpers.strings import bounded_terminal_output
@@ -15,7 +16,11 @@ def _reconfigure_stream_errors(stream) -> None:
     reconfigure = getattr(stream, "reconfigure", None)
     if not callable(reconfigure):
         return
-    reconfigure(errors="replace")
+    try:
+        reconfigure(errors="replace")
+    except io.UnsupportedOperation:
+        # An embedding process may already have read from stdin.
+        pass
 
 
 #  Make stdin / stdout tolerant to broken UTF-8 so input() never aborts

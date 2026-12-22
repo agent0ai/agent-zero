@@ -8,6 +8,7 @@ SSH, a nested daemon, or KVM.
 
 `code_execution_tool` now accepts `destination`:
 
+- Reuse `default` for routine work. For conflicting packages or a heavy one-off, pass a fresh sandbox name directly as `destination` and reuse it for that task.
 - `default` creates or wakes the configured default sandbox. With the automatic type setting, this sandbox and project sandboxes are permanent and other new sandboxes are temporary. You can choose a type explicitly at creation.
 - In a chat with an active project, `default` is that project's own sandbox, named `project-<name>`. The project folder is writable there at its usual path, such as `/a0/usr/projects/my-app`, and commands start in it. Dependencies you install stay with that project.
 - A listed sandbox name targets that sandbox; `sandbox:<name>` is always an
@@ -23,6 +24,7 @@ polls, and resets must use the same destination and session id.
 The `sandbox` tool and the plugin's main screen support list, doctor, create,
 inspect, save, stop, start, expiry cleanup, and exact-name delete operations.
 They also pull, list, inspect, clean, and delete cached sandbox images.
+The agent tool returns summaries for `list`; use `inspect` for mounts, ownership and other details.
 In chat, the `SBX` step shows the action and the name when supplied.
 
 Use **Browse files** on a sandbox row to open its persistent filesystem in Files,

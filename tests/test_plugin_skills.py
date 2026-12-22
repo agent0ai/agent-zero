@@ -138,4 +138,4 @@ def test_sandboxing_skill_is_discoverable_for_guest_failures(monkeypatch):
     monkeypatch.setattr(skills, "list_skills", lambda *args, **kwargs: [skill])
     assert skills.search_skills("sandbox permission denied", limit=1)[0].name == skill.name
     prompt = (ROOT / "plugins/_code_execution/prompts/agent.system.tool.code_exe.md").read_text()
-    assert "load `sandboxing`" in prompt and "Root is simulated" in prompt
+    assert "load `sandboxing`" in prompt and "Simulated root" in prompt

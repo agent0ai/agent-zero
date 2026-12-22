@@ -65,6 +65,11 @@ class RetryCriticalException(Extension):
         )
         await asyncio.sleep(RETRY_DELAY_SECONDS)
         await self.agent.handle_intervention()
+        if isinstance(exception, litellm.exceptions.MidStreamFallbackError):
+            error_message = (
+                "The model response stream was interrupted. Resume from the last "
+                "confirmed result. Check for side effects before repeating actions"
+            )
         agent_facing_error = self.agent.read_prompt(
             "fw.msg_critical_error.md", error_message=error_message
         )

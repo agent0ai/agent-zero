@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from helpers import projects
-from helpers.tool import Response, Tool
+from helpers.tool import Response, Tool, coerce_bool
 from plugins._sandboxing.helpers.images import image_info_dict
 from plugins._sandboxing.helpers.manager import SandboxError, sandbox_info_dict
 from plugins._sandboxing.helpers.runtime import defaults, get_manager, project_sandbox
@@ -33,7 +33,18 @@ class Sandbox(Tool):
                     raise SandboxError("plugin service sandboxes are managed by their owning plugin")
             if action in {"list", "ls"}:
                 values = await asyncio.to_thread(manager.list)
-                payload = [sandbox_info_dict(value) for value in values if not value.service]
+                payload = [
+                    {
+                        "name": value.name,
+                        "status": value.status,
+                        "sandbox_type": value.sandbox_type,
+                        "network": value.network,
+                        "image_ref": value.image_ref,
+                        "expires_at": value.expires_at,
+                        "runtime_error": value.runtime_error,
+                    }
+                    for value in values if not value.service
+                ]
                 return self._json({"sandboxes": payload})
             if action in {"images", "list_images"}:
                 values = await asyncio.to_thread(manager.list_images)
@@ -49,9 +60,13 @@ class Sandbox(Tool):
                 value = await asyncio.to_thread(manager.pull_image, image or name)
                 return self._json(image_info_dict(value))
             if action in {"inspect", "status", "get"}:
-                return self._json(
-                    sandbox_info_dict(await asyncio.to_thread(manager.inspect, name))
-                )
+                details = sandbox_info_dict(await asyncio.to_thread(manager.inspect, name))
+                if details["mounts"]:
+                    details["mounts_note"] = (
+                        "Includes automatic bindings. On recreate, pass only custom mounts; "
+                        "omit /a0/usr, managed /workspace and the active project's own binding."
+                    )
+                return self._json(details)
             if action == "doctor":
                 diagnostics = await asyncio.to_thread(manager.doctor)
                 return self._json(
@@ -97,7 +112,7 @@ class Sandbox(Tool):
                 deleted = await asyncio.to_thread(manager.cleanup_images)
                 return self._json({"deleted_images": deleted})
             if action in {"delete_image", "remove_image"}:
-                if not confirm:
+                if not coerce_bool(confirm, False):
                     return Response(
                         message="Deleting a cached image is destructive. Repeat with confirm=true.",
                         break_loop=False,
@@ -106,7 +121,7 @@ class Sandbox(Tool):
                 removed = await asyncio.to_thread(manager.delete_image, identifier)
                 return self._json({"image": identifier, "deleted": removed})
             if action in {"delete", "remove"}:
-                if not confirm:
+                if not coerce_bool(confirm, False):
                     return Response(
                         message="Deleting a sandbox is destructive. Repeat with confirm=true.",
                         break_loop=False,
@@ -139,6 +154,6 @@ class Sandbox(Tool):
     @staticmethod
     def _json(value: Any) -> Response:
         return Response(
-            message=json.dumps(value, indent=2, ensure_ascii=False, default=str),
+            message=json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str),
             break_loop=False,
         )
