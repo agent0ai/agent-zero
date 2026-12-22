@@ -969,9 +969,10 @@ class SandboxManager:
                 return {**state, 'status': 'running'}, None
             if state.get('status') == 'stopped':
                 return state, None
-        except FileNotFoundError:
+        except (FileNotFoundError, ValueError):
+            # A power cut can empty the file; the guest it described did not survive that either.
             pass
-        except (OSError, ValueError) as exc:
+        except OSError as exc:
             return None, str(exc)
         return None, 'runtime not found'
 

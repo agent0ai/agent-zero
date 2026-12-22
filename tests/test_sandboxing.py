@@ -988,6 +988,30 @@ def test_running_guest_edits_what_agent_zero_adds_after_it_started(tmp_path, mon
     assert not list((usr / ".plugin_installs").iterdir())
 
 
+@pytest.mark.parametrize("left", ["", "\0" * 40, '{"pid": 12'], ids=["empty", "zeros", "cut"])
+def test_state_file_damaged_by_a_power_cut_does_not_strand_the_sandbox(manager, monkeypatch, left):
+    from plugins._sandboxing.helpers import storage
+
+    for name in ("alpha", "beta"):
+        metadata = _metadata(manager, name)
+        path = manager.config.instances_dir / name
+        manager._atomic_write_json(path / "metadata.json", {
+            **metadata, "schema_version": 3, "filesystem": "cow", "last_known_status": "running",
+            "uid": storage.lease_uid(manager.config.uid_registry, path)})
+        (path / "fs").mkdir()
+        (path / "bundle/state.json").write_text(left)
+    monkeypatch.setattr(manager, "_stop_runtime", lambda *args: None)
+    monkeypatch.setattr(manager, "_refresh_bundle", lambda *args, **kwargs: None)
+    launched = []
+    monkeypatch.setattr(manager, "_launch", lambda name, metadata: launched.append(name))
+
+    info = manager.inspect("alpha")
+    assert (info.status, info.runtime_error) == ("recoverable", None)
+    manager.start("alpha")
+    assert launched == ["alpha"]
+    assert manager.delete("beta")
+
+
 def test_folder_that_refuses_access_rules_keeps_its_permissions(tmp_path, monkeypatch):
     from plugins._sandboxing.helpers import storage
 

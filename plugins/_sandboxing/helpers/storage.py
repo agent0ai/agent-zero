@@ -57,6 +57,8 @@ def lease_uid(registry: Path, owner: Path) -> int:
                 continue
             with record.open('x') as handle:
                 handle.write(str(owner))
+                handle.flush()
+                os.fsync(handle.fileno())  # a sandbox whose record a power cut emptied could never start again
             record.chmod(0o600)
             return uid
     raise RuntimeError('No sandbox UIDs available')
