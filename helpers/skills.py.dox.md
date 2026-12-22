@@ -23,7 +23,7 @@
 - `discover_skill_md_files(root: Path) -> List[Path]`: Recursively discover SKILL.md files under a root directory.
 - `_coerce_list(value: Any) -> List[str]`
 - `_normalize_name(name: str) -> str`
-- `_read_text(path: Path) -> str`
+- `_read_text(path: Path) -> str` reads `SKILL.md` as UTF-8 with or without a leading byte order mark so validation and discovery see the same frontmatter.
 - `split_frontmatter(markdown: str) -> Tuple[Dict[str, Any], str, List[str]]`: Splits a SKILL.md into (frontmatter_dict, body_text, errors).
 - `_parse_frontmatter_fallback(frontmatter_text: str) -> Dict[str, Any]`
 - `parse_frontmatter(frontmatter_text: str) -> Tuple[Dict[str, Any], List[str]]`: Parse YAML frontmatter with PyYAML when available,
