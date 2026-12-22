@@ -579,7 +579,8 @@ def test_inspect_classifies_running_stopped_recoverable_stale_and_broken(
     assert manager.inspect("alpha").status == "stopped"
     metadata["last_known_status"] = "running"
     manager._atomic_write_json(snapshot.parent / "metadata.json", metadata)
-    assert manager.inspect("alpha").status == "recoverable"
+    info = manager.inspect("alpha")
+    assert (info.status, info.runtime_error) == ("recoverable", None)
     snapshot.unlink()
     assert manager.inspect("alpha").status == "stale"
     monkeypatch.setattr(manager, "_runtime_state", lambda *args: (None, "permission denied"))
@@ -915,6 +916,76 @@ def test_granted_folder_stays_writable_by_every_guest_and_its_owner(tmp_path, mo
     monkeypatch.setattr(storage, "_mode_acl", lambda *a: pytest.fail("entry was granted again"))
     monkeypatch.setattr(storage, "_acl", lambda *a, **kw: pytest.fail("entry was granted again"))
     storage.grant_binding(project, exchange, root=Path(tmp_path.anchor), skip=[project / "kept"])
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")
+def test_running_guest_edits_what_agent_zero_adds_after_it_started(tmp_path, monkeypatch):
+    import tarfile
+    import zipfile
+    from helpers import file_archives, file_browser_actions, files, settings, skills_import
+    from helpers.file_browser import FileBrowser
+    from helpers.file_transfers import write_stream_atomic
+    from plugins._editor.helpers import document_store
+    from plugins._plugin_installer.helpers import install
+    from plugins._sandboxing.helpers import storage
+
+    usr, outside = tmp_path / "usr", tmp_path / "outside"
+    (usr / "plugins").mkdir(parents=True)
+    (outside / "folder/scripts").mkdir(parents=True)
+    monkeypatch.setattr(files, "_base_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "get_settings", lambda: {
+        "file_browser_max_transfer_size_mb": 1, "file_browser_max_extract_size_mb": 1, "file_browser_max_archive_entries": 100})
+    monkeypatch.setattr(file_browser_actions, "local_entry", Path)
+    monkeypatch.setattr(install, "run_install_hook", lambda name: None)
+    monkeypatch.setattr(install, "after_plugin_change", lambda *args, **kwargs: None)
+    storage.grant_binding(usr, 20996, root=Path(tmp_path.anchor))
+    if not storage._has_acl(usr):
+        pytest.skip("filesystem has no POSIX ACLs")
+
+    # Every source is private or read-only for others, as downloads, keys and umask 022 leave them.
+    skill = outside / "folder/SKILL.md"
+    skill.write_text("---\nname: folder\n---\n")
+    script = outside / "folder/scripts/run.sh"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o700)
+    skill.chmod(0o600)
+    skill.parent.chmod(0o700)
+
+    write_stream_atomic(io.BytesIO(b"x"), usr / "uploaded.txt")
+    document_store._write_atomic(usr / "document.md", b"x")
+    file_browser_actions.compress([str(usr / "uploaded.txt")], str(usr), "packed")
+    browser = FileBrowser()
+    browser.base_dir = tmp_path
+    browser.transfer_items(["outside/folder"], "usr", copy=True)
+    skills_import.import_skills(str(outside), namespace="pack")
+    with tarfile.open(usr / "archive.tar", "w") as archive:
+        archive.add(outside / "folder", "folder")
+    file_archives.extract_archive(str(usr / "archive.tar"))
+    with zipfile.ZipFile(outside / "zipped.zip", "w") as archive:
+        archive.writestr("pack/plugin.yaml", "name: zipped\n")
+    install.install_from_zip(str(outside / "zipped.zip"))
+    for args in (["init", "-q"], ["add", "plugin.yaml"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]):
+        (outside / "plugin.yaml").write_text("name: cloned\n")
+        subprocess.run(["git", *args], cwd=outside, check=True)
+    install.install_from_git(f"file://{outside}")
+
+    added = ["uploaded.txt", "document.md", "packed.zip", "plugins/zipped/plugin.yaml", "plugins/cloned/plugin.yaml"]
+    for folder in ("folder", "skills/pack/folder", "archive/folder"):
+        added += [f"{folder}/SKILL.md", f"{folder}/scripts/run.sh"]
+    code = ("import os, subprocess, sys\n"
+            "for name in sys.argv[1:]:\n"
+            "    open(name, 'a').write('\\n'); open(name + '.new', 'w').close()\n"
+            "    if name.endswith('.sh'): subprocess.run(['./' + name], check=True)")
+
+    def run(user, group):
+        return subprocess.run([sys.executable, "-I", "-c", code, *added], user=user, group=group, extra_groups=[],
+                              cwd=usr, capture_output=True, text=True)
+
+    result = run(20999, 20996)
+    assert result.returncode == 0, result.stderr
+    # The rule opens them to sandboxes alone: what was private stays private to everyone else.
+    assert not any((usr / name).stat().st_mode & 0o007 for name in added if "folder" in name)
+    assert not list((usr / ".plugin_installs").iterdir())
 
 
 def test_folder_that_refuses_access_rules_keeps_its_permissions(tmp_path, monkeypatch):

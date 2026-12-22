@@ -30,6 +30,20 @@ def test_atomic_write_failure_preserves_bytes_and_mode(tmp_path):
     assert destination.stat().st_mode & 0o777 == 0o751
 
 
+def test_folder_access_changes_nothing_without_an_access_rule(tmp_path):
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"x")
+    folder = tmp_path / "folder"
+    folder.mkdir(mode=0o700)
+    (folder / "key").write_bytes(b"x")
+    (folder / "link").symlink_to(outside)
+    for path in (outside, folder / "key"):
+        path.chmod(0o600)
+    for root in (folder, folder / "key", folder / "link"):
+        transfers.keep_folder_access(root)
+    assert [path.stat().st_mode & 0o777 for path in (folder, folder / "key", outside)] == [0o700, 0o600, 0o600]
+
+
 def test_atomic_write_rejects_concurrent_replacement(tmp_path):
     destination = tmp_path / "file"
     destination.write_bytes(b"old")

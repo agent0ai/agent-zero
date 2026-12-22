@@ -43,6 +43,14 @@ def test_scan_is_read_only_and_clean_requires_confirmation(cleaner):
     assert not cache.exists() and fresh.exists()
 
 
+def test_interrupted_plugin_installs_are_leftovers(cleaner):
+    left = put(cleaner.base/'usr/.plugin_installs/tmp_plugin_1/plugin.yaml')
+    installed = put(cleaner.base/'usr/plugins/demo/plugin.yaml')
+    report = cleaner.scan()
+    assert cleaner.preview(report['id'], ['staging'])['paths'] == [str(left)]
+    assert installed.exists()
+
+
 def test_automatic_defaults_clean_bulky_areas_but_leave_custom_and_paid_caches(cleaner):
     cache = put(cleaner.home/'.npm/_cacache/old')
     shot = put(cleaner.base/'usr/chats/old/screenshots/browser/shot.jpg')

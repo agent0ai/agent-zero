@@ -17,6 +17,7 @@
 ## Local Contracts
 
 - Install third-party plugins into `usr/plugins/`, not bundled `plugins/`.
+- Extract archives and clone repositories under `usr/.plugin_installs/`, then move the result into `usr/plugins/`: a moved folder keeps the access rules it was created with, and running sandboxes edit plugins through the rules of `usr/`. A0Cleaner removes interrupted leftovers.
 - Reject unsafe archive paths, missing manifests, invalid manifests, and plugin name conflicts.
 - Clean uploaded archive filenames with `helpers.security.safe_filename` before joining the temporary upload directory; archive-member checks remain separate.
 - Run plugin install hooks and refresh plugin state after successful changes.

@@ -17,6 +17,7 @@ from typing import Any
 
 from helpers import files
 from helpers.file_browser import FileBrowser, rename_no_replace
+from helpers.file_transfers import keep_folder_access
 from helpers.localization import Localization
 
 
@@ -646,6 +647,8 @@ def _write_atomic(path: Path, data: bytes, *, source: Path | None = None) -> Non
                     os.fchown(handle.fileno(), metadata.st_uid, metadata.st_gid)
                 os.fchmod(handle.fileno(), stat.S_IMODE(metadata.st_mode))
             os.fsync(handle.fileno())
+        if not metadata:
+            keep_folder_access(tmp_path)
         os.replace(tmp_path, path)
     finally:
         if tmp_path.exists():

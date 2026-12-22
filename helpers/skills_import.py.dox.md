@@ -34,14 +34,14 @@
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem reads, filesystem writes, filesystem deletion, plugin state.
-- Imported dependency areas include: `__future__`, `dataclasses`, `helpers`, `helpers.skills`, `os`, `pathlib`, `shutil`, `stat`, `tempfile`, `time`, `typing`, `zipfile`.
+- Imported dependency areas include: `__future__`, `dataclasses`, `helpers`, `helpers.file_transfers`, `helpers.skills`, `os`, `pathlib`, `shutil`, `stat`, `tempfile`, `time`, `typing`, `zipfile`.
 
 ## Key Concepts
 
 - Zip extraction rejects absolute paths, backslash paths, path traversal, and symlink entries before extraction.
 - `namespace`, `project_name`, and `agent_profile` each name one folder: `import_skills` validates the namespace and `resolve_skills_destination_root` the scope names with `files.validate_dir_name` before anything is extracted, created, replaced, or previewed. The WebUI's namespace sanitizing is a convenience, not the boundary.
 - `dry_run` never touches destinations, not even to create folders: `_resolve_conflict` only decides.
-- A real import copies each skill into a hidden sibling first, then replaces the destination; a failed copy leaves the existing skill intact and removes the staging folder. Skill discovery ignores hidden folders.
+- A real import copies each skill into a hidden sibling first, then replaces the destination; a failed copy leaves the existing skill intact and removes the staging folder. Skill discovery ignores hidden folders. `keep_folder_access` lets running sandboxes edit the copy whatever modes the source had.
 - Important called helpers/classes observed in the source: `dataclass`, `strip`, `plugins.is_dir`, `Path`, `base_tmp.mkdir`, `time.strftime`, `target.mkdir`, `_candidate_skill_roots`, `Path.expanduser`, `resolve_skills_destination_root`, `tempfile.TemporaryDirectory`, `build_import_plan`, `ImportResult`, `child.resolve.relative_to`, `direct.is_dir`, `discover_skill_md_files`, `plugins.iterdir`, `files.get_abs_path`, `zipfile.ZipFile`, `archive.extractall`, `shutil.rmtree`.
 - Keep request/response, tool, or helper semantics documented here at the same time as source changes.
 

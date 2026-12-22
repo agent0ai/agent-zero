@@ -12,6 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+import helpers.file_transfers  # noqa: E402,F401  loaded before the package around it is stubbed
 from helpers.files import validate_dir_name  # noqa: E402
 
 

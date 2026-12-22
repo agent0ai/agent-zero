@@ -29,6 +29,24 @@ def rename_no_replace(source: Path, target: Path):
         raise OSError(code, os.strerror(code), str(target))
 
 
+def keep_folder_access(root: Path):
+    """Reopen what a folder's access rule gives, after new entries in it took a mode of their own.
+
+    On an entry with an ACL the group bits limit every rule, so a private mode shuts out the sandboxes
+    and users the folder is shared with. Without an ACL nothing changes; nor does access for others.
+    """
+    if root.is_symlink():
+        return
+    # Contents first: a private root keeps everyone out until its entries are done.
+    for path in reversed([root, *root.rglob("*")]):
+        try:
+            os.getxattr(path, "system.posix_acl_access", follow_symlinks=False)
+        except (AttributeError, OSError):  # a symlink, no ACL, or a system without them
+            continue
+        mode = stat.S_IMODE(path.stat().st_mode)
+        path.chmod(mode | 0o060 | (mode & 0o100) >> 3)
+
+
 class FileLimitExceeded(ValueError):
     def __init__(self, limit):
         super().__init__(f"File exceeds the {limit / (1024 * 1024):g} MiB size limit.")
@@ -91,6 +109,7 @@ def write_stream_atomic(source, target_path, *, max_bytes=None):
                 raise ValueError("The destination changed during upload. Try again.")
             os.replace(temporary, target)
         else:
+            keep_folder_access(Path(temporary))
             os.link(temporary, target)
         directory_fd = os.open(target.parent, os.O_RDONLY)
         try:

@@ -17,7 +17,7 @@
   - `delete_file(self, file_path: str) -> bool`
   - `rename_item(self, file_path: str, new_name: str) -> bool`
   - `upload_tree(uploads, directory, names, folders)` validates relative components, stages streamed files under the transfer limit and publishes collision-safe local uploads.
-  - `transfer_items(file_paths, destination_path, *, copy)` stages local copies, preserves symlinks and publishes with exclusive rename. Same-directory copies use a numbered sibling name. Collision failures preserve the existing target.
+  - `transfer_items(file_paths, destination_path, *, copy)` stages local copies, preserves symlinks and modes, keeps the destination's access rule effective and publishes with exclusive rename. Same-directory copies use a numbered sibling name. Collision failures preserve the existing target.
   - `move_items(self, file_paths: List[str], destination_path: str) -> List[str]`
   - `create_folder(self, parent_path: str, folder_name: str) -> bool`
   - `save_text_file(self, file_path: str, content: str) -> bool`

@@ -90,8 +90,9 @@ it such as a project: sandboxes receive read and write access through an access
 rule for the Linux group they all share, so every sandbox can edit those files,
 settings and plugin code included. Owners and other users' access stay as they
 were, the folder's owner keeps full access to what a sandbox creates, and files
-Agent Zero creates there later remain writable; one it creates as private gains
-the rule at the next sandbox start. A file that was private to its
+Agent Zero creates there later remain writable. One that a command or plugin
+creates as private, or extracts with its own permissions, gains the rule at the
+next start of that sandbox. A file that was private to its
 owner becomes readable and writable for sandboxes too, so a tool that insists on
 a private key file, such as `ssh`, refuses a key kept in `usr/`: keep such keys
 in a folder mounted outside it. A restored browser profile is covered by the same
