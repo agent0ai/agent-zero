@@ -252,7 +252,7 @@ class CodeExecution(Tool):
             if self._destination().kind == "local" and not runtime.is_windows()
             else "ipython"
         )
-        command = f"{runner} -c {escaped_code}"
+        command = f"{runner} --no-term-title -c {escaped_code}"
         prefix = "python> " + self.format_command_for_output(code) + "\n\n"
         return await self.terminal_session(cfg, session, command, reset, prefix)
 

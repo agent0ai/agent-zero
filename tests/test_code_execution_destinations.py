@@ -147,7 +147,7 @@ def test_python_execution_uses_destination_interpreter(
     assert shlex.split(command) == (
         [sys.executable, "-m", "IPython"]
         if destination == "local" and not windows else ["ipython"]
-    ) + ["-c", "import flask"]
+    ) + ["--no-term-title", "-c", "import flask"]
 
 
 def test_host_input_reuses_terminal_transport_without_model_supplied_override(

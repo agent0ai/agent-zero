@@ -19,6 +19,7 @@
 - Preserve the normal Agent Zero tool-call shape: `tool_name` plus `tool_args`.
 - Do not add parser repair, duplicate suppression runtime, model transport, or text-editor runtime behavior here.
 - Duplicate-message handling may be tightened through profile prompts only.
+- Keep code execution routing aligned with the bundled tool: default for routine and project work, named guests for dependency conflicts or heavy one-offs.
 - Keep prompt text short enough for small local models to follow.
 - Treat continuation requests such as `proceed` or `continue` as commands to execute the next unfinished step, not as prompts for another status response.
 - Do not include user-specific provider names, API keys, local paths, or secrets.

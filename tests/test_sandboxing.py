@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import dataclasses
 import errno
@@ -970,3 +971,51 @@ def test_deleting_a_project_removes_its_sandbox_and_data(manager, tmp_path, monk
     extension.DeleteProjectSandbox(agent=None).execute({"result": "never-used", "exception": None})
     extension.DeleteProjectSandbox(agent=None).execute({"result": None, "exception": OSError()})
     assert (manager.config.instances_dir / "project-other").exists()
+
+
+def test_sandbox_tool_lists_summaries_and_inspects_details(monkeypatch):
+    from plugins._sandboxing.tools import sandbox
+
+    info = SandboxInfo(
+        name="demo", status="broken", sandbox_type="temporary", network="none",
+        created_at="", last_used_at="", snapshot_at=None, expires_at=None,
+        runtime_error="missing mount", image_digest=IMAGE_DIGEST,
+        mounts=(SandboxMount(Path("/a0/usr"), "/a0/usr", False),),
+    )
+    manager = Mock()
+    manager.list.return_value = [info, dataclasses.replace(info, name="svc", service=True)]
+    manager.inspect.return_value = info
+    monkeypatch.setattr(sandbox, "get_manager", lambda **kwargs: manager)
+    tool = object.__new__(sandbox.Sandbox)
+    tool.agent = None
+    tool.args = {}
+    result = asyncio.run(tool.execute(action="list"))
+    (summary,) = json.loads(result.message)["sandboxes"]
+    assert summary["name"] == "demo"
+    assert summary["runtime_error"] == "missing mount"
+    assert "image_digest" not in summary
+    detail = asyncio.run(tool.execute(action="inspect", name="demo"))
+    metadata = json.loads(detail.message)
+    assert metadata["image_digest"] == IMAGE_DIGEST
+    assert "omit /a0/usr" in metadata["mounts_note"]
+
+
+@pytest.mark.parametrize("action", ["delete", "delete_image"])
+@pytest.mark.parametrize("confirm", [False, "false", "no", "unknown", True, "true"])
+def test_sandbox_tool_deletion_confirmation(monkeypatch, action, confirm):
+    from plugins._sandboxing.tools import sandbox
+
+    manager = Mock()
+    manager.inspect.return_value.service = False
+    delete = getattr(manager, action)
+    delete.return_value = True
+    monkeypatch.setattr(sandbox, "get_manager", lambda **kwargs: manager)
+    tool = object.__new__(sandbox.Sandbox)
+    tool.agent = None
+    tool.args = {}
+    result = asyncio.run(tool.execute(action=action, name="demo", confirm=confirm))
+    if confirm in (True, "true"):
+        delete.assert_called_once_with("demo")
+    else:
+        delete.assert_not_called()
+        assert "confirm=true" in result.message
