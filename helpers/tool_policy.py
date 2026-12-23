@@ -25,6 +25,16 @@ LEGACY_TOOL_IDS["plugin:_behavior_adjustment:behavior_adjustment"] = (
     "plugin:_memory:behaviour_adjustment",
     "plugin:_behavior_adjustment:behaviour_adjustment",
 )
+EXECUTION_INPUTS = {
+    "plugin:_a0_connector:input_remote": (
+        "code_execution_remote",
+        "plugin:_a0_connector:code_execution_remote",
+    ),
+    "plugin:_code_execution:input": (
+        "code_execution_tool",
+        "plugin:_code_execution:code_execution_tool",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -228,15 +238,16 @@ def resolve_tool(
     if policy["mode"] != "custom":
         return ToolPolicyDecision(True, tool_id, "inherited", "inherit")
 
-    if tool_id == "plugin:_a0_connector:input_remote":
+    if input_execution := EXECUTION_INPUTS.get(tool_id):
+        execution_name, execution_id = input_execution
         execution = resolve_tool(
-            agent, "code_execution_remote",
-            canonical_id="plugin:_a0_connector:code_execution_remote",
+            agent, execution_name,
+            canonical_id=execution_id,
             action="terminal", _policy=policy,
         )
         if not execution.allowed:
             return ToolPolicyDecision(
-                False, tool_id, execution.source, execution.mode, "requires code_execution_remote:terminal"
+                False, tool_id, execution.source, execution.mode, f"requires {execution_name}:terminal"
             )
 
     policy_ids = {tool_id, *LEGACY_TOOL_IDS.get(tool_id, ())}

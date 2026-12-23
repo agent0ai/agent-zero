@@ -1,10 +1,16 @@
 from helpers.tool import Tool, Response
+from helpers.tool_policy import ensure_tool_allowed
 from plugins._code_execution.tools.code_execution_tool import CodeExecution
 
 
 class Input(Tool):
 
     async def execute(self, keyboard="", **kwargs):
+        ensure_tool_allowed(
+            self.agent, "code_execution_tool",
+            canonical_id="plugin:_code_execution:code_execution_tool",
+            action="terminal",
+        )
         # normalize keyboard input
         keyboard = keyboard.rstrip()
         # keyboard += "\n" # no need to, code_exec does that
