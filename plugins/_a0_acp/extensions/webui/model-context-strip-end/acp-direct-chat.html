@@ -13,7 +13,7 @@
          $watch('$store.chats.selected', id => $store.acpChat.refresh(id));
          $watch('$store.chats.selectedContext?.running', running => running || $store.acpChat.refresh($store.chats.selected));
        "
-       @click.outside="open = ''"
+       @click.window.capture="$el.contains($event.target) || (open = '')"
        @keydown.escape.window="open = ''">
 
     <!-- who answers this chat -->
