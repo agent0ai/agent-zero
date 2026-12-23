@@ -73,19 +73,31 @@ async def add_tool_done(context: AgentContext, tool_name: str, ok: bool = True) 
 async def update_response(context: AgentContext, response_text: str) -> None:
     if not _stream_enabled(context):
         return
-    cleaned = _visible_response_text(response_text)
-    if not cleaned:
+    preview = _trim(response_text or "")
+    if not _visible_response_text(preview):
         return
-    context.data[CTX_TG_RESPONSE_TEXT] = response_text or ""
+    context.data[CTX_TG_RESPONSE_TEXT] = preview
     now = time.time()
     last = float(context.data.get(CTX_TG_RESPONSE_LAST_UPDATE) or 0.0)
     if now - last < MIN_RESPONSE_UPDATE_SECONDS:
         return
-    await _update_response_message(context, response_text or "")
+    await _update_response_message(context, preview)
     context.data[CTX_TG_RESPONSE_LAST_UPDATE] = now
 
 
 async def send_intermediate_response(
+    context: AgentContext,
+    response_text: str,
+    keyboard: list[list[dict]] | None = None,
+) -> bool:
+    *parts, last = tc.split_markdown(response_text or "")
+    for part in parts:
+        if not await _send_intermediate_part(context, part):
+            return False
+    return await _send_intermediate_part(context, last, keyboard)
+
+
+async def _send_intermediate_part(
     context: AgentContext,
     response_text: str,
     keyboard: list[list[dict]] | None = None,
@@ -374,11 +386,11 @@ def _strip_incomplete_tool_markup(text: str) -> str:
 
 
 def _visible_response_text(text: str) -> str:
-    value = _trim(text or "")
-    return _strip_incomplete_tool_markup(value)
+    return _strip_incomplete_tool_markup(text or "")
 
 
 def _trim(text: str) -> str:
+    """Keep the end of a long response for its live preview."""
     if len(text) <= MAX_STREAM_CHARS:
         return text
     return text[-MAX_STREAM_CHARS:]

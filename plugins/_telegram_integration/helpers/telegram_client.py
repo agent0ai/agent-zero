@@ -353,6 +353,44 @@ def _split_text(text: str, max_len: int) -> list[str]:
     return chunks
 
 
+_CODE_BLOCK_RE = re.compile(r"(?:```|~~~)(\w*)\n?(.*?)(?:```|~~~)", re.DOTALL)
+
+
+def split_markdown(text: str) -> list[str]:
+    """Split Markdown into parts whose HTML fits in one Telegram message each.
+
+    Splitting the HTML would leave tags open, and Telegram rejects such messages.
+    """
+    parts: list[str] = []
+    text, limit = text.rstrip(), MAX_MESSAGE_LENGTH
+    while text:
+        part, rest = _cut_markdown(text, limit)
+        size = len(md_to_telegram_html(part))
+        if size > MAX_MESSAGE_LENGTH:
+            # Tags and escaped characters need room too
+            limit = min(limit - 1, len(part) * MAX_MESSAGE_LENGTH // size)
+            continue
+        parts.append(part)
+        text, limit = rest, MAX_MESSAGE_LENGTH
+    return parts or [""]
+
+
+def _cut_markdown(text: str, limit: int) -> tuple[str, str]:
+    """Cut before the limit. A code block that spans the cut is closed and reopened."""
+    cut = len(_split_text(text[:limit + 1], limit)[0])
+    for block in _CODE_BLOCK_RE.finditer(text):
+        if block.start() < cut < block.end():
+            if block.start() >= limit // 2:
+                cut = block.start()  # Keep the block whole in the next part
+                break
+            rest = text[block.end():]
+            if text[cut:block.end(2)].strip():
+                # The language is capped, so that every cut makes the rest shorter
+                rest = f"```{block.group(1)[:20]}\n" + text[cut:].lstrip("\n")
+            return f"{text[:cut]}\n```", rest.lstrip("\n")
+    return text[:cut], text[cut:].lstrip("\n")
+
+
 _IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
 _VOICE_EXTENSIONS = {".ogg", ".oga", ".opus"}
 _AUDIO_EXTENSIONS = {".mp3", ".m4a", ".aac", ".wav", ".flac"}
@@ -397,7 +435,7 @@ def md_to_telegram_html(text: str) -> str:
             return _put(f'<pre><code class="language-{lang}">{_esc(body)}</code></pre>')
         return _put(f"<pre>{_esc(body)}</pre>")
 
-    text = re.sub(r"(?:```|~~~)(\w*)\n?(.*?)(?:```|~~~)", _code_block, text, flags=re.DOTALL)
+    text = _CODE_BLOCK_RE.sub(_code_block, text)
     text = re.sub(r"`([^`]+)`", lambda m: _put(f"<code>{_esc(m.group(1))}</code>"), text)
 
     # Strip unsupported syntax
