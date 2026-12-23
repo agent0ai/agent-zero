@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 
-function setup(mobile = false) {
+function setup(mobile = false, registered = true) {
   const stack = [], opens = [], moves = [];
   const storage = new Map();
   const parent = { moveBefore: node => { node.parentElement = parent; moves.push(parent); } };
@@ -41,7 +41,7 @@ function setup(mobile = false) {
       return true;
     },
   };
-  store = vm.runInNewContext(`${source}\nstore`, context);
+  store = vm.runInNewContext(`${source}\n${registered ? "finishRegistration();" : ""}\nstore`, context);
   store.surfaces = ['files', 'browser', 'editor', 'desktop'].map(id => ({ id, open: payload => opens.push([id, payload]) }));
   store.applyLayoutState = () => {};
   store.mountShell(shell);
@@ -73,6 +73,27 @@ test('right rail opens the sidebar, except Desktop until the sidebar is already 
   assert.equal(store.isDetached, false);
   await store.openFromRail('files');
   assert.equal(store.isOpen, true);
+});
+
+test('an open requested before plugins register runs the registered hook', async () => {
+  const { store, context, stack } = setup(false, false);
+  const opened = [];
+  store.surfaces = [];
+  context.getRegisteredSurfaces = () => [{ id: 'browser' }];
+  context.addEventListener = () => {};
+  context.registerSurfaceDefinition = () => {};
+  context.preferencesStore.registerUiControlVisibility = () => {};
+  context.callJsExtensions = async () => {
+    await new Promise(setImmediate);
+    store.registerSurface({ id: 'browser', open: () => opened.push('browser') });
+  };
+  store.restore = store.updateLayoutMode = store.scheduleRestoreOpenSurface = () => {};
+  const early = store.openLatest('browser');
+  await new Promise(setImmediate);
+  assert.equal(stack.length, 0, 'nothing opens around a placeholder');
+  await store.init();
+  assert.equal(await early, true);
+  assert.deepEqual(opened, ['browser']);
 });
 
 test('detach/attach moves one shell, keeps every panel, and closes all tabs once', async () => {

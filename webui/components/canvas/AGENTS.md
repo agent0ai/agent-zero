@@ -13,6 +13,7 @@
 ## Local Contracts
 
 - Keep registered surfaces compatible with WebUI extension hooks.
+- `open` waits for the first surface registration. Before it, `getSurface` returns core placeholders without an `open` hook, which would show a panel that never starts.
 - Preserve responsive layout and avoid overlapping the chat/sidebar shells.
 - External surface actions open the shared modal while the canvas is closed. With the canvas open, the Navigation Files entry routes through `select` and switches the canvas to Files instead, as `chat/AGENTS.md` describes. Only right-rail icons explicitly open the sidebar; Desktop on the rail opens detached unless the sidebar is already open. Tabs and navigation within a surface preserve the workspace mode, regardless of per-surface mode history.
 - Detach moves the existing shell into one `canvas/canvas-modal.html` entry; attach and close return it before modal removal. Suppress Alpine teardown during moves and use native `moveBefore` to retain iframe contexts. Tab switches reuse mounted panels; explicit navigation payloads still reach their owning surface.
