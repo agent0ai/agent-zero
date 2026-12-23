@@ -8,6 +8,9 @@
 ## Ownership
 
 - `normalize_policy` owns the sparse allow/block configuration shape.
+- `is_tool_access_path` owns protected-path detection for `_tool_access` plugin
+  files, resolving relative, `/a0`, `~`, `..`, symlink, and case variants under
+  the application base directory.
 - `get_tool_catalog` owns canonical local, plugin, and MCP identities plus
   unavailable-policy retention; local entries come from executable `tools/*.py`
   files in the runtime path hierarchy. The catalog describes installed
@@ -50,6 +53,10 @@
 - `allowed_tool_actions` supplies the allowed enum to native schemas and the permitted-action note to textual prompts. `allowed_memory_actions` remains a compatibility wrapper. Custom/profile implementations do not inherit bundled action contracts.
 - Plugin IDs are derived relative to the canonical roots from `helpers.plugins`,
   not by independently parsing repository-relative path strings.
+- Tool Access plugin files are protected from `text_editor`: every
+  `plugins/_tool_access/` directory, including user, agent-profile, and project
+  scopes, is refused by the before-write and before-patch hooks. Policy changes
+  remain owned by Agent Editor and the plugin configuration surfaces.
 - Each executable local tool has its own policy identity, including tools that
   share one Markdown prompt.
 - Bundled `input_remote` additionally requires the bundled `code_execution_remote`
@@ -71,6 +78,7 @@
 
 - Run `tests/test_tool_policy.py`, `tests/test_tool_action_policy.py`, and the prompt/Responses/MCP focused tests.
 - Run `tests/test_remote_input_policy.py` for the remote execution dependency across dispatch, text prompts, and native schemas.
+- Run `tests/test_tool_access_write_protection.py` for protected `_tool_access` paths across text-editor writes, patches, traversal, and symlinks.
 
 ## Child DOX Index
 

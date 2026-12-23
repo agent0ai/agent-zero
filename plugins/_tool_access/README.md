@@ -38,3 +38,8 @@ permitted actions. Custom tools and MCP tools retain whole-tool controls.
 Action controls restrict these tool calls. They are not a filesystem or process
 sandbox: an allowed terminal or browser JavaScript action can still perform work
 that another tool's action is blocked from doing.
+
+The `text_editor` tool cannot write or patch any path inside a
+`plugins/_tool_access/` directory, including user, agent-profile, and project
+scoped policy files. Policy changes remain owned by Agent Editor and the
+configuration APIs.
