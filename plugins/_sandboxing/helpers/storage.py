@@ -516,6 +516,20 @@ def grant_binding(path: Path, gid: int, *, root: Path, skip=()) -> None:
         os.close(pinned)
 
 
+def grant_binding_apart(path: Path, gid: int, *, root: Path, skip=()) -> None:
+    """Run grant_binding in its own process.
+
+    The walk makes several short system calls per file. Inside Agent Zero each of them waits for the
+    interpreter lock, so other busy threads, as after a restart, stretch seconds into minutes.
+    """
+    result = subprocess.run(
+        [sys.executable, '-m', __name__, str(path), str(gid), str(root), *map(str, skip)],
+        cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True,
+    )
+    if result.returncode:
+        raise OSError(f'Cannot open {path} to sandboxes: {result.stderr.strip()}')
+
+
 def ensure_base(root: Path) -> None:
     with (root.parent / '.cow.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -541,3 +555,11 @@ def private_bytes(root: Path, uid: int | None) -> int:
             continue
         total += info.st_blocks * 512
     return total
+
+
+if __name__ == '__main__':
+    target, group, top, *kept = sys.argv[1:]
+    try:
+        grant_binding(Path(target), int(group), root=Path(top), skip=kept)
+    except OSError as exc:
+        sys.exit(str(exc))

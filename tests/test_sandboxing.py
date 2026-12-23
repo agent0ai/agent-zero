@@ -9,6 +9,8 @@ import io
 import os
 import subprocess
 import sys
+import time
+import threading
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock
@@ -853,7 +855,7 @@ def test_writable_user_folder_mount_is_granted_and_plugins_are_shared(manager, t
         folder.mkdir(parents=True)
     manager.config = dataclasses.replace(manager.config, user_dir=usr, plugins_dir=plugins, instance_id="instance")
     granted = []
-    monkeypatch.setattr(storage, "grant_binding", lambda path, gid, *, root, skip: granted.append((path, gid, skip)))
+    monkeypatch.setattr(storage, "grant_binding_apart", lambda path, gid, *, root, skip: granted.append((path, gid, skip)))
     monkeypatch.setattr(manager, "_launch", lambda *args: None)
     monkeypatch.setattr(manager, "_save_locked", lambda *args: None)
     manager.create("project-demo", mounts=[
@@ -1011,6 +1013,35 @@ def test_state_file_damaged_by_a_power_cut_does_not_strand_the_sandbox(manager, 
     manager.start("alpha")
     assert launched == ["alpha"]
     assert manager.delete("beta")
+
+
+def test_opening_a_folder_to_sandboxes_stays_fast_while_the_framework_is_busy(tmp_path):
+    from plugins._sandboxing.helpers import storage
+
+    usr = tmp_path / "usr"
+    (usr / "kept").mkdir(parents=True)
+    for index in range(1200):
+        (usr / f"private{index}").touch(mode=0o600)
+    done = threading.Event()
+
+    def busy():
+        while not done.is_set():
+            pass
+
+    threading.Thread(target=busy, daemon=True).start()
+    try:
+        started = time.monotonic()
+        storage.grant_binding_apart(usr, os.getegid(), root=usr, skip=[usr / "kept"])
+        elapsed = time.monotonic() - started
+    finally:
+        done.set()
+    if not storage._has_acl(usr):
+        pytest.skip("filesystem has no POSIX ACLs")
+    # Inside this process the same walk takes over ten seconds.
+    assert elapsed < 5
+    assert storage._has_acl(usr / "private0") and not storage._has_acl(usr / "kept")
+    with pytest.raises(OSError, match="missing"):
+        storage.grant_binding_apart(usr / "missing", os.getegid(), root=usr)
 
 
 def test_folder_that_refuses_access_rules_keeps_its_permissions(tmp_path, monkeypatch):
