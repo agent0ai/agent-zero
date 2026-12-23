@@ -49,6 +49,30 @@ def normalize_policy(config: Any) -> dict[str, Any]:
     return raw
 
 
+def is_tool_access_path(path: str) -> bool:
+    """Return True when path resolves inside a `_tool_access` plugin directory."""
+    candidate = os.path.expanduser(str(path or "").strip())
+    if not candidate:
+        return False
+    candidate = candidate.replace("\\", "/")
+    if candidate == "/a0" or candidate.startswith("/a0/"):
+        candidate = candidate[4:].lstrip("/")
+    base_dir = files.get_base_dir()
+    if not os.path.isabs(candidate):
+        candidate = os.path.join(base_dir, candidate)
+    resolved = os.path.normcase(os.path.realpath(candidate))
+    base = os.path.normcase(os.path.realpath(base_dir))
+    try:
+        relative = os.path.relpath(resolved, base)
+    except ValueError:
+        return False
+    if relative == os.pardir or relative.startswith(os.pardir + os.sep) or os.path.isabs(relative):
+        return False
+    parts = [os.path.normcase(part) for part in relative.split(os.sep)]
+    plugin_dir = [os.path.normcase("plugins"), os.path.normcase(PLUGIN_NAME)]
+    return any(parts[index:index + 2] == plugin_dir for index in range(len(parts) - 1))
+
+
 def get_policy(agent: Any) -> dict[str, Any]:
     from helpers import projects
 
