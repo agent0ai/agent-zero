@@ -88,6 +88,8 @@ class TTYSession:
         if self._proc:
             if getattr(self._proc, "returncode", None) is None:
                 self._signal_process()
+            # Interactive shells ignore TERM but leave when their terminal hangs up.
+            self._release_pty_master()
             try:
                 await asyncio.wait_for(self._proc.wait(), _CLOSE_TIMEOUT_SECONDS)
             except asyncio.TimeoutError:
@@ -99,7 +101,6 @@ class TTYSession:
             except Exception:
                 pass
 
-        self._release_pty_master()
         self._proc = None
         self._pump_task = None
 

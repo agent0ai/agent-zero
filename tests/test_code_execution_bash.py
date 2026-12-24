@@ -99,6 +99,12 @@ async def test_managed_bash(kind, tmp_path):
         assert await tool.get_terminal_output(cfg, session=0) == ""
         assert asyncio.get_running_loop().time() - polled < 5
         assert await run("echo ${X-unset}") == "unset\n"
+        job = int((await run("sleep 60 & echo $!")).split()[-1])
+        closing = asyncio.get_running_loop().time()
+        await tool._shell_wrap(0).session.close()
+        assert asyncio.get_running_loop().time() - closing < 1
+        await asyncio.sleep(0.2)
+        assert not os.path.exists(f"/proc/{job}/exe")
     finally:
         if state:
             await tool._shell_wrap(0).session.close()
