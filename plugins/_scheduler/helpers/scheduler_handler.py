@@ -161,6 +161,9 @@ class SchedulerTool(Tool):
             color = None
         return project_slug, color
 
+    def _agent_profile(self) -> str | None:
+        return str(getattr(getattr(self.agent, "config", None), "profile", "") or "") or None
+
     async def list_tasks(self, **kwargs) -> Response:
         state_filter: list[str] | None = kwargs.get("state", None)
         type_filter: list[str] | None = kwargs.get("type", None)
@@ -278,6 +281,8 @@ class SchedulerTool(Tool):
         if "dedicated_context" in kwargs:
             dedicated_context = coerce_bool(kwargs.get("dedicated_context"), False)
             update_params["context_id"] = task.uuid if dedicated_context else self.agent.context.id
+            if dedicated_context and not task.is_dedicated() and not task.agent_profile:
+                update_params["agent_profile"] = self._agent_profile()
 
         try:
             timezone = _schedule_timezone(kwargs)
@@ -342,6 +347,7 @@ class SchedulerTool(Tool):
             context_id=None if dedicated_context else self.agent.context.id,
             project_name=project_slug,
             project_color=project_color,
+            agent_profile=self._agent_profile(),
         )
         try:
             await TaskScheduler.get().add_task(task)
@@ -368,6 +374,7 @@ class SchedulerTool(Tool):
             context_id=None if dedicated_context else self.agent.context.id,
             project_name=project_slug,
             project_color=project_color,
+            agent_profile=self._agent_profile(),
         )
         await TaskScheduler.get().add_task(task)
         return Response(message=f"Adhoc task '{name}' created: {task.uuid}", break_loop=False)
@@ -396,7 +403,8 @@ class SchedulerTool(Tool):
             plan=task_plan,
             context_id=None if dedicated_context else self.agent.context.id,
             project_name=project_slug,
-            project_color=project_color
+            project_color=project_color,
+            agent_profile=self._agent_profile(),
         )
         await TaskScheduler.get().add_task(task)
         return Response(message=f"Planned task '{name}' created: {task.uuid}", break_loop=False)

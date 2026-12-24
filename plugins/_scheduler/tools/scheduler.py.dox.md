@@ -39,6 +39,7 @@
 - `SchedulerTool` is a `Tool`.
 - `SchedulerTool` defines `execute(...)`.
 - Observed side-effect areas: filesystem writes, filesystem deletion, settings/state persistence, secret handling, scheduler state.
+- Created tasks record the calling agent's profile, so a dedicated task chat keeps that profile's tool policy. Moving a task to a dedicated chat records the calling agent's profile only when the task has none.
 - Agent-facing repair messages render from `prompts/` framework message files.
 - Imported dependency areas include: `agent`, `asyncio`, `datetime`, `helpers`, `helpers.localization`, `helpers.projects`, `helpers.task_scheduler`, `helpers.tool`, `json`, `pytz`, `random`, `re`, `typing`.
 

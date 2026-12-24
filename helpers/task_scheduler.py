@@ -207,6 +207,7 @@ class BaseTask(BaseModel):
     attachments: list[str] = Field(default_factory=list)
     project_name: str | None = Field(default=None)
     project_color: str | None = Field(default=None)
+    agent_profile: str | None = Field(default=None)
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)
     last_run: datetime | None = None
@@ -334,7 +335,8 @@ class AdHocTask(BaseTask):
         attachments: list[str] | None = None,
         context_id: str | None = None,
         project_name: str | None = None,
-        project_color: str | None = None
+        project_color: str | None = None,
+        agent_profile: str | None = None,
     ):
         return cls(name=name,
                    system_prompt=system_prompt,
@@ -343,7 +345,8 @@ class AdHocTask(BaseTask):
                    token=token,
                    context_id=context_id,
                    project_name=project_name,
-                   project_color=project_color)
+                   project_color=project_color,
+                   agent_profile=agent_profile)
 
     def update(self,
                name: str | None = None,
@@ -394,6 +397,7 @@ class ScheduledTask(BaseTask):
         timezone: str | None = None,
         project_name: str | None = None,
         project_color: str | None = None,
+        agent_profile: str | None = None,
     ):
         # Set timezone in schedule if provided
         if timezone is not None:
@@ -408,7 +412,8 @@ class ScheduledTask(BaseTask):
                    schedule=schedule,
                    context_id=context_id,
                    project_name=project_name,
-                   project_color=project_color)
+                   project_color=project_color,
+                   agent_profile=agent_profile)
 
     def update(self,
                name: str | None = None,
@@ -479,7 +484,8 @@ class PlannedTask(BaseTask):
         attachments: list[str] | None = None,
         context_id: str | None = None,
         project_name: str | None = None,
-        project_color: str | None = None
+        project_color: str | None = None,
+        agent_profile: str | None = None,
     ):
         return cls(name=name,
                    system_prompt=system_prompt,
@@ -488,7 +494,8 @@ class PlannedTask(BaseTask):
                    attachments=list(attachments or []),
                    context_id=context_id,
                    project_name=project_name,
-                   project_color=project_color)
+                   project_color=project_color,
+                   agent_profile=agent_profile)
 
     def update(self,
                name: str | None = None,
@@ -911,7 +918,12 @@ class TaskScheduler:
         if not task.context_id:
             raise ValueError(f"Task {task.name} has no context ID")
 
-        config = initialize_agent()
+        # Keep the creator's profile so its tool policy also covers the task's chat.
+        config = (
+            initialize_agent(override_settings={"agent_profile": task.agent_profile})
+            if task.agent_profile
+            else initialize_agent()
+        )
         context: AgentContext = AgentContext(config, id=task.context_id, name=task.name)
         # context.id = task.context_id
         # initial name before renaming is same as task name
@@ -1290,6 +1302,7 @@ def serialize_task(task: Union[ScheduledTask, AdHocTask, PlannedTask]) -> Dict[s
         "attachments": task.attachments,
         "project_name": task.project_name,
         "project_color": task.project_color,
+        "agent_profile": task.agent_profile,
         "created_at": serialize_datetime(task.created_at),
         "updated_at": serialize_datetime(task.updated_at),
         "last_run": serialize_datetime(task.last_run),
@@ -1365,6 +1378,7 @@ def deserialize_task(task_data: Dict[str, Any], task_class: Optional[Type[T]] = 
         "attachments": task_data.get("attachments", []),
         "project_name": task_data.get("project_name"),
         "project_color": task_data.get("project_color"),
+        "agent_profile": task_data.get("agent_profile"),
         "created_at": parse_datetime(task_data.get("created_at")),
         "updated_at": parse_datetime(task_data.get("updated_at")),
         "last_run": parse_datetime(task_data.get("last_run")),
