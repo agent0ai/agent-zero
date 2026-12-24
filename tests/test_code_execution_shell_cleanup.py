@@ -57,7 +57,14 @@ def test_removed_or_reset_chat_kills_every_agents_shells(tmp_path, monkeypatch, 
 
     async def run():
         local, sandbox = LocalInteractiveSession(cwd=str(tmp_path)), sandbox_shell.SandboxInteractiveSession("test")
+        local.managed = True
         await local.connect()
+        await local.session.sendline("sleep 60 & echo job:$!:")
+        output = ""
+        async with asyncio.timeout(5):
+            while not (job := re.search(r"job:(\d+):", output)):
+                output += await local.session.read(timeout=0.1) or ""
+        job = int(job[1])
         await sandbox.connect()
         processes = [local.session._proc, sandbox._proc]
         launcher = sandbox._proc.pid
@@ -82,10 +89,10 @@ def test_removed_or_reset_chat_kills_every_agents_shells(tmp_path, monkeypatch, 
             with pytest.raises(ProcessLookupError):
                 os.kill(process.pid, 0)
         for _ in range(50):
-            if gone(guest):
+            if gone(guest) and gone(job):
                 break
             await asyncio.sleep(0.1)
-        assert gone(guest)
+        assert gone(guest) and gone(job)
 
     asyncio.run(run())
 

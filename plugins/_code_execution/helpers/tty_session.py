@@ -201,7 +201,7 @@ class TTYSession:
         return getattr(self._proc, "returncode", None)
 
     def kill(self):
-        """Force-kill the running child process.
+        """Stop the running child process without waiting for it.
 
         This is best-effort: if the process has already terminated (which can
         happen if *close()* was called elsewhere or the child exited by
@@ -220,8 +220,8 @@ class TTYSession:
 
         # Only attempt to kill if the process is still running
         if getattr(self._proc, "returncode", None) is None:
-            # The sandbox launcher needs TERM to stop the guest in its own session.
-            self._signal_process(force=not self.launcher)
+            # Killed outright, a sandbox launcher would orphan its guest and Bash its background jobs.
+            self._signal_process(force=_IS_WIN)
         self._release_pty_master()
 
     async def read(self, timeout=None):
