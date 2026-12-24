@@ -1,6 +1,10 @@
 from typing import Any
+
 from helpers.extension import Extension
 from helpers.strings import replace_file_includes
+from helpers.tool_policy import resolve_tool
+
+_TEXT_EDITOR_TOOL_ID = "plugin:_text_editor:text_editor"
 
 
 class ReplaceIncludeAlias(Extension):
@@ -9,9 +13,16 @@ class ReplaceIncludeAlias(Extension):
         loop_data=None,
         text: str = "",
         parsed: dict[str, Any] | None = None,
-        **kwargs
+        **kwargs,
     ):
         if not parsed or not isinstance(parsed, dict):
+            return
+        if self.agent is not None and not resolve_tool(
+            self.agent,
+            "text_editor",
+            canonical_id=_TEXT_EDITOR_TOOL_ID,
+            action="read",
+        ).allowed:
             return
 
         def replace_placeholders(value: Any) -> Any:
