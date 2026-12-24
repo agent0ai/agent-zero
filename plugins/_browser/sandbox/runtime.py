@@ -1326,7 +1326,11 @@ class _BrowserRuntimeCore:
         if browser_id is not None and session_id is not None:
             raise ValueError("Choose either browser_id or session_id")
         await self.ensure_started()
-        target = self._page(self._resolve_browser_id(browser_id)).target_id if browser_id is not None else None
+        target = None
+        if browser_id is not None:
+            page = self._page(self._resolve_browser_id(browser_id))
+            await page.session()  # Loads an unloaded tab, which would never answer.
+            target = page.target_id
         context = self.context
         client = context.raw_clients.get(self.current_context_id)
         if client is None:
@@ -2333,9 +2337,11 @@ class _BrowserRuntimeCore:
         page = browser_page.page
         window_id = None
         if getattr(self.interactive_view, "display_name", "") and self.context:
-            window_id = (await page.send("Browser.getWindowForTarget"))["windowId"]
+            window_id = (await self.context.command(
+                "Browser.getWindowForTarget", {"targetId": page.target_id}))["windowId"]
         try:
-            state = await page.evaluate(
+            # Reading a tab's state must not load it; Chromium keeps the title of an unloaded tab.
+            state = {"title": page.info["title"]} if not await page.is_loaded() else await page.evaluate(
                 "() => ({title: document.title, canGoBack: history.length > 1, "
                 "loading: document.readyState !== 'complete', zoom: Math.round(devicePixelRatio * 100), "
                 "visible: document.visibilityState === 'visible', focused: document.hasFocus(), "
@@ -2391,11 +2397,11 @@ class _BrowserRuntimeCore:
         if getattr(self.interactive_view, "display", None) is None or not self.context:
             return
         try:
-            target = await page.send("Browser.getWindowForTarget")
+            target = await self.context.command("Browser.getWindowForTarget", {"targetId": page.target_id})
             window = {"windowId": target["windowId"]}
             if target.get("bounds", {}).get("windowState", "normal") != "normal":
-                await page.send("Browser.setWindowBounds", {**window, "bounds": {"windowState": "normal"}})
-            await page.send("Browser.setWindowBounds", {
+                await self.context.command("Browser.setWindowBounds", {**window, "bounds": {"windowState": "normal"}})
+            await self.context.command("Browser.setWindowBounds", {
                 **window,
                 "bounds": {"left": 0, "top": 0, "width": self.interactive_view.width,
                            "height": self.interactive_view.height, "windowState": "normal"},

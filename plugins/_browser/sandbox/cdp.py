@@ -342,6 +342,9 @@ class CDPPage:
         self.info = None
         self._session = None
         self._attach_lock = asyncio.Lock()
+        self._setup_lock = asyncio.Lock()
+        self._set_up = False
+        self._unloaded_reports = 0
         self._on_close = None
         self._frame_id = None
         self.loader_id: str | None = None
@@ -370,17 +373,40 @@ class CDPPage:
         if self._on_close:
             self._on_close()
 
-    async def session(self) -> CDPSession:
+    async def _attach(self) -> CDPSession:
         async with self._attach_lock:
-            if self._session and self._session.id in self.context.sessions:
-                return self._session
-            session = await self.context.new_cdp_session(self)
+            if not self._session or self._session.id not in self.context.sessions:
+                self._session = await self.context.new_cdp_session(self)
+                self._set_up = False
+                self._session.on("Inspector.targetCrashed", self._unloaded)
+            return self._session
+
+    def _unloaded(self, _params):
+        self._unloaded_reports += 1
+        self._set_up = False
+
+    async def is_loaded(self) -> bool:
+        """Whether a renderer can answer. Session restore leaves background tabs without one, as does a crash."""
+        session = await self._attach()
+        reports = self._unloaded_reports
+        # The browser process answers this and first reports a tab that has no renderer.
+        await session.send("Inspector.enable")
+        return self._unloaded_reports == reports
+
+    async def session(self) -> CDPSession:
+        async with self._setup_lock:
+            session = await self._attach()
+            if self._set_up:
+                return session
             try:
                 session.on("Page.frameNavigated", self._navigated)
                 session.on("Page.navigatedWithinDocument", self._within_document)
                 session.on("Page.lifecycleEvent", self._lifecycle_event)
                 session.on("Page.javascriptDialogOpening", lambda p: self.context._background(
                     session.send("Page.handleJavaScriptDialog", {"accept": p["type"] == "beforeunload"})))
+                loaded = await self.is_loaded()
+                if not loaded:
+                    await session.send("Page.reload")
                 await session.send("Page.enable")
                 await session.send("Runtime.enable")
                 tree = await session.send("Page.getFrameTree")
@@ -391,8 +417,11 @@ class CDPPage:
                 with contextlib.suppress(CDPError, ConnectionError):
                     await session.detach()
                 raise
-            self._session = session
-            return session
+            self._set_up = True
+        if not loaded:
+            with contextlib.suppress(TimeoutError):
+                await self.wait_for_load_state("domcontentloaded")
+        return session
 
     async def send(self, method: str, params: dict | None = None, *, timeout: float = 30) -> dict:
         session = await self.session()

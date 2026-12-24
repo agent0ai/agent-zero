@@ -4369,16 +4369,15 @@ async def test_browser_interactive_viewer_reuses_the_automated_page(width, heigh
 async def test_browser_interactive_window_fits_native_toolbar_without_fullscreen():
     commands = []
 
-    class FakePage:
-        async def send(self, method, params=None):
-            commands.append((method, params))
-            if method == "Browser.getWindowForTarget":
-                return {"windowId": 7, "bounds": {"windowState": "normal"}}
-            return {}
+    async def command(method, params=None):
+        commands.append((method, params))
+        if method == "Browser.getWindowForTarget":
+            return {"windowId": 7, "bounds": {"windowState": "normal"}}
+        return {}
 
-    fake_page = FakePage()
+    fake_page = SimpleNamespace(target_id="tab")
     core = _BrowserRuntimeCore("ctx")
-    core.context = SimpleNamespace(closed=False)
+    core.context = SimpleNamespace(closed=False, command=command)
     core.interactive_view = SimpleNamespace(display=0, width=1200, height=700)
 
     await core._fit_browser_window(fake_page)
@@ -4387,7 +4386,7 @@ async def test_browser_interactive_window_fits_native_toolbar_without_fullscreen
     await core._fit_browser_window(fake_page)
 
     assert commands == [
-        ("Browser.getWindowForTarget", None),
+        ("Browser.getWindowForTarget", {"targetId": "tab"}),
         (
             "Browser.setWindowBounds",
             {
@@ -4401,7 +4400,7 @@ async def test_browser_interactive_window_fits_native_toolbar_without_fullscreen
                 },
             },
         ),
-        ("Browser.getWindowForTarget", None),
+        ("Browser.getWindowForTarget", {"targetId": "tab"}),
         (
             "Browser.setWindowBounds",
             {
@@ -4449,20 +4448,22 @@ async def test_agent_list_groups_native_windows_and_allows_cross_chat_handoff():
     class Page:
         def __init__(self, title):
             self.url = f"https://example.org/{title}"
-            self.title = title
+            self.title = self.target_id = title
+
+        async def is_loaded(self):
+            return True
 
         async def evaluate(self, *_args, **_kwargs):
             return {"title": self.title, "visible": True, "focused": self.title == "two"}
 
+    async def command(method, params):
+        assert method == "Browser.getWindowForTarget"
+        return {"windowId": {"one": 11, "two": 12}[params["targetId"]]}
+
     core = _BrowserRuntimeCore("shared")
-    core.context = SimpleNamespace(closed=False)
+    core.context = SimpleNamespace(closed=False, command=command)
     core.pages = {i: BrowserPage(i, Page(title)) for i, title in enumerate(("one", "two"), start=1)}
     core.interactive_view = SimpleNamespace(display_name=":1")
-    for tab in core.pages.values():
-        async def send(method, window_id=tab.id + 10):
-            assert method == "Browser.getWindowForTarget"
-            return {"windowId": window_id}
-        tab.page.send = send
     for ctx in ("chat-a", "chat-b"):
         token = core.request_context_id.set(ctx)
         try:
