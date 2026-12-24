@@ -91,7 +91,7 @@ class TTYSession:
             try:
                 await asyncio.wait_for(self._proc.wait(), _CLOSE_TIMEOUT_SECONDS)
             except asyncio.TimeoutError:
-                self._signal_process(force=True)
+                self._signal_process(force=not self.launcher)
                 try:
                     await asyncio.wait_for(self._proc.wait(), _CLOSE_TIMEOUT_SECONDS)
                 except Exception:

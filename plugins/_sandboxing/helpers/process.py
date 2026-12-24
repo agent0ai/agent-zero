@@ -194,6 +194,9 @@ def run(config_path: Path, *, owner_fd: int | None = None, argv=None, cwd=None, 
             temp.write_text(json.dumps({'pid': os.getpid(), 'start': identity(os.getpid())}))
             temp.chmod(0o600); temp.replace(state_path)
         while child.poll() is None and not stopping:
+            # A subreaper must collect adopted orphans; the command's own status belongs to Popen.
+            while (exited := os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)) and exited.si_pid != child.pid:
+                os.waitpid(exited.si_pid, 0)
             if owner_fd is not None:
                 ready, _, _ = select.select([owner_fd], [], [], .1)
                 if ready and not os.read(owner_fd, 1024):

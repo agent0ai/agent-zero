@@ -33,7 +33,7 @@
 - Every PTY starts at a fixed 80x25, matching winpty; a 0x0 size makes spinner CLIs loop forever.
 - POSIX PTY I/O is nonblocking. The existing write/drain interface buffers partial writes and yields while the terminal is full; cancellation discards the shell only while POSIX input bytes remain unsent. Fully drained sends retain the shell and its state.
 - TTY destruction uses best-effort kill, never nested event-loop execution; explicit close retains awaited cleanup.
-- Windows cleanup uses the native process methods without looking up POSIX-only signals; the pywinpty adapter passes SIGTERM for forced termination. POSIX close retains process-group TERM-then-KILL escalation.
+- Windows cleanup uses the native process methods without looking up POSIX-only signals; the pywinpty adapter passes SIGTERM for forced termination. POSIX close retains process-group TERM-then-KILL escalation, except that a sandbox launcher only receives TERM: it stops its guest itself, and killing it orphans the guest.
 - Local sessions must synchronously release their owned process when discarded. `AgentContext` remove/reset start hooks kill every agent's persistent local and sandbox shells through the tool's `kill_context_shells`; verify with `tests/test_code_execution_shell_cleanup.py`.
 - The `input` tool logs a prefix-free `icon://keyboard Using tool 'input'` heading and forwards keyboard input through the code execution tool and its log.
 - The tool's `allow_running` flag is framework-set (for example by the `input` tool's terminal dispatch); it is not a model-facing arg and stays undocumented in prompts.

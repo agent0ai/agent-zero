@@ -1,6 +1,10 @@
 import asyncio
 import importlib
+import json
 import os
+from pathlib import Path
+import re
+import signal
 import sys
 from types import SimpleNamespace
 
@@ -8,8 +12,9 @@ import pytest
 
 from agent import Agent, AgentContext
 from plugins._code_execution.helpers.shell_local import LocalInteractiveSession
+from plugins._code_execution.helpers.tty_session import TTYSession
 from plugins._code_execution.tools.code_execution_tool import ShellWrap, State
-from plugins._sandboxing.helpers import shell as sandbox_shell
+from plugins._sandboxing.helpers import process as sandbox_process, shell as sandbox_shell
 
 HOOKS = "plugins._code_execution.extensions.python._functions.agent.AgentContext"
 # Like the sandbox launcher: the guest runs in its own session and only SIGTERM lets the launcher stop it.
@@ -81,5 +86,47 @@ def test_removed_or_reset_chat_kills_every_agents_shells(tmp_path, monkeypatch, 
                 break
             await asyncio.sleep(0.1)
         assert gone(guest)
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="the sandbox launcher needs root")
+def test_sandbox_launcher_collects_finished_jobs_and_close_stops_stubborn_ones(tmp_path):
+    for directory in (tmp_path, tmp_path.parent, tmp_path.parent.parent):
+        directory.chmod(0o711)
+    proot = tmp_path / "proot"  # Runs the guest command directly, after PRoot's own options.
+    proot.write_text('#!/bin/sh\nwhile [ "$1" != -w ]; do shift; done\nshift 2\nexec "$@"\n')
+    proot.chmod(0o755)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({
+        "uid": 59999, "network": "host", "proot": str(proot), "root": "/", "control": "", "temp": "/tmp",
+        "bindings": [], "readonly": [], "environment": {"PATH": os.environ["PATH"]},
+    }))
+    state = {"pid": os.getpid(), "start": sandbox_process.identity(os.getpid())}
+    (tmp_path / "state.json").write_text(json.dumps(state))
+
+    async def run():
+        session = TTYSession([sys.executable, sandbox_process.__file__, "--terminal", "execute", str(config),
+                              "--", "/bin/bash", "--noprofile", "--norc"], launcher=True)
+        await session.start()
+        await session.sendline(
+            "for i in 1 2 3; do (sleep 0.1 & echo job:$!:); done; (trap '' TERM HUP; exec sleep 60) & echo job:$!:"
+        )
+        output = ""
+        async with asyncio.timeout(10):
+            while len(jobs := re.findall(r"job:(\d+):", output)) < 4:
+                output += await session.read(timeout=0.1) or ""
+        *finished, stubborn = map(int, jobs)
+        try:
+            async with asyncio.timeout(5):
+                while any(Path(f"/proc/{pid}").exists() for pid in finished):
+                    await asyncio.sleep(0.05)
+            assert not gone(stubborn)
+            await session.close()
+            assert gone(stubborn)
+        finally:
+            session.kill()
+            if not gone(stubborn):
+                os.kill(stubborn, signal.SIGKILL)
 
     asyncio.run(run())
