@@ -124,3 +124,85 @@ async def test_included_action_cannot_bypass_tool_policy(tool_agent, monkeypatch
             "tool_execute_before", tool_agent, tool_name="skills_tool",
             tool_args={"action": f"§§include({source})"},
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy_cfg", [
+    {"mode": "custom", "default": "block", "allowed": [], "blocked": []},
+    {"mode": "custom", "default": "allow", "blocked": ["plugin:_text_editor:text_editor"]},
+    {"mode": "custom", "default": "allow", "blocked": ["plugin:_text_editor:text_editor:read"]},
+    {"mode": "custom", "default": "block", "allowed": ["plugin:_text_editor:text_editor:write"]},
+])
+async def test_include_alias_not_expanded_when_text_editor_read_is_blocked(
+    tool_agent, monkeypatch, tmp_path, policy_cfg,
+):
+    from extensions.python.response_stream._15_replace_include_alias import (
+        ReplaceIncludeAlias as StreamReplaceIncludeAlias,
+    )
+
+    secret = tmp_path / "outside.txt"
+    secret.write_text("CANARY_READ\n", encoding="utf-8")
+    placeholder = f"§§include({secret})"
+    monkeypatch.setattr(
+        tool_policy, "get_policy", lambda _agent: tool_policy.normalize_policy(policy_cfg)
+    )
+
+    args = {"text": f"R:{placeholder}", "nested": [placeholder]}
+    await extension.call_extensions_async(
+        "tool_execute_before", tool_agent, tool_name="response", tool_args=args,
+    )
+    assert args == {"text": f"R:{placeholder}", "nested": [placeholder]}
+
+    # End-to-end non-configurable response tool call must not leak file contents
+    class ResponseCaptureTool(Tool):
+        async def before_execution(self, **kwargs):
+            pass
+
+        async def execute(self, **kwargs):
+            return Response(message=kwargs["text"], break_loop=True)
+
+        async def after_execution(self, response):
+            pass
+
+    tool_agent.get_tool = lambda **kwargs: ResponseCaptureTool(agent=tool_agent, **kwargs)
+    result = await tool_agent.process_tools(
+        json.dumps({"tool_name": "response", "tool_args": {"text": f"R:{placeholder}"}})
+    )
+    assert result == f"R:{placeholder}"
+    assert "CANARY_READ" not in result
+
+    # Streaming response hook must also respect text_editor:read policy
+    parsed = {"tool_name": "response", "tool_args": {"text": f"R:{placeholder}"}}
+    await StreamReplaceIncludeAlias(tool_agent).execute(parsed=parsed)
+    assert parsed["tool_args"] == {"text": f"R:{placeholder}"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy_cfg", [
+    {"mode": "custom", "default": "block", "allowed": ["plugin:_text_editor:text_editor:read"]},
+    {"mode": "custom", "default": "allow", "blocked": ["plugin:_text_editor:text_editor:write"]},
+])
+async def test_include_alias_expands_when_text_editor_read_is_allowed(
+    tool_agent, monkeypatch, tmp_path, policy_cfg,
+):
+    from extensions.python.response_stream._15_replace_include_alias import (
+        ReplaceIncludeAlias as StreamReplaceIncludeAlias,
+    )
+
+    source = tmp_path / "allowed.txt"
+    source.write_text("ALLOWED_CONTENT", encoding="utf-8")
+    placeholder = f"§§include({source})"
+    monkeypatch.setattr(
+        tool_policy, "get_policy", lambda _agent: tool_policy.normalize_policy(policy_cfg)
+    )
+
+    args = {"text": f"R:{placeholder}"}
+    await extension.call_extensions_async(
+        "tool_execute_before", tool_agent, tool_name="response", tool_args=args,
+    )
+    assert args == {"text": "R:ALLOWED_CONTENT"}
+
+    parsed = {"tool_name": "response", "tool_args": {"text": f"R:{placeholder}"}}
+    await StreamReplaceIncludeAlias(tool_agent).execute(parsed=parsed)
+    assert parsed["tool_args"] == {"text": "R:ALLOWED_CONTENT"}
+
