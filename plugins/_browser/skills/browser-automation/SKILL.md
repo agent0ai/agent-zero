@@ -1,6 +1,6 @@
 ---
 name: browser-automation
-description: "Control web pages: tabs, clicks, forms, downloads, screenshots; host or Docker browser."
+description: "Provides the `browser` tool: open pages, click, fill forms, download, screenshot; host or Docker."
 allowed-tools:
   - browser
 metadata:
@@ -71,7 +71,7 @@ triggers:
 
 Container is the default mode. Agent Zero controls its Chromium browser through Chrome DevTools Protocol (CDP). The Browser surface shows the same Container tabs used by all Browser actions, including `cdp`. Host Chromium uses the same Browser tool and action arguments.
 
-Use this progressive-disclosure workflow guide for rendered browsing. When the user asks for "my browser", use the Browser tool in Host mode. If the selected browser is unavailable, report the setup it requests. For an existing page, match its title or URL in `list` and use that `browser_id`. Open a tab with `open` and `url` when needed. Container tabs and windows are shared across chats.
+This skill provides the `browser` tool, ready to call now that the skill is loaded. Use this progressive-disclosure workflow guide for rendered browsing. When the user asks for "my browser", use the Browser tool in Host mode. If the selected browser is unavailable, report the setup it requests. For an existing page, match its title or URL in `list` and use that `browser_id`. Open a tab with `open` and `url` when needed. Container tabs and windows are shared across chats.
 
 For plain text research, prefer the `web-search` skill. Close only tabs you created.
 
