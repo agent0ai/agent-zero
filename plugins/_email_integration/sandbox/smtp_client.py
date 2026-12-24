@@ -78,10 +78,8 @@ async def send_reply(
                 part = MIMEBase("application", "octet-stream")
                 part.set_payload(content)
                 encoders.encode_base64(part)
-                part.add_header(
-                    "Content-Disposition",
-                    f"attachment; filename={filename}",
-                )
+                safe_name = filename.encode("utf-8", "replace").decode("utf-8")
+                part.add_header("Content-Disposition", "attachment", filename=safe_name)
                 msg.attach(part)
         else:
             msg = MIMEMultipart("alternative")
