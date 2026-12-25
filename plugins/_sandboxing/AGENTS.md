@@ -50,7 +50,7 @@
 - Share Agent Zero usr/ at /a0/usr by default, with share_usr=False to opt out. Mask manager state and image caches inside user-folder mounts. Host-root bindings are refused; explicit directories remain supported. Tunnel services opt out of shared user data.
 - Service sandboxes are omitted from agent destinations and rejected by sandbox tools/interactive sessions.
 - helpers.sandbox exposes the configured Python manager and CLI. Keep it as an adapter to this manager, not a second implementation. Every subcommand carries help text.
-- Lifecycle mutations must use per-sandbox and image-cache thread/process locks and atomic metadata/snapshot replacement.
+- Lifecycle mutations must use per-sandbox and image-cache thread/process locks and atomic metadata/snapshot replacement. `ensure_running` holds the per-sandbox lock from its existence check through creation or start, so simultaneous first uses share one sandbox.
 - Lifecycle, list, inspect and liveness calls never scan files for storage reporting; sandbox `size_bytes` is null in those responses. `disk_usage(name)` returns a separate measurement on explicit request and holds no lifecycle locks. The authenticated API runs it in a worker thread, and the UI requests it only through Calculate, independently of polling/actions. Python async callers use `asyncio.to_thread`; the CLI provides `disk-usage NAME`.
 - Image listings use the size recorded at import/pull; missing or broken size metadata is null, never an implicit scan. Keep import/pull size-limit validation.
 - Disk accounting uses lstat metadata without following guest symlinks, whose absolute targets belong to the guest filesystem.

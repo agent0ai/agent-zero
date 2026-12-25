@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import dataclasses
 import errno
@@ -642,6 +643,23 @@ def test_ensure_running_creates_missing_and_wakes_stopped(
     monkeypatch.setattr(manager, "start", started)
     assert manager.ensure_running("sleeping").status == "running"
     started.assert_called_once_with("sleeping")
+
+
+def test_simultaneous_first_uses_share_one_sandbox(
+    manager: SandboxManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def create(name, **kwargs):
+        time.sleep(0.2)
+        _metadata(manager, name)
+        return _info(name)
+
+    created = Mock(side_effect=create)
+    monkeypatch.setattr(manager, "create", created)
+    monkeypatch.setattr(manager, "inspect", _info)
+    with ThreadPoolExecutor() as pool:
+        infos = list(pool.map(manager.ensure_running, ["new"] * 3))
+    created.assert_called_once()
+    assert [info.status for info in infos] == ["running"] * 3
 
 
 def test_stop_saves_before_termination_and_cleanup(

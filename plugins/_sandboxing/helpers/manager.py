@@ -424,25 +424,27 @@ class SandboxManager:
         ownership: Mapping[str, str | None] | None = None,
     ) -> SandboxInfo:
         name = validate_name(name)
-        path = self._instance_path(name)
-        if not path.exists() and not path.is_symlink():
-            return self.create(
-                name,
-                network=network,
-                sandbox_type=sandbox_type,
-                image=image,
-                mounts=mounts,
-                ownership=ownership,
+        # Simultaneous first uses wait for one creation instead of racing it.
+        with self._name_thread_lock(name):
+            path = self._instance_path(name)
+            if not path.exists() and not path.is_symlink():
+                return self.create(
+                    name,
+                    network=network,
+                    sandbox_type=sandbox_type,
+                    image=image,
+                    mounts=mounts,
+                    ownership=ownership,
+                )
+            info = self.inspect(name)
+            if info.status == "running":
+                self.touch(name)
+                return self.inspect(name)
+            if info.status in {"stopped", "recoverable"}:
+                return self.start(name)
+            raise SandboxError(
+                f"sandbox {name!r} cannot be started automatically from status {info.status!r}"
             )
-        info = self.inspect(name)
-        if info.status == "running":
-            self.touch(name)
-            return self.inspect(name)
-        if info.status in {"stopped", "recoverable"}:
-            return self.start(name)
-        raise SandboxError(
-            f"sandbox {name!r} cannot be started automatically from status {info.status!r}"
-        )
 
     def exec(
         self,
