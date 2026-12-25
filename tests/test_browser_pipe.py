@@ -1,12 +1,15 @@
 """Real subprocess pipes cover multiplexing and cancellation without a browser SDK."""
 import asyncio
 import json
+import os
 from pathlib import Path
+import signal
 from types import SimpleNamespace
 import sys
 from unittest.mock import AsyncMock
 import pytest
 from plugins._browser.helpers import sandbox
+from plugins._browser.helpers.viewer_gateway import BrowserVncGateway
 
 
 @pytest.mark.asyncio
@@ -206,3 +209,42 @@ async def test_browser_status_tracks_pending_requests_per_context_without_waitin
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('owner', ['browser', 'audio'])
+async def test_close_stops_a_stuck_guest_through_its_launcher(monkeypatch, tmp_path, owner):
+    # Like the sandbox launcher: the guest runs in its own session and only SIGTERM lets the launcher stop it.
+    launcher = ("import pathlib, signal, subprocess\n"
+                "guest = subprocess.Popen(['sleep', '60'], start_new_session=True)\n"
+                "signal.signal(signal.SIGTERM, lambda *_: guest.kill())\n"
+                f"pathlib.Path({str(tmp_path / 'guest')!r}).write_text(str(guest.pid))\n"
+                "guest.wait()\n")
+    command = [sys.executable, '-c', launcher]
+    monkeypatch.setattr(sandbox.worker, '_paths', lambda: (SimpleNamespace(process_command=lambda *_: command), None))
+    monkeypatch.setattr(sandbox.worker, 'stop', lambda: None)
+    wait_for = asyncio.wait_for
+    monkeypatch.setattr(asyncio, 'wait_for', lambda awaitable, timeout: wait_for(awaitable, min(timeout, .2)))
+
+    async def started():
+        while not (tmp_path / 'guest').exists() or not (tmp_path / 'guest').read_text():
+            await asyncio.sleep(.02)
+
+    if owner == 'audio':
+        socket = SimpleNamespace(accept=AsyncMock(), close=AsyncMock(), receive=started)
+        closing = BrowserVncGateway.audio(None, socket)
+    else:
+        connection = sandbox.BrowserConnection('fixture')
+        connection.process = await asyncio.create_subprocess_exec(
+            *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        await started()
+        closing = connection.close()
+    try:
+        async with asyncio.timeout(5):
+            await closing
+    finally:
+        guest = int((tmp_path / 'guest').read_text())
+        stopped = not Path(f'/proc/{guest}/exe').exists()
+        if not stopped:
+            os.kill(guest, signal.SIGKILL)
+    assert stopped
