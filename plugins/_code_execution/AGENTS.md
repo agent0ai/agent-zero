@@ -27,7 +27,7 @@
 - Run commands through one quoted Bash evaluation in the persistent destination shell. Encode long or multiline input in short continued lines. Preserve state, exit status, and strict-mode shell exit. Ctrl+C interrupts the running command without submitting a second line.
 - Keep TTY imports usable after stdin reads. Disable IPython terminal titles so control sequences do not pollute tool results.
 - Decode incrementally through EOF. Bound unread PTY backlog and retained output, preserving the head and tail. Use monotonic deadlines and wait on the first output chunk before draining bursts.
-- Treat shell exit as command completion even when no final prompt appears. Recreate a terminated session before its next command.
+- Treat shell exit as command completion even when no final prompt appears. Managed Bash reports its exit through an `EXIT` trap, because background jobs keep a sandbox terminal open after it; a command that replaces the trap is noticed when those jobs end. Recreate a terminated session before its next command.
 - An output poll for a destination and session this chat never opened answers at once, opens no shell, and names the sessions with a running command. A fresh managed shell records its startup status, so a poll right after a reset also returns at once. Existing idle sessions still return late output from background jobs. Verify with `tests/test_code_execution_arguments.py` and `tests/test_code_execution_bash.py`.
 - Terminal reset/close must not hang on foreground commands or shells that ignore SIGTERM.
 - Every PTY starts at a fixed 80x25, matching winpty; a 0x0 size makes spinner CLIs loop forever.

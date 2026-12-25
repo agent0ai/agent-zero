@@ -46,6 +46,7 @@ class LocalInteractiveSession:
         self.managed = False
         self.marker = None
         self.status = None
+        self.exited = False
         self._pending = ""
 
     def __del__(self):
@@ -82,8 +83,10 @@ class LocalInteractiveSession:
     async def _start_bash(self):
         # PROMPT_COMMAND survives changes to PS1 (e.g. activating a virtualenv).
         token = secrets.token_hex(16)
-        self.marker = re.compile(r"\x1e" + token + r":(\d+)\x1f")
+        self.marker = re.compile(r"\x1e" + token + r":(\d+)(x?)\x1f")
+        # Background jobs can keep the terminal open after Bash exits, so it reports that too.
         await self.session.sendline(
+            f"""trap 'builtin printf "\\036{token}:%dx\\037" "$?"' EXIT; """
             "set +o history; set +o emacs; set +o vi; PS2=; unset PROMPT_COMMAND; "
             f"""PROMPT_COMMAND='builtin printf "\\036{token}:%d\\037" "$?"; PS1='"""
         )
@@ -120,12 +123,12 @@ class LocalInteractiveSession:
             await self.session.sendline(command)
 
     def is_terminated(self) -> bool:
-        return self.session is None or self.session.is_terminated()
+        return self.session is None or self.exited or self.session.is_terminated()
 
     def get_exit_code(self) -> int | None:
         if not self.session:
             return None
-        return self.session.get_exit_code()
+        return self.status if self.exited else self.session.get_exit_code()
  
     async def read_output(self, timeout: float = 0, reset_full_output: bool = False) -> Tuple[str, Optional[str]]:
         if not self.session:
@@ -141,11 +144,11 @@ class LocalInteractiveSession:
             partial = self._pending + partial
             self._pending = ""
             if match := self.marker.search(partial):
-                self.status = int(match[1])
+                self.status, self.exited = int(match[1]), bool(match[2])
                 partial = self.marker.sub("", partial)
             # The marker can span reads, even across a timeout and an output poll.
             pos = partial.rfind("\x1e")
-            if pos >= 0 and len(partial) - pos < 38:
+            if pos >= 0 and len(partial) - pos < 39:
                 self._pending, partial = partial[pos:], partial[:pos]
         if partial:
             self.full_output = bounded_terminal_output(self.full_output + partial)
