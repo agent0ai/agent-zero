@@ -51,7 +51,7 @@
 
 ## Key Concepts
 
-- The parent context stores in-flight jobs under a private data key; collected terminal jobs are removed from that registry.
+- The parent context stores in-flight jobs under a private data key; collected terminal jobs are removed from that registry. Resetting or removing the chat stops the jobs still running and drops the registry, through `stop_parallel_jobs(...)` and the `AgentContext` reset/remove start hooks; ending or stopping a turn leaves them running.
 - `wait=True` starts jobs and awaits them before returning until all requested jobs finish or the wait timeout is reached; the timeout stops waiting but does not cancel running jobs.
 - `collect` returns already-finished job results without waiting; `await` waits for requested job IDs.
 - `QUICK_RESULT_GRACE_SECONDS` is how long a `wait=false` start lingers so quick jobs return inline instead of costing a second call.

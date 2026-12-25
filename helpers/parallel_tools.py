@@ -333,6 +333,13 @@ async def cancel_parallel_jobs(agent: "Agent", job_ids: list[str]) -> list[dict[
     return snapshots
 
 
+def stop_parallel_jobs(context: "AgentContext") -> None:
+    """Stop and forget the jobs of a chat that is being reset or removed."""
+    for job in (context.data.pop(PARALLEL_JOBS_KEY, None) or {}).values():
+        if job.deferred_task:
+            job.deferred_task.kill()
+
+
 async def refresh_parallel_jobs(agent: "Agent") -> list[ParallelJob]:
     jobs = list(_jobs_for_context(agent.context).values())
     for job in jobs:

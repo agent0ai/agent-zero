@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import time
 import sys
 from types import SimpleNamespace
@@ -12,8 +14,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from agent import AgentContext, AgentContextType
 from helpers import parallel_tools, skills
 from helpers.tool import Response
+from initialize import initialize_agent
 
 
 class _FakeLogItem:
@@ -186,6 +190,33 @@ def test_subordinate_prompts_share_reusable_tree_contract() -> None:
     assert "stable child ID" in call_prompt
     assert "same child lifecycle here as it does top-level" in parallel_prompt
     assert "each job's `context_id`" in parallel_prompt
+
+
+@pytest.mark.parametrize("operation", ["remove", "reset"])
+def test_reset_or_removed_chat_stops_its_running_jobs(monkeypatch, operation) -> None:
+    running, stopped = threading.Event(), threading.Event()
+
+    async def work(*args):
+        running.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(parallel_tools, "_run_direct_tool_job", work)
+    context = AgentContext(config=initialize_agent(), type=AgentContextType.BACKGROUND)
+    try:
+        calls = [parallel_tools.NormalizedToolCall(0, "code_execution_tool", {})]
+        asyncio.run(parallel_tools.start_parallel_jobs(context.agent0, calls))
+        assert running.wait(5)
+        if operation == "remove":
+            AgentContext.remove(context.id)
+        else:
+            context.reset()
+        assert stopped.wait(5)
+        assert parallel_tools.PARALLEL_JOBS_KEY not in context.data
+    finally:
+        AgentContext.remove(context.id)
 
 
 def test_normalize_parallel_tool_calls_rejects_nested_parallel() -> None:
