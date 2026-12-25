@@ -18,8 +18,20 @@ if 'cow_callback' not in text:
 
 file = src / 'cli/proot.c'
 text = file.read_text()
-if 'A0-COW-3' not in text:
-    file.write_text(text.replace('    print_version(cli);', '    print_version(cli);\n    puts("A0-COW-3");'))
+if 'A0-COW-4' not in text:
+    file.write_text(text.replace('    print_version(cli);', '    print_version(cli);\n    puts("A0-COW-4");'))
+
+# Return the command's own status, not that of whichever process exits last.
+file = src / 'tracee/event.c'
+text = file.read_text()
+for anchor, replacement in (
+    ('last_exit_status = WEXITSTATUS(tracee_status);',
+     'if (tracee->vpid == 1) last_exit_status = WEXITSTATUS(tracee_status);'),
+    ('check_architecture(tracee);',
+     'check_architecture(tracee);\n\tif (tracee->vpid == 1) last_exit_status = 128 + WTERMSIG(tracee_status);')):
+    assert text.count(anchor) == 2
+    text = text.replace(anchor, replacement)
+file.write_text(text)
 
 # Resolve a directory descriptor opened on the upper back into guest paths.
 file = src / 'path/path.c'
