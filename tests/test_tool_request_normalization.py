@@ -184,3 +184,4 @@ def test_parallel_prompt_encourages_mixed_independent_batches() -> None:
     assert "Never include `document_query`" in prompt
     assert "Call `response` only as a top-level tool" in prompt
     assert "`wait: false` with a foreground command, never `&` or `nohup`" in prompt
+    assert f"up to {parallel_tools.DEFAULT_MAX_CALLS} independent tool calls" in prompt
