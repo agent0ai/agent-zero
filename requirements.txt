@@ -12,7 +12,7 @@ httpx[socks]>=0.28.1,<0.29
 json_repair==0.64.9
 simpleeval>=1.0.8,<2
 langchain-core==1.8.3
-litellm==1.108.12
+litellm==1.112.9
 openai==2.54.0
 mcp==1.30.0
 python-dotenv>=1.2.2,<2
