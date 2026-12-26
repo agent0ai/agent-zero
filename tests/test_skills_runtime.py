@@ -369,6 +369,22 @@ def test_builtin_plugin_skill_delete_is_rejected_before_filesystem_delete():
         runtime.delete_skill("/a0/plugins/_office/skills/office-artifacts")
 
 
+def test_skill_with_utf8_bom_passes_validation_and_discovery(monkeypatch, tmp_path: Path):
+    skill_dir = tmp_path / "report-builder"
+    skill_dir.mkdir()
+    path = skill_dir / "SKILL.md"
+    path.write_text(
+        "---\nname: report-builder\ndescription: Build reports\n---\nPrepare a report.\n",
+        encoding="utf-8-sig",
+    )
+    monkeypatch.setattr(runtime, "get_skill_roots", lambda agent=None: [str(tmp_path)])
+
+    assert runtime.validate_skill_md(path) == []
+    [skill] = runtime.list_skills(include_content=True)
+    assert skill.name == "report-builder"
+    assert skill.content == "Prepare a report."
+
+
 def test_invalid_skill_frontmatter_reports_yaml_errors():
     frontmatter, errors = runtime.parse_frontmatter("name: [unterminated\n")
 
