@@ -43,6 +43,8 @@ from helpers.llm_result import (
 from helpers.litellm_transport import ResponsesTransport, TransportMode
 from helpers.responses_tools import build_responses_function_tools, original_tool_name
 
+from helpers import message_queue as mq
+
 _RESPONSE_STREAM_UPDATE_CHARS = 128
 _RESPONSE_STREAM_UPDATE_SECONDS = 0.05
 
@@ -421,6 +423,22 @@ class Agent:
                         "message_loop_start", self, loop_data=self.loop_data
                     )
                     await self.handle_intervention()
+
+                    # apply steering
+                    if self.number == 0:
+                        while True:
+                            item = mq.pop_first(self.context)
+                            if not item:
+                                break
+                            text = item.get("text", "")
+                            attachments = item.get("attachments", [])
+                            msg_id = item.get("id")
+                            mq.log_user_message(
+                                self.context, text, attachments,
+                                message_id=msg_id, source=" (steering)",
+                            )
+                            msg = UserMessage(text, attachments, id=msg_id)
+                            self.hist_add_user_message(msg, intervention=True)
 
                     try:
                         # prepare LLM chain (model, system, history)
