@@ -552,6 +552,8 @@ class History(Record):
         if (curr + hist + bulk) <= total:
             return False
 
+        # Bring every bucket within its own share, even once the total fits:
+        # each rewrite loses the prompt cache, so one deep pass beats many shallow ones.
         target = total * COMPRESSION_TARGET_RATIO
         prev_total = curr + hist + bulk + 1
         while True:
@@ -562,7 +564,7 @@ class History(Record):
             )
 
             # safeguard against infinite loop in case LLM bloats the summary for some reason
-            if (curr + hist + bulk) <= target or (curr + hist + bulk) >= prev_total:
+            if (curr + hist + bulk) >= prev_total:
                 break
             prev_total = curr + hist + bulk
 
@@ -599,9 +601,16 @@ class History(Record):
         budget = self._summary_budget()
         keep = self._get_ctx_size_for_history() * COMPRESSION_TARGET_RATIO * HISTORY_TOPIC_RATIO
         remove = self.get_topics_tokens() - keep
+        # The newest topic goes last, and keeps its request and response while
+        # its middle can still be condensed.
+        candidates = self.topics[:-1]
+        if not candidates and self.topics:
+            if await self.topics[0].compress_attention(HISTORY_TOPIC_ATTENTION_COMPRESSION):
+                return True
+            candidates = self.topics
         bulk = Bulk(history=self)
         selected = 0
-        for topic in self.topics:
+        for topic in candidates:
             weight = topic.get_tokens()
             if selected + weight > budget:
                 break

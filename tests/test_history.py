@@ -109,7 +109,7 @@ async def test_completed_topics_batch_and_roundtrip(compact_history):
 
 
 @pytest.mark.asyncio
-async def test_small_utility_window_stops_at_total_target(compact_history, monkeypatch):
+async def test_small_utility_window_compresses_until_topics_fit_their_share(compact_history, monkeypatch):
     hist = compact_history
     from plugins._model_config.helpers import model_config
 
@@ -119,9 +119,40 @@ async def test_small_utility_window_stops_at_total_target(compact_history, monke
         hist.new_topic()
     hist.add_message(False, "new", tokens=200)
     assert await hist.compress()
-    hist.agent.call_utility_model.assert_awaited_once()
-    assert len(hist.bulks[0].records) == 3
-    assert len(hist.topics) == 7
+    assert hist.agent.call_utility_model.await_count == 3
+    assert [len(bulk.records) for bulk in hist.bulks] == [3, 3, 2]
+    assert len(hist.topics) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("utility_window", [6000, 20000])
+async def test_newest_topic_keeps_request_and_response(compact_history, monkeypatch, utility_window):
+    hist = compact_history
+    from plugins._model_config.helpers import model_config
+
+    monkeypatch.setattr(model_config, "get_utility_model_config", lambda current: {"ctx_length": utility_window, "ctx_input": 1})
+    for name, size in (("old", 1100), ("newest", 900)):
+        for step in range(5):
+            hist.add_message(bool(step % 2), f"{name} {step}", tokens=size)
+        hist.new_topic()
+    hist.add_message(False, "follow-up", tokens=200)
+    assert await hist.compress()
+    assert [len(bulk.records) for bulk in hist.bulks] == [1]
+    assert [m["content"] for m in hist.output()] == [
+        "Short handoff", "newest 0", "Short handoff", "newest 4", "follow-up",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_single_exchange_topic_is_handed_off_whole(compact_history):
+    hist = compact_history
+    hist.add_message(False, "request", tokens=5000)
+    hist.add_message(True, "response", tokens=5000)
+    hist.new_topic()
+    hist.add_message(False, "follow-up", tokens=200)
+    assert await hist.compress()
+    assert not hist.topics
+    assert len(hist.bulks) == 1
 
 
 @pytest.mark.asyncio
