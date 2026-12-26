@@ -79,8 +79,13 @@
             <!-- Empty State -->
             <div class="data-empty-state"
                  x-show="!$store.schedulerStore.isLoading && $store.schedulerStore.filteredTasks.length === 0">
-                <div>No tasks found</div>
-                <button class="btn btn-ok" @click="$store.schedulerStore.startCreateTask()">
+                <div x-text="$store.schedulerStore.tasks.length ? 'No tasks match these filters' : 'No tasks found'"></div>
+                <button type="button" class="btn btn-ok" x-show="$store.schedulerStore.tasks.length"
+                        @click="$store.schedulerStore.clearFilters()">
+                    Clear filters
+                </button>
+                <button class="btn btn-ok" x-show="!$store.schedulerStore.tasks.length"
+                        @click="$store.schedulerStore.startCreateTask()">
                     <x-icon name="add"></x-icon>
                     Create your first task
                 </button>

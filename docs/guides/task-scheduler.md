@@ -109,8 +109,8 @@ check the list once creation is confirmed.
 ## Find the task and its conversation
 
 **Scheduled Tasks** is the complete list. Use its **Type** and **State** filters
-to narrow it down. If a task seems missing, return to **All Types** and
-**All States**.
+to narrow it down. If no tasks match, select **Clear filters** to show all tasks
+again. You can also set both filters to **All Types** and **All States**.
 
 Tasks with a **dedicated chat** also appear under **Tasks** in the sidebar.
 Expand that section if it is collapsed, then select a task's name to open its
