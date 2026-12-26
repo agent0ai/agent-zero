@@ -147,6 +147,17 @@ def log_user_message(
     )
 
 
+def _apply_context_updates(context: "AgentContext", items: list[dict]) -> None:
+    """Restore context stored with a queued item. The oldest update wins."""
+    for item in items:
+        updates = item.get("context_updates") or {}
+        if not updates:
+            continue
+        for key, value in updates.items():
+            context.set_data(key, value)
+        return
+
+
 def send_message(context: "AgentContext", item: dict, source: str = " (from queue)"):
     """Send a single queued message (log + communicate)."""
     from agent import UserMessage  # Import here to avoid circular import
@@ -154,6 +165,7 @@ def send_message(context: "AgentContext", item: dict, source: str = " (from queu
     message = item.get("text", "")
     attachments = item.get("attachments", [])
     msg_id = str(uuid.uuid4())
+    _apply_context_updates(context, [item])
     log_user_message(context, message, attachments, message_id=msg_id, source=source)
     context.communicate(UserMessage(message, attachments, id=msg_id))
 
@@ -185,6 +197,7 @@ def send_all_aggregated(context: "AgentContext") -> int:
     attachments = [a for i in items for a in i.get("attachments", [])]
     
     msg_id = str(uuid.uuid4())
+    _apply_context_updates(context, items)
     log_user_message(context, text, attachments, message_id=msg_id, source=" (queued batch)")
     context.communicate(UserMessage(text, attachments, id=msg_id))
     return len(items)
