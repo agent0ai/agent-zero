@@ -21,7 +21,8 @@ class FakeLog:
 
 
 class FakeContext:
-    def __init__(self):
+    def __init__(self, context_id="chat"):
+        self.id = context_id
         self.data = {
             CTX_TG_BOT: "main",
             CTX_TG_CHAT_ID: 123,
@@ -69,3 +70,33 @@ def test_heartbeat_sends_periodic_status_and_stops(monkeypatch):
     assert "A0: Searching official docs" in calls[0]["text"]
     assert CTX_TG_HEARTBEAT_TASK not in context.data
     assert CTX_TG_HEARTBEAT_STOP not in context.data
+
+
+def test_heartbeat_stops_after_context_is_rebuilt(monkeypatch):
+    context = FakeContext()
+    restored = FakeContext(context.id)
+
+    async def run():
+        first_send = asyncio.Event()
+        sends = []
+
+        async def fake_send(token, chat_id, text, parse_mode=None):
+            sends.append(chat_id)
+            first_send.set()
+            return len(sends)
+
+        monkeypatch.setattr(heartbeat, "HEARTBEAT_INTERVAL_SECONDS", 0.001)
+        monkeypatch.setattr(heartbeat.scopes, "authorized_bot", lambda context: FakeBot())
+        monkeypatch.setattr(heartbeat.tc, "raw_send_text", fake_send)
+
+        await heartbeat.start(context)
+        try:
+            await asyncio.wait_for(first_send.wait(), 1)
+            await heartbeat.stop(restored)
+            sent_before_stop = len(sends)
+            await asyncio.sleep(0.02)
+            assert len(sends) == sent_before_stop
+        finally:
+            await heartbeat.stop(context)
+
+    asyncio.run(run())
