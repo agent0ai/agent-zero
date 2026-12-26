@@ -194,6 +194,15 @@ class TTYSession:
         """Return whether the managed shell process has exited."""
         return self._proc is None or getattr(self._proc, "returncode", None) is not None
 
+    def is_raw(self) -> bool:
+        """Return whether the program in front reads single keys, as ssh and interactive shells do."""
+        master = self._pty_master_ref and self._pty_master_ref.get("fd")
+        if master is None:
+            return False
+        import termios
+
+        return not termios.tcgetattr(master)[3] & termios.ICANON
+
     def get_exit_code(self) -> int | None:
         """Return the managed shell exit code when it is already available."""
         if self._proc is None:

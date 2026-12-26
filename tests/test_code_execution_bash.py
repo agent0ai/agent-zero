@@ -87,6 +87,13 @@ async def test_managed_bash(kind, tmp_path):
         cfg["code_exec_timeouts"]["first_output_timeout"] = 10
         assert "exit code 3" in await run("exit 3")
         assert await run("echo ${X-unset}") == "unset\n"
+        # A nested shell, like an ssh login, shows only its prompt and takes the next commands.
+        started = asyncio.get_running_loop().time()
+        assert "fake@ci:/tmp$" in await run("PS1='fake@ci:/tmp$ ' bash --norc")
+        assert "in-/\n" in await run("cd /\necho in-$PWD")
+        assert "exit" in await run("exit")
+        assert asyncio.get_running_loop().time() - started < 5
+        assert "code 1" in await run("echo out-$PWD; false")
         job = int((await run("sleep 20 & echo $!")).split()[-1])
         assert "exit code 4" in await run("set -e; (exit 4)")
         assert identity(job)

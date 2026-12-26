@@ -125,6 +125,10 @@ class LocalInteractiveSession:
     def is_terminated(self) -> bool:
         return self.session is None or self.exited or self.session.is_terminated()
 
+    def in_nested_shell(self) -> bool:
+        """Whether an ssh login or another shell has the terminal: it shows its prompt, never the marker."""
+        return self.status is None and self.session is not None and self.session.is_raw()
+
     def get_exit_code(self) -> int | None:
         if not self.session:
             return None

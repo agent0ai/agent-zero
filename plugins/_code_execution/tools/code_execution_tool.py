@@ -298,7 +298,8 @@ class CodeExecution(Tool):
                 wrapper = self._shell_wrap(session)
                 sent = command
                 if getattr(wrapper.session, "marker", None) and not self.allow_running:
-                    sent = bash_script(command)
+                    nested = wrapper.session.in_nested_shell()
+                    sent = _group_multiline_command(command) if nested else bash_script(command)
                 wrapper.running = True
                 await wrapper.session.send_command(sent)
 
@@ -411,7 +412,7 @@ class CodeExecution(Tool):
                 self.mark_session_idle(session)
                 return response
 
-            if getattr(shell, "marker", None):
+            if getattr(shell, "marker", None) and not shell.in_nested_shell():
                 if shell.status is not None:
                     self.mark_session_idle(session)
                     response = self.fix_full_output(full_output)
@@ -540,7 +541,7 @@ class CodeExecution(Tool):
         heading = self.get_heading_from_output(truncated_output, 0)
 
         shell = self.state.shells[key].session
-        if getattr(shell, "marker", None):
+        if getattr(shell, "marker", None) and not shell.in_nested_shell():
             prompt_patterns = []
             if shell.status is not None:
                 self.mark_session_idle(session)
