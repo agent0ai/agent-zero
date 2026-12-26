@@ -835,6 +835,10 @@ def test_runtime_bootstrap_requires_access_probe_fix(tmp_path, monkeypatch):
     executable.touch()
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-1',''))
     assert not bootstrap.ready(executable)
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-3',''))
+    bootstrap.ensure(executable)  # it works, so sandboxes start without the network a rebuild needs
+    with pytest.raises(RuntimeError):
+        bootstrap.ensure(executable, bootstrap.LATEST)
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-4',''))
     assert bootstrap.ready(executable)
 

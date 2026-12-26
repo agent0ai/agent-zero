@@ -6,7 +6,7 @@ from helpers.extension import Extension
 from helpers import plugins
 from helpers.print_style import PrintStyle
 from plugins._sandboxing.helpers.runtime import get_manager
-from plugins._sandboxing.helpers.bootstrap import ensure
+from plugins._sandboxing.helpers.bootstrap import LATEST, ensure
 
 
 _thread: threading.Thread | None = None
@@ -49,3 +49,8 @@ def _prepare() -> None:
             PrintStyle.info("Deleted old unused sandbox images:", deleted_images)
     except Exception as exc:
         PrintStyle.warning("Sandbox runtime preparation failed:", exc)
+        return
+    try:
+        ensure(manager.config.proot, LATEST)
+    except Exception as exc:
+        PrintStyle.warning("Sandbox runtime update failed; the installed version stays in use:", exc)
