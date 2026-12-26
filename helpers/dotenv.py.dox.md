@@ -25,6 +25,7 @@
 - Imported dependency areas include: `dotenv`, `files`, `os`, `re`, `typing`.
 - `save_dotenv_value` serializes its read-modify-write under a module lock so concurrent writers in the process cannot drop each other's keys. `_replace_file` writes a sibling temp file and `os.replace`s it onto the resolved target, so a crash mid-write cannot truncate the file; it copies the owner and mode, and a symlinked `usr/.env` stays a link to its updated target.
 - `save_dotenv_value(..., reload_env=False)` updates the persisted file without changing the running process environment.
+- `save_dotenv_value` single-quotes (and escapes) values containing `#` or starting with a quote, so python-dotenv reads back the exact value instead of cutting `hunter2 #1` at the comment or failing on the line. Other values stay unquoted, so surrounding whitespace is still trimmed on load. python-dotenv has no escape for `${...}`, so such text is still expanded.
 - `save_dotenv_value` reads and rewrites `usr/.env` as UTF-8, the encoding python-dotenv loads, so non-ASCII values survive on hosts with a non-UTF-8 locale.
 - Every successful file write invalidates registered `SecretsManager` caches before optional environment reloading, so all credential writers keep alias substitution and masking current. The secrets import is deferred to avoid the dotenv/secrets import cycle.
 
