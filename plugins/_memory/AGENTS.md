@@ -50,6 +50,7 @@
 
 - Knowledge import skips dotfiles and `AGENTS.md` DOX contracts at any depth; a previously imported one is removed from the index and vector store on the next preload.
 - PDF and HTML knowledge import use the Document Query sandbox loader, preserving source/page metadata and host-side indexes. Text/CSV loaders remain local. Reusable parser code is available independently of the document tool toggle.
+- CSV import matches cells to headers by position so repeated headers retain every value. Row metadata counts nonblank data records from zero.
 
 ## Work Guidance
 
@@ -62,7 +63,7 @@
 
 - Smoke-test save, recall, delete, dashboard search/update, and knowledge import/reindex after changes.
 - Run `tests/test_memory_episodes.py` for recording, the marker, interval and response recordings, `load` by filter, folding (levels, ages, the oldest five with spans that do not overlap, single transaction, failures), a look-back turn storing nothing, and recall of the same facts with episodes present.
-- Run `plugins/_memory/tests/test_knowledge_import.py` for files excluded from knowledge import.
+- Run `plugins/_memory/tests/test_knowledge_import.py` for excluded files, repeated CSV headers and row metadata.
 - Run `tests/test_memory_solutions_retired.py` for the solutions conversion, legacy stores, saved configs and preload folders.
 - Run `tests/test_memory_fragments_scope.py` for what fragment memorization reads: each turn once, a stopped or failed turn with the next one, and the current turn after a restart or a rebuilt history.
 - Run `tests/test_tool_policy.py` and `tests/test_tool_compatibility.py` for action permissions and legacy calls, and `tests/test_webui_tool_compatibility.py` for saved-log rendering.
