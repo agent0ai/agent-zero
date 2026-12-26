@@ -168,7 +168,9 @@ class BrowserInteractiveView:
                 os.close(write_fd)
 
             try:
-                ready, _, _ = select.select([read_fd], [], [], 5)
+                poller = select.poll()
+                poller.register(read_fd, select.POLLIN)
+                ready = bool(poller.poll(5000))
                 display_number = os.read(read_fd, 32).decode().strip() if ready else ""
             finally:
                 os.close(read_fd)
