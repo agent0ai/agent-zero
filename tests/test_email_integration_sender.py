@@ -63,3 +63,31 @@ def test_imap_sender_validation_and_reply_recipient():
                         ))
                     assert error is None
                     assert server.sendmail.call_args.args[1] == [address]
+
+
+@pytest.mark.parametrize("charset, encoded, text", [
+    ("unknown-8bit", "Café".encode(), "Café"),
+    ("cp-850", "Café".encode(), "Café"),
+    ("iso-8859-8-i", "שלום".encode("iso-8859-8"), "שלום"),
+])
+def test_imap_unknown_charset_still_delivers_message(charset, encoded, text):
+    word = f"=?{charset}?q?" + "".join(f"={byte:02X}" for byte in encoded) + "?="
+    head = f"From: boss@company.com\r\nSubject: {word}\r\n".encode()
+    part = f"Content-Type: text/plain; charset={charset}\r\n\r\n".encode() + encoded
+    html = f"Content-Type: text/html; charset={charset}\r\n\r\n".encode() + encoded
+    multipart = b"Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n%s\r\n--b--\r\n"
+    for body in (part, html, multipart % part, multipart % html):
+        client = MagicMock()
+        client.gmail_search.return_value = [42]
+        client.fetch.return_value = {42: {b"RFC822": head + body}}
+        messages, _ = asyncio.run(imap_client.fetch_new(client, "unused", 1))
+        assert [(m.subject, m.body) for m in messages] == [(text, text)]
+
+
+def test_imap_raw_utf8_subject_still_delivers_message():
+    client = MagicMock()
+    client.gmail_search.return_value = [42]
+    raw = "From: boss@company.com\r\nSubject: Café\r\n\r\nHarmless test body.".encode()
+    client.fetch.return_value = {42: {b"RFC822": raw}}
+    messages, _ = asyncio.run(imap_client.fetch_new(client, "unused", 1))
+    assert [m.subject for m in messages] == ["Café"]
