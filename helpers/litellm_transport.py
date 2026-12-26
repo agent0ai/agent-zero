@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
@@ -50,6 +51,7 @@ RESPONSES_UNSUPPORTED_CACHE: set[str] = set()
 RESPONSES_STATE_UNSUPPORTED_CACHE: set[str] = set()
 RESPONSES_BUILTIN_UNSUPPORTED_CACHE: dict[str, set[str]] = {}
 STREAM_USAGE_UNSUPPORTED_CACHE: set[str] = set()
+STREAM_CLOSE_TIMEOUT_SECONDS = 10.0
 OPENAI_RESPONSES_EXTRA_BODY_PARAMS = {
     "context_management",
     "prompt_cache_retention",
@@ -2232,7 +2234,10 @@ async def _close_async_stream(stream: Any) -> None:
             continue
         result = close()
         if inspect.isawaitable(result):
-            await result
+            try:
+                await asyncio.wait_for(result, timeout=STREAM_CLOSE_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                pass
         return
 
 
