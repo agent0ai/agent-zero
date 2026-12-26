@@ -456,13 +456,25 @@ def _keeps_host_permissions():
             raise
 
 
+def _private_key(target: str, info: os.stat_result) -> bool:
+    if info.st_mode & 0o007 or info.st_size > 65536:
+        return False
+    fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        head = os.read(fd, 64)
+    finally:
+        os.close(fd)
+    return head.startswith(b'-----BEGIN ') and b'PRIVATE KEY-----' in head
+
+
 def grant_binding(path: Path, gid: int, *, root: Path, skip=()) -> None:
     """Let guests read and write a user folder through their common group, now and for files created there later.
 
     The folder's owner keeps the same access, so host edits never need another user's files unlocked.
     Managed trees named in skip keep their own ownership. A live folder changes during the walk: an entry
     that vanishes, or takes no access rule as on a read-only mount, a filesystem without ACLs or a full
-    ACL, keeps its host permissions and the walk goes on.
+    ACL, keeps its host permissions and the walk goes on. So do private keys and .ssh folders: ssh refuses
+    them once anyone but their owner has access.
     """
     skip = {str(item) for item in skip}
     for parent in reversed(path.parents):
@@ -480,7 +492,7 @@ def grant_binding(path: Path, gid: int, *, root: Path, skip=()) -> None:
             entries = list(scan)
         for entry in entries:
             child = f'{logical}/{entry.name}'
-            if child in skip:
+            if child in skip or entry.name == '.ssh':
                 continue
             with _keeps_host_permissions():
                 info = entry.stat(follow_symlinks=False)
@@ -494,7 +506,7 @@ def grant_binding(path: Path, gid: int, *, root: Path, skip=()) -> None:
 
     def apply(target, info):
         is_dir = stat.S_ISDIR(info.st_mode)
-        if not is_dir and (not stat.S_ISREG(info.st_mode) or info.st_nlink > 1):
+        if not is_dir and (not stat.S_ISREG(info.st_mode) or info.st_nlink > 1 or _private_key(target, info)):
             return
         bits = 6 | int(is_dir or bool(info.st_mode & 0o111))
         _grant(target, info, {who: bits for who in principals if who != (2, info.st_uid)}, 'access')

@@ -840,7 +840,7 @@ def test_runtime_bootstrap_requires_access_probe_fix(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         bootstrap.ensure(executable, bootstrap.LATEST)
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-4',''))
-    assert bootstrap.ready(executable)
+    bootstrap.ensure(executable, bootstrap.LATEST)
 
 
 def test_exchange_cannot_adopt_private_storage(manager, tmp_path):
@@ -1090,6 +1090,25 @@ def test_folder_that_refuses_access_rules_keeps_its_permissions(tmp_path, monkey
     monkeypatch.setattr(storage, "_grant", lambda *a: (_ for _ in ()).throw(OSError(errno.EIO, "Input/output error")))
     with pytest.raises(OSError):
         storage.grant_binding(usr, 20996, root=usr)
+
+
+def test_granted_folder_leaves_private_keys_as_ssh_needs_them(tmp_path):
+    from plugins._sandboxing.helpers import storage
+
+    usr = tmp_path / "usr"
+    (usr / ".ssh").mkdir(parents=True)
+    (usr / ".ssh/config").write_text("Host box")
+    (usr / ".ssh/config").chmod(0o644)
+    (usr / "key").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\n")
+    (usr / "note").write_text("private by accident, as atomic saves leave files")
+    for name in ("key", "note"):
+        (usr / name).chmod(0o600)
+    os.mkfifo(usr / "pipe", 0o600)
+    storage.grant_binding(usr, 20996, root=usr)
+    if not storage._has_acl(usr):
+        pytest.skip("filesystem has no POSIX ACLs")
+    assert not any(storage._has_acl(usr / name) for name in (".ssh", ".ssh/config", "key"))
+    assert storage._has_acl(usr / "note")
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")
