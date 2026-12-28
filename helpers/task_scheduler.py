@@ -264,6 +264,9 @@ class BaseTask(BaseModel):
     def check_schedule(self, frequency_seconds: float = 60.0) -> bool:
         return False
 
+    def can_run_on_schedule(self) -> bool:
+        return self.state == TaskState.IDLE
+
     def get_next_run(self) -> datetime | None:
         return None
 
@@ -443,6 +446,10 @@ class ScheduledTask(BaseTask):
     def check_schedule(self, frequency_seconds: float = 60.0) -> bool:
         next_run = self.get_next_run()
         return next_run is not None and next_run <= _now()
+
+    def can_run_on_schedule(self) -> bool:
+        # A failure moves schedule_anchor forward, so only the next occurrence runs, never the failed one.
+        return self.state in (TaskState.IDLE, TaskState.ERROR)
 
     def get_next_run(self) -> datetime | None:
         return self._next_run()[0]
@@ -699,7 +706,7 @@ class SchedulerTaskList(BaseModel):
             await self.reload()
             return [
                 task for task in self.tasks
-                if task.state == TaskState.IDLE and task.check_schedule()
+                if task.can_run_on_schedule() and task.check_schedule()
             ]
 
     def get_task_by_uuid(self, task_uuid: str) -> Union[ScheduledTask, AdHocTask, PlannedTask] | None:
@@ -968,7 +975,7 @@ class TaskScheduler:
             # Atomically fetch and check the task's current state
             current_task = await self.update_task_checked(
                 task_uuid,
-                lambda task: (task.state == TaskState.IDLE and task.check_schedule()) if scheduled
+                lambda task: (task.can_run_on_schedule() and task.check_schedule()) if scheduled
                 else task.state in (TaskState.IDLE, TaskState.ERROR),
                 state=TaskState.RUNNING,
             )

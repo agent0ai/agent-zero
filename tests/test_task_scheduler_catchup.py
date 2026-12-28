@@ -257,9 +257,48 @@ def test_run_consumes_slots_while_it_was_busy(monkeypatch, finish):
     assert task.get_next_run() == MONDAY + timedelta(days=7)
 
 
-@pytest.mark.parametrize('state', [scheduler.TaskState.DISABLED, scheduler.TaskState.RUNNING, scheduler.TaskState.ERROR])
+@pytest.mark.parametrize('state', [scheduler.TaskState.DISABLED, scheduler.TaskState.RUNNING])
 def test_non_idle_tasks_do_not_catch_up(runtime, state):
     task = recurring(created_at=runtime.now-timedelta(days=30), state=state)
+    asyncio.run(runtime.engine.add_task(task))
+    asyncio.run(runtime.engine.tick())
+    assert not runtime.deferred
+
+
+def test_failed_recurring_task_runs_again_at_each_next_occurrence(runtime, monkeypatch):
+    now = MONDAY
+    monkeypatch.setattr(scheduler, '_now', lambda: now)
+    monkeypatch.setattr(plugins, 'get_toggle_state', lambda name: 'enabled')
+    outcomes = [RuntimeError('model down'), RuntimeError('still down'), 'Done']
+
+    def run(*args, **kwargs):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(plugins, 'call_plugin_hook', run)
+    task = recurring()
+    asyncio.run(runtime.engine.add_task(task))
+
+    for week, state in enumerate([scheduler.TaskState.ERROR, scheduler.TaskState.ERROR, scheduler.TaskState.IDLE]):
+        now = MONDAY + timedelta(days=7 * week)
+        asyncio.run(runtime.engine.tick())
+        assert len(runtime.deferred) == week + 1
+        runtime.deferred[-1].result_sync(timeout=5)
+        asyncio.run(runtime.engine.reload())
+        assert runtime.engine.get_task_by_uuid(task.uuid).state == state
+        # The failed occurrence itself is never replayed.
+        now += timedelta(days=6, hours=23)
+        asyncio.run(runtime.engine.tick())
+        assert len(runtime.deferred) == week + 1
+
+
+def test_failed_planned_task_still_requires_explicit_recovery(runtime):
+    task = scheduler.PlannedTask(
+        name='Once', system_prompt='', prompt='Run once', state=scheduler.TaskState.ERROR,
+        plan=scheduler.TaskPlan(todo=[runtime.now - timedelta(minutes=1)]),
+    )
     asyncio.run(runtime.engine.add_task(task))
     asyncio.run(runtime.engine.tick())
     assert not runtime.deferred
