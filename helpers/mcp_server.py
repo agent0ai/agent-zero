@@ -179,9 +179,12 @@ async def send_message(
             try:
                 projects.activate_project(context.id, project_name)
             except Exception as e:
+                _discard_new_context(context)
                 return ToolError(error=f"Failed to activate project: {str(e)}", chat_id="")
 
     if not message:
+        if context is not None and not persistent_chat:
+            _discard_new_context(context)
         return ToolError(
             error="Message is required", chat_id=context.id if persistent_chat else ""
         )
@@ -197,6 +200,13 @@ async def send_message(
         )
     except Exception as e:
         return ToolError(error=str(e), chat_id=context.id if persistent_chat else "")
+
+
+def _discard_new_context(context: AgentContext) -> None:
+    """Drop a freshly created chat context that will never run a chat."""
+    context.reset()
+    AgentContext.remove(context.id)
+    remove_chat(context.id)
 
 
 FINISH_CHAT_DESCRIPTION = """
