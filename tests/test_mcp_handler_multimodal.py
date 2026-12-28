@@ -9,6 +9,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from mcp.types import ResourceLink
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -592,6 +593,23 @@ def test_mcp_audio_content_is_saved_instead_of_discarded(mcp_handler_module, mon
     assert messages == []
     assert updates[-1]["content"] == response.message
     assert warnings == []
+
+
+def test_mcp_resource_link_preserves_sibling_text_and_uri(mcp_handler_module):
+    module, _ = mcp_handler_module
+    uri = "file:///reports/summary.csv"
+    link = ResourceLink.model_validate(
+        {"type": "resource_link", "name": "summary", "uri": uri}
+    )
+    result = _FakeCallToolResult(
+        content=[_FakeContent(type="text", text="Report ready"), link]
+    )
+
+    message, additional = module.MCPTool()._format_tool_result(result)
+
+    assert "Report ready" in message
+    assert uri in message
+    assert additional is None
 
 
 def test_mcp_image_resource_blob_becomes_history_image_attachment(mcp_handler_module, monkeypatch):
