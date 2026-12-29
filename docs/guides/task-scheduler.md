@@ -116,6 +116,8 @@ Tasks with a **dedicated chat** also appear under **Tasks** in the sidebar.
 Expand that section if it is collapsed, then select a task's name to open its
 conversation. Both the form and the agent normally create dedicated chats;
 each task's results stay together across runs.
+A task created by an agent keeps that agent's profile, including its tool
+restrictions. Tasks created in the form use the default profile.
 
 ![Sidebar Tasks section containing Writing warm-up and Sunday meal ideas](../res/usage/tasks/sidebar-task-chats.png)
 
