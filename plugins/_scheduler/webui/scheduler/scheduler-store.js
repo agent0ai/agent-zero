@@ -869,6 +869,12 @@ const schedulerStoreModel = {
     }
   },
 
+  clearFilters() {
+    this.filterType = "all";
+    this.filterState = "all";
+    this.currentPage = 1;
+  },
+
   goToPage(page) {
     const pageNum = parseInt(page, 10);
     if (Number.isNaN(pageNum)) return;
