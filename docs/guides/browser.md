@@ -96,7 +96,7 @@ for Browser helper work. **More settings** opens the full Browser plugin setting
 
 The full settings include these controls.
 
-- **Browser location** lets you choose **Internal Docker browser** or **Host browser on connected computer**.
+- **Browser location** lets you choose **Internal Docker browser**, **Host browser on connected computer**, or **Chrome side panel**.
 - **Proxy server** routes the Docker browser through an HTTP or SOCKS proxy and supports a bypass list. HTTP proxies can use a username and password.
 - **Autofocus active page** lets an open Browser surface follow the agent’s browsing.
 - **Extensions** lets you install an extension from its Chrome Web Store URL, scan or create one with Agent Zero, and choose which extensions load in the Docker browser.
@@ -198,6 +198,30 @@ agent reads its title, disconnect A0 CLI, then reconnect with the same URL and
 check that the tab is still there. Disconnecting the connector releases its
 connection and leaves the browser running. Keep the endpoint private and
 revoke it when you finish testing if your provider supports revocation.
+
+## Share A Chrome Tab
+
+The [Agent Zero extension for Chrome](https://github.com/agent0ai/agent-zero-browser-extension)
+opens your instance in Chrome's side panel and lets the agent work on the tab
+you are looking at. You choose the tab, and the rest of your browser stays
+private. It needs no A0 CLI and no remote debugging.
+
+1. Install the extension and connect it to your instance. Its
+   [installation guide](https://github.com/agent0ai/agent-zero-browser-extension/blob/main/docs/INSTALL.md)
+   has the steps.
+2. In **Browser settings**, open **More settings**, set **Browser location** to
+   **Chrome side panel**, and save.
+3. Open the page you want to use and click the Agent Zero icon in Chrome's toolbar.
+4. Check the page title in the side panel and choose **Share this tab**.
+5. Ask the agent to use the page, in the side panel chat.
+
+The agent can read the page, scroll, click visible controls, type into plain
+text fields, reload, and move around the same site. It leaves password and
+payment fields alone. Choose **Stop sharing**, close the side panel, or leave
+the site to end access. For another site, open it in Chrome and share that tab.
+
+A shared tab has no screenshots, uploads, `evaluate`, or `cdp`. Use the Docker
+browser or Bring Your Own Browser when you need those.
 
 ## Chrome Extensions
 
