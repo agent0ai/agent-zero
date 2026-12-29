@@ -151,6 +151,9 @@ async def send_message(
     # Get project name from context variable (set in proxy __call__)
     project_name = _mcp_project_name.get()
 
+    if not message:
+        return ToolError(error="Message is required", chat_id=chat_id or "")
+
     context: AgentContext | None = None
     if chat_id:
         context = AgentContext.get(chat_id)
@@ -179,34 +182,22 @@ async def send_message(
             try:
                 projects.activate_project(context.id, project_name)
             except Exception as e:
-                _discard_new_context(context)
+                # Nothing ran, and background chats are never saved.
+                AgentContext.remove(context.id)
                 return ToolError(error=f"Failed to activate project: {str(e)}", chat_id="")
 
-    if not message:
-        if context is not None and not persistent_chat:
-            _discard_new_context(context)
-        return ToolError(
-            error="Message is required", chat_id=context.id if persistent_chat else ""
-        )
-
     try:
-        response = await _run_chat(context, message, attachments, ctx)
-        if not persistent_chat:
-            context.reset()
-            AgentContext.remove(context.id)
-            remove_chat(context.id)
-        return ToolResponse(
-            response=response, chat_id=context.id if persistent_chat else ""
+        result = ToolResponse(
+            response=await _run_chat(context, message, attachments, ctx),
+            chat_id=context.id if persistent_chat else "",
         )
     except Exception as e:
-        return ToolError(error=str(e), chat_id=context.id if persistent_chat else "")
-
-
-def _discard_new_context(context: AgentContext) -> None:
-    """Drop a freshly created chat context that will never run a chat."""
-    context.reset()
-    AgentContext.remove(context.id)
-    remove_chat(context.id)
+        result = ToolError(error=str(e), chat_id=context.id if persistent_chat else "")
+    if not persistent_chat:
+        context.reset()
+        AgentContext.remove(context.id)
+        remove_chat(context.id)
+    return result
 
 
 FINISH_CHAT_DESCRIPTION = """
