@@ -8,7 +8,7 @@
 ## Ownership
 
 - `agent.yaml` owns the profile title, description, and delegation context.
-- Prompt behavior is inherited from the default profile unless a local prompt override is added.
+- Local role, specifics and response prompts own direct action, routine decisions and result-first answers. Respect exact formats before rich WebUI formatting.
 
 ## Local Contracts
 

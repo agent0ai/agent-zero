@@ -99,6 +99,16 @@ If running Agent Zero in Docker:
 - **Different Hosts:** Use the public IP or domain name of the target instance
 - **Port Mapping:** Ensure the Agent Zero port is exposed in your Docker configuration
 
+## Behind a Reverse Proxy
+
+Agent Zero's agent card advertises the address it was fetched from, so each instance announces its own public URL with no setting. If your proxy handles HTTPS, tell Agent Zero to trust the proxy's forwarded headers by adding one environment variable to the container:
+
+```bash
+-e FORWARDED_ALLOW_IPS=PROXY_IP
+```
+
+Without it the card advertises `http://` instead of `https://`. Use `*` only when the container can be reached through the proxy alone.
+
 ## Security Considerations
 
 - **Token Protection:** Keep your API tokens secure - they provide full access to your Agent Zero instance
@@ -141,6 +151,12 @@ curl -X POST http://localhost:8080/a2a/t-YOUR_TOKEN \
 - Token may have changed due to credential updates
 - Generate a new connection URL from Settings > MCP/A2A
 - Update the connecting agent's configuration
+
+### Agent Card Not Found or Unreadable Replies
+
+Agent Zero speaks A2A 1.0 and publishes its agent card at `/.well-known/agent-card.json`. Instances on an older image use the earlier protocol version and can't exchange messages with it, in either direction. Update both instances to connect them.
+
+Other A2A 1.0 clients, such as the official `a2a-sdk`, can connect directly. They can stream replies with `message/stream`, or send with `message/send` and poll the task.
 
 ### Project Not Found
 

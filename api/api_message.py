@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from agent import AgentContext, UserMessage, AgentContextType
 from helpers.api import ApiHandler, Request, Response
-from helpers import files, projects
+from helpers import files, persist_chat, projects
 from helpers.print_style import PrintStyle
 from helpers.projects import activate_project
 from helpers.security import safe_filename
@@ -86,7 +86,7 @@ class ApiMessage(ApiHandler):
             if not context:
                 return Response('{"error": "Context not found"}', status=404, mimetype="application/json")
 
-            # Validation: if agent profile is provided, it must match the exising
+            # Validation: if agent profile is provided, it must match the existing
             if agent_profile and context.agent0.config.profile != agent_profile:
                 return Response('{"error": "Cannot override agent profile on existing context"}', status=400, mimetype="application/json")
             
@@ -108,18 +108,14 @@ class ApiMessage(ApiHandler):
                     # Handle project or context errors more gracefully
                     error_msg = str(e)
                     PrintStyle.error(f"Failed to activate project '{project_name}' for context '{context_id}': {error_msg}")
+                    # Without lifetime_hours the cleanup job would never remove it.
+                    AgentContext.remove(context_id)
+                    persist_chat.remove_chat(context_id)
                     return Response(
                         f'{{"error": "Failed to activate project \\"{project_name}\\""}}',
                         status=500,
                         mimetype="application/json",
                     )
-
-            # Activate project if provided
-            if project_name:
-                try:
-                    projects.activate_project(context_id, project_name)
-                except Exception as e:
-                    return Response(f'{{"error": "Failed to activate project: {str(e)}"}}', status=400, mimetype="application/json")
 
         # Persist API chat lifetime in context data so cleanup survives restarts.
         context.set_data("lifetime_hours", lifetime_hours)

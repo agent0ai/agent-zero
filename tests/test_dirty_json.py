@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -185,3 +186,82 @@ def test_tool_envelope_with_escaped_emoji_parses_like_json_loads(parse) -> None:
 
     assert parsed == json.loads(envelope)
     parsed["tool_args"]["code"].encode("utf-8")  # must not raise
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ("[foo, bar, baz]", ["foo", "bar", "baz"]),
+        ('[foo, "bar"]', ["foo", "bar"]),
+        ('["foo", bar]', ["foo", "bar"]),
+        ("[foo]", ["foo"]),
+    ],
+)
+def test_unquoted_array_elements_are_all_kept(payload, expected) -> None:
+    # A bareword element must not consume its own trailing delimiter, which
+    # previously truncated the array after the first unquoted value.
+    assert DirtyJson.parse_string(payload) == expected
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ('{"version": 1.2.3}', {"version": "1.2.3"}),
+        (
+            '{"tool_name":"x","tool_args":{"date": 2024-01-01, "n": 2}}',
+            {"tool_name": "x", "tool_args": {"date": "2024-01-01", "n": 2}},
+        ),
+        ('{"phone": +1-555-0100}', {"phone": "+1-555-0100"}),
+        ('{"sign": -, "ok": true}', {"sign": "-", "ok": True}),
+        ("[1.2.3, 4]", ["1.2.3", 4]),
+        (
+            '{"date": 2024-01-01 /* note */, "n": 2}',
+            {"date": "2024-01-01", "n": 2},
+        ),
+        ('{"v": 1.2.3 // note\n}', {"v": "1.2.3"}),
+    ],
+)
+def test_number_like_bare_value_is_kept_as_text(payload, expected) -> None:
+    parser = DirtyJson()
+
+    assert parser.parse(payload) == expected
+    assert parser.completed is True
+
+
+def test_numbers_still_parse_as_numbers() -> None:
+    parsed = DirtyJson.parse_string('{"i": -12, "f": 1.5e3, "p": +7}')
+
+    assert parsed == {"i": -12, "f": 1500.0, "p": 7}
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            '{"thoughts":"First thought.","Second thought."]',
+            {"thoughts": "First thought.", "Second thought.": ""},
+        ),
+        (
+            '{"thoughts":"one","two"],"tool_name":"response","tool_args":{"text":"hi"}}',
+            {
+                "thoughts": "one",
+                "two": "",
+                "tool_name": "response",
+                "tool_args": {"text": "hi"},
+            },
+        ),
+        ('{"a": [1, 2]]}', {"a": [1, 2]}),
+        ('{"a": 1 ] ], "b": 2}', {"a": 1, "b": 2}),
+        ("{]", {"": ""}),
+    ],
+)
+def test_stray_closing_bracket_in_object_is_skipped(payload, expected) -> None:
+    parsed = []
+    worker = threading.Thread(
+        target=lambda: parsed.append(DirtyJson.parse_string(payload)), daemon=True
+    )
+    worker.start()
+    worker.join(timeout=2)
+
+    assert not worker.is_alive(), "DirtyJson stopped advancing"
+    assert parsed == [expected]

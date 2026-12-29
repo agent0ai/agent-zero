@@ -5,10 +5,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager, suppress
 
-from aiogram import Bot
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
-from aiogram.types import Message as TgMessage, CallbackQuery
+from plugins._telegram_integration.helpers.sandbox import Bot, TelegramEvent as TgMessage, TelegramEvent as CallbackQuery
 
 from agent import AgentContext, UserMessage
 from helpers import files, projects, subagents
@@ -17,6 +14,7 @@ from helpers.notification import NotificationManager, NotificationType, Notifica
 from helpers.persist_chat import save_tmp_chat
 from helpers.print_style import PrintStyle
 from helpers.errors import format_error
+from helpers.security import safe_filename
 from initialize import initialize_agent
 
 from plugins._telegram_integration.helpers import telegram_client as tc
@@ -75,7 +73,9 @@ def cleanup_old_attachments(bots_cfg: dict):
         max_age_hours = bot_cfg.get("attachment_max_age_hours", 0)
         if not max_age_hours or max_age_hours <= 0:
             continue
-        prefix = f"tg_{bot_name}_"
+        prefix = safe_filename(f"tg_{bot_name}_")
+        if not prefix:
+            continue
         cutoff = time.time() - max_age_hours * 3600
         for name in os.listdir(upload_dir):
             if not name.startswith(prefix):
@@ -125,7 +125,7 @@ def _get_project(bot_cfg: dict, user_id: int) -> str:
         project = bot_cfg.get("default_project", "")
     return project
 
-# Message handlers (registered with aiogram by bot_manager)
+# Message handlers for events forwarded by the Telegram worker
 
 async def handle_start(message: TgMessage, bot_name: str, bot_cfg: dict):
     """Handle /start command."""
@@ -178,7 +178,6 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
         )
         return
     context.data[CTX_TG_CHAT_TYPE] = str(message.chat.type or "")
-    context.data[CTX_TG_REPLY_TO] = message.message_id
 
     text = _normalize_bot_command(text, instance)
     if text is None:
@@ -205,7 +204,12 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
     )
 
     if context.is_running():
-        item = mq.add(context, user_msg, attachments)
+        # The answer in flight keeps quoting its own message. This one is quoted
+        # once the queue sends it.
+        item = mq.add(
+            context, user_msg, attachments,
+            context_updates={CTX_TG_REPLY_TO: message.message_id},
+        )
         save_tmp_chat(context)
         await _send_with_temp_bot(
             instance.bot.token,
@@ -215,6 +219,8 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
             reply_to_message_id=message.message_id,
         )
         return
+
+    context.data[CTX_TG_REPLY_TO] = message.message_id
 
     # Start persistent typing indicator (thread-based, works across event loops)
     typing_stop = _start_typing(instance.bot.token, message.chat.id)
@@ -268,7 +274,6 @@ async def handle_callback_query(query: CallbackQuery, bot_name: str, bot_cfg: di
     )
     if not context:
         return
-    context.data[CTX_TG_REPLY_TO] = query.message.message_id
 
     instance = get_bot(bot_name)
     handled = False
@@ -323,12 +328,16 @@ async def handle_callback_query(query: CallbackQuery, bot_name: str, bot_cfg: di
 
     msg_id = str(uuid.uuid4())
     if context.is_running():
-        mq.add(context, user_msg, [])
+        mq.add(
+            context, user_msg, [],
+            context_updates={CTX_TG_REPLY_TO: query.message.message_id},
+        )
         save_tmp_chat(context)
         if instance:
             await slash_commands.reply(instance.bot.token, query.message.chat.id,
                 query.message.message_id, "Message queued. Use /send to flush it or /steer to intervene.")
         return
+    context.data[CTX_TG_REPLY_TO] = query.message.message_id
     mq.log_user_message(context, user_msg, [], message_id=msg_id, source=" (telegram)")
     context.communicate(UserMessage(message=user_msg, id=msg_id))
     save_tmp_chat(context)
@@ -493,8 +502,9 @@ async def _download_attachments(bot, message: TgMessage, bot_name: str = "") -> 
     download_dir_ref = files.get_abs_path_dockerized(DOWNLOAD_FOLDER)
 
     async def _dl(file_id: str, filename: str) -> str | None:
-        filename = os.path.basename(filename.replace("\\", "/").replace("\0", "")) or "file"
-        safe_name = f"{tg_prefix}{uuid.uuid4().hex[:8]}_{filename}"
+        safe_name = safe_filename(f"{tg_prefix}{uuid.uuid4().hex[:8]}_{filename}")
+        if not safe_name:
+            return None
         dest = os.path.join(download_dir, safe_name)
         result = await tc.download_file(bot, file_id, dest)
         if result:
@@ -551,7 +561,7 @@ async def send_telegram_reply(
     reply_to = context.data.get(CTX_TG_REPLY_TO)
 
     try:
-        async with _temp_bot(instance.bot.token, default=DefaultBotProperties(parse_mode=ParseMode.HTML)) as reply_bot:
+        async with _temp_bot(instance.bot.token, parse_mode="HTML") as reply_bot:
             if attachments:
                 for path in attachments:
                     local_path = files.fix_dev_path(path)
@@ -567,15 +577,21 @@ async def send_telegram_reply(
                         await tc.send_file(reply_bot, chat_id, local_path, reply_to_message_id=reply_to)
 
             if response_text:
-                html_text = tc.md_to_telegram_html(response_text)
                 from plugins._telegram_integration.helpers import draft_stream
 
-                if await draft_stream.finalize_response(context, response_text, keyboard):
-                    pass
-                elif keyboard:
-                    await tc.send_text_with_keyboard(reply_bot, chat_id, html_text, keyboard, reply_to_message_id=reply_to)
-                else:
-                    await tc.send_text(reply_bot, chat_id, html_text, reply_to_message_id=reply_to)
+                parts = tc.split_markdown(response_text)
+                for index, part in enumerate(parts):
+                    buttons = keyboard if index == len(parts) - 1 else None
+                    # A streamed preview becomes the first message
+                    if index == 0 and await draft_stream.finalize_response(context, part, buttons):
+                        continue
+                    html_text = tc.md_to_telegram_html(part)
+                    if buttons:
+                        sent = await tc.send_text_with_keyboard(reply_bot, chat_id, html_text, buttons, reply_to_message_id=reply_to)
+                    else:
+                        sent = await tc.send_text(reply_bot, chat_id, html_text, reply_to_message_id=reply_to)
+                    if not sent:
+                        break  # Later parts would leave a gap in the answer
 
         return None
 

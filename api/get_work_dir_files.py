@@ -1,6 +1,8 @@
+import asyncio
+
 from helpers.api import ApiHandler, Request, Response
 from helpers.file_browser import FileBrowser
-from helpers import runtime, files
+from helpers import files, settings
 
 class GetWorkDirFiles(ApiHandler):
 
@@ -13,15 +15,10 @@ class GetWorkDirFiles(ApiHandler):
             return {"limits": FileBrowser.limits()}
         current_path = request.args.get("path", "") or "$WORK_DIR"
         if current_path == "$WORK_DIR":
-            # if runtime.is_development():
-            #     current_path = "work_dir"
-            # else:
-            #     current_path = "root"
-            current_path = "/a0"
+            workdir = settings.get_settings()["workdir_path"]
+            current_path = files.fix_dev_path(workdir) if workdir else files.get_abs_path("usr", "workdir")
 
-        # browser = FileBrowser()
-        # result = browser.get_files(current_path)
-        result = await runtime.call_development_function(get_files, current_path)
+        result = await get_files(current_path)
 
         return {"data": result, "limits": FileBrowser.limits()}
 
@@ -29,7 +26,6 @@ class GetWorkDirFiles(ApiHandler):
 async def get_files(path):
     from helpers import file_connections
     if file_connections.is_remote(path):
-        import asyncio
         return await asyncio.to_thread(file_connections.listing, path)
     browser = FileBrowser()
-    return browser.get_files(path)
+    return await asyncio.to_thread(browser.get_files, files.fix_dev_path(str(browser.base_dir / path)))

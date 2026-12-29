@@ -47,8 +47,13 @@ def add(
     text: str,
     attachments: list[str] | None = None,
     item_id: str | None = None,
+    context_updates: dict | None = None,
 ) -> dict:
-    """Add message to queue. Attachments should be filenames, will be converted to full paths."""
+    """Add message to queue. Attachments should be filenames, will be converted to full paths.
+
+    context_updates is context data to set when this message is sent, for state
+    that belongs to the message and not to the run in flight.
+    """
     queue = get_queue(context)
     
     # Convert filenames to full paths
@@ -65,6 +70,8 @@ def add(
         "text": text,
         "attachments": full_paths,
     }
+    if context_updates:
+        item["context_updates"] = dict(context_updates)
     queue.append(item)
     context.set_data(QUEUE_KEY, queue)
     _sync_output(context)
@@ -147,6 +154,17 @@ def log_user_message(
     )
 
 
+def _apply_context_updates(context: "AgentContext", items: list[dict]) -> None:
+    """Restore context stored with a queued item. The oldest update wins."""
+    for item in items:
+        updates = item.get("context_updates") or {}
+        if not updates:
+            continue
+        for key, value in updates.items():
+            context.set_data(key, value)
+        return
+
+
 def send_message(context: "AgentContext", item: dict, source: str = " (from queue)"):
     """Send a single queued message (log + communicate)."""
     from agent import UserMessage  # Import here to avoid circular import
@@ -154,6 +172,7 @@ def send_message(context: "AgentContext", item: dict, source: str = " (from queu
     message = item.get("text", "")
     attachments = item.get("attachments", [])
     msg_id = str(uuid.uuid4())
+    _apply_context_updates(context, [item])
     log_user_message(context, message, attachments, message_id=msg_id, source=source)
     context.communicate(UserMessage(message, attachments, id=msg_id))
 
@@ -185,6 +204,7 @@ def send_all_aggregated(context: "AgentContext") -> int:
     attachments = [a for i in items for a in i.get("attachments", [])]
     
     msg_id = str(uuid.uuid4())
+    _apply_context_updates(context, items)
     log_user_message(context, text, attachments, message_id=msg_id, source=" (queued batch)")
     context.communicate(UserMessage(text, attachments, id=msg_id))
     return len(items)

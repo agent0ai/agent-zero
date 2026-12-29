@@ -19,6 +19,7 @@
 - Rules persist at `behavior.md` inside the memory subdirectory resolved by `plugins._memory.helpers.memory`; the cross-plugin import is intentional and matches the bundled cross-plugin helper precedent.
 - `normalize_ruleset` strips code fences and `!!!` markers, splits glued headings, dedupes structural lines case-insensitively, and collapses blank runs.
 - The system-prompt extension inserts at index 0; extension ordering by filename keeps this plugin's `_20_` file stable.
+- Behavior adjustment cards keep the requested change and status visible. The full ruleset stays in View details.
 
 ## Work Guidance
 

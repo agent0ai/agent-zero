@@ -54,6 +54,7 @@ async def test_parallel_execute_applies_hook_mutations_to_tool_args(
         )
 
     monkeypatch.setattr(parallel_tools, "call_extensions_async", unmask_secret)
+    monkeypatch.setattr(parallel_tools.skill_tools, "registered", lambda _agent: {})
     worker_args = {"code": "curl -H 'Authorization: Bearer §§secret(TOKEN)'"}
 
     result = await parallel_tools.execute_tool_call(

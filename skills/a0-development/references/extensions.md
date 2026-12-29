@@ -53,9 +53,10 @@ The checked-in `_example` profile contains an older-looking `agents/_example/ext
 
 ## Implicit `@extensible` Hooks
 
-Functions decorated with `@extensible` emit two implicit hook points:
+Functions decorated with `@extensible` support these hook points.
 
 ```text
+_functions/<module>/<qualname>/wrap
 _functions/<module>/<qualname>/start
 _functions/<module>/<qualname>/end
 ```
@@ -69,11 +70,14 @@ helpers.something.Outer.Inner.__init__
 becomes:
 
 ```text
+_functions/helpers/something/Outer/Inner/__init__/wrap
 _functions/helpers/something/Outer/Inner/__init__/start
 _functions/helpers/something/Outer/Inner/__init__/end
 ```
 
-Extensions receive a mutable `data` dict with `args`, `kwargs`, `result`, and `exception`. They may mutate inputs, short-circuit by setting `result`, or force/clear an exception.
+Start and end extensions receive a mutable `data` dict with `args`, `kwargs`, `result`, and `exception`. They may mutate inputs, short-circuit by setting `result`, or handle ordinary exceptions. Async end hooks see cancellation before it propagates.
+
+Optional `wrap` hooks receive `call` and `proceed`. Return `proceed()` or `await proceed()` for async targets. See the [wrapper example](../../../plugins/README.md) and [dispatch contract](../../../helpers/extension.py.dox.md).
 
 Do not use retired flattened `_functions` folder names.
 

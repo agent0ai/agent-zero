@@ -8,6 +8,43 @@ def sanitize_string(s: str, encoding: str = "utf-8") -> str:
         s = str(s)
     return s.encode(encoding, 'replace').decode(encoding, 'replace')
 
+def bounded_terminal_output(text: str) -> str:
+    return truncate_text_by_ratio(text, 1_000_000, "\n[... output shortened ...]\n")
+
+
+def clean_string(input_string: str) -> str:
+    """Clean interactive terminal output for display."""
+    # Remove ANSI escape codes
+    ansi_escape = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+    cleaned = ansi_escape.sub("", input_string)
+
+    # remove null bytes
+    cleaned = cleaned.replace("\x00", "")
+
+    # remove ipython \r\r\n> sequences from the start
+    cleaned = re.sub(r'^[ \r]*(?:\r*\n>[ \r]*)*', '', cleaned)
+    # also remove any amount of '> ' sequences from the start
+    cleaned = re.sub(r'^(>\s*)+', '', cleaned)
+
+    # Replace '\r\n' with '\n'
+    cleaned = cleaned.replace("\r\n", "\n")
+
+    # remove leading \r and spaces
+    cleaned = cleaned.lstrip("\r ")
+
+    # Split the string by newline characters to process each segment separately
+    lines = cleaned.split("\n")
+
+    for i in range(len(lines)):
+        # Handle carriage returns '\r' by splitting and taking the last part
+        parts = [part for part in lines[i].split("\r") if part.strip()]
+        if parts:
+            lines[i] = parts[
+                -1
+            ].rstrip()  # Overwrite with the last part after the last '\r'
+
+    return "\n".join(lines)
+
 def calculate_valid_match_lengths(first: bytes | str, second: bytes | str, 
                                   deviation_threshold: int = 5, 
                                   deviation_reset: int = 5, 
@@ -158,7 +195,7 @@ def truncate_text_by_ratio(text: str, threshold: int, replacement: str = "...", 
         return text[:start_len] + replacement + text[-end_len:]
 
 
-def replace_file_includes(text: str, placeholder_pattern: str = r"§§include\(([^)]+)\)") -> str:
+def replace_file_includes(text: str, placeholder_pattern: str = r"§§include\(([^)]+)\)", allow=None) -> str:
     # Imported here because helpers.files imports sanitize_string from this module
     from helpers import files
 
@@ -171,6 +208,8 @@ def replace_file_includes(text: str, placeholder_pattern: str = r"§§include\((
         try:
             # read file content
             path = files.fix_dev_path(path)
+            if allow and not allow(path):
+                return match.group(0)
             return files.read_file(path)
         except Exception:
             # if file not readable keep original placeholder

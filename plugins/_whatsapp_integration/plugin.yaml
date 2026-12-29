@@ -1,7 +1,7 @@
 name: _whatsapp_integration
 title: WhatsApp Integration
 description: Communicate with Agent Zero via WhatsApp. Uses Baileys bridge for message sending and receiving.
-version: 1.0.0
+version: 1.0.1
 settings_sections:
   - external
 per_project_config: true

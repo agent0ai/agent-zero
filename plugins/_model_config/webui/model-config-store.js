@@ -382,9 +382,11 @@ export const store = createStore("modelConfig", {
         return candidate;
       },
       addPreset() {
+        const source = this.selectedPreset
+          || this.presets.find(p => p.name === DEFAULT_PRESET_NAME)
+          || this.presets[0];
         const base = clonePlain(
-          this.presets.find(p => p.name === DEFAULT_PRESET_NAME)
-          || this.presets[0]
+          source
           || {
             chat: { provider: '', name: '', api_base: '', kwargs: {}, _kwargs_text: '' },
             vision: { provider: '', name: '', api_base: '', vision: true, max_embeds: 10, timeout: 300, max_tokens: 2000, override_main: false, kwargs: {}, _kwargs_text: '' },
@@ -396,7 +398,7 @@ export const store = createStore("modelConfig", {
           ...base,
           _key: nextPresetKey++,
           _originalName: '',
-          name: this.uniquePresetName(),
+          name: this.uniquePresetName(source?.name ? `${source.name} Copy` : undefined),
         };
         this.presets = [...this.presets, preset];
         this.selectedKey = preset._key;
@@ -731,6 +733,7 @@ export const store = createStore("modelConfig", {
         context.settings.model_preset = store.remapPresetName(this.selectedPresetName);
       },
       apiKeys() { return store.openApiKeysFromSummary(); },
+      accounts() { return store.openAccountsFromSummary(); },
     };
   },
 
@@ -797,6 +800,7 @@ export const store = createStore("modelConfig", {
         this.selectedPresetName = store.remapPresetName(this.selectedPresetName);
       },
       apiKeys() { return store.openApiKeysFromSummary(); },
+      accounts() { return store.openAccountsFromSummary(); },
       scopedSettings() { return store.openScopedPresetSettings(); },
     };
   },
@@ -895,6 +899,19 @@ export const store = createStore("modelConfig", {
     } catch (e) {
       console.error('Failed to resolve the active model preset:', e);
       this.presetEditorInitialName = DEFAULT_PRESET_NAME;
+    }
+  },
+
+  async openAccountsFromSummary() {
+    try {
+      await pluginSettingsStore.openConfig('_oauth');
+    } catch (e) {
+      console.error('Failed to open AI accounts:', e);
+      window.toastFetchError?.('Failed to open AI accounts', e);
+    } finally {
+      await this.refreshApiKeyStatus().catch((e) => {
+        console.error('Failed to refresh API key status:', e);
+      });
     }
   },
 

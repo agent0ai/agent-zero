@@ -31,6 +31,22 @@ class AgentEditor(ApiHandler):
                     "ok": True,
                     "prompts": editor.prompt_catalog(editor.EditorAgent(profile_id, context)),
                 }
+            if action == "global_editor":
+                return {
+                    "ok": True,
+                    "state": editor.build_global_editor_state(
+                        _validate_project_scope(input.get("project_name"))
+                    ),
+                }
+            if action in {"plan_global", "save_global"}:
+                plan = editor.build_global_change_plan(input.get("patch"))
+                if action == "plan_global":
+                    return {"ok": True, **plan.response()}
+                return {
+                    "ok": True,
+                    **editor.apply_change_plan(plan),
+                    "state": editor.build_global_editor_state(plan.project_name),
+                }
             if action == "quick_create":
                 profile_id, receipt = editor.save_easy_profile(
                     input.get("title"),

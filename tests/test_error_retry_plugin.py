@@ -106,6 +106,24 @@ def test_error_retry_uses_configured_retry_limit(monkeypatch):
     assert agent.interventions == 1
     assert len(agent.context.log.entries) == 1
     assert len(agent.warnings) == 1
+    assert "boom" in agent.warnings[0]["message"]
+
+
+def test_stream_retry_keeps_diagnostics_out_of_model_history(monkeypatch):
+    _set_retry_config(monkeypatch, 1)
+    agent = FakeAgent()
+    error = retry_module.litellm.exceptions.MidStreamFallbackError(
+        message="stream diagnostic", model="test", llm_provider="openai",
+    )
+    data = {"exception": error}
+
+    asyncio.run(retry_module.RetryCriticalException(agent=agent).execute(data))
+
+    assert data["exception"] is None
+    assert "stream diagnostic" in agent.context.log.entries[0]["content"]
+    message = agent.warnings[0]["message"]
+    assert "stream diagnostic" not in message
+    assert "Check for side effects" in message
 
 
 def test_zero_configured_retries_disables_retry(monkeypatch):

@@ -1,12 +1,29 @@
 import { createStore } from "/js/AlpineStore.js";
 import { fetchApi } from "/js/api.js";
+import { fetchWorkDirFileLimits } from "/js/workdir-file-limits.js";
+import { toastFrontendError } from "/components/notifications/notification-store.js";
 import { store as imageViewerStore } from "../../modals/image-viewer/image-viewer-store.js";
+
+const previewUrls = new Set();
+const attachmentsByContext = new Map();
+
+// a batch must never land in a list the composer has already dropped; read through the owner so reactive lists match
+function isDraftList(list, owner) {
+  return list === owner.attachments || list === owner._carried || [...attachmentsByContext.values()].includes(list);
+}
+
+function releasePreview(attachment) {
+  if (previewUrls.delete(attachment.url)) URL.revokeObjectURL(attachment.url);
+}
 
 const model = {
   // State properties
   attachments: [],
+  pendingFiles: null,
   hasAttachments: false,
   dragDropOverlayVisible: false,
+  _draftCtxid: null,
+  _carried: null,
 
   async init() {
     await this.initialize();
@@ -21,29 +38,105 @@ const model = {
   },
 
   // Basic attachment management methods
-  addAttachment(attachment) {
+  addAttachment(attachment, target = this.attachments) {
     // Validate for duplicates
-    if (this.validateDuplicates(attachment)) {
-      this.attachments.push(attachment);
+    if (this.validateDuplicates(attachment, target)) {
+      if (attachment.type === "image" && !attachment.url) {
+        attachment.url = URL.createObjectURL(attachment.file);
+        previewUrls.add(attachment.url);
+      }
+      target.push(attachment);
       this.updateAttachmentState();
     }
   },
 
   removeAttachment(index) {
     if (index >= 0 && index < this.attachments.length) {
-      this.attachments.splice(index, 1);
+      const [removed] = this.attachments.splice(index, 1);
+      releasePreview(removed);
       this.updateAttachmentState();
     }
   },
 
-  clearAttachments() {
+  cancelPendingFiles() {
+    this.pendingFiles?.finish(false);
+    this.pendingFiles = null;
+  },
+
+  setDraftContext(ctxid) {
+    const nextCtxid = String(ctxid || "");
+    if (nextCtxid === this._draftCtxid) return;
+    // the first mount keeps whatever is already attached
+    if (this._draftCtxid === null) {
+      this._draftCtxid = nextCtxid;
+      return;
+    }
+    // a Welcome send holds its files aside for the chat it creates, pending batch included
+    const held = !this._draftCtxid && this._carried;
+    if (!held) {
+      // Welcome has no chat to store files under, so leaving it releases them and their pending batch
+      if (!this._draftCtxid) this.attachments.forEach(releasePreview);
+      else if (this.attachments.length) attachmentsByContext.set(this._draftCtxid, this.attachments);
+      else attachmentsByContext.delete(this._draftCtxid);
+      this.cancelPendingFiles();
+    }
+    this._draftCtxid = nextCtxid;
+    const stored = attachmentsByContext.get(nextCtxid);
+    attachmentsByContext.delete(nextCtxid);
+    this.attachments = stored || [];
+    this.updateAttachmentState();
+  },
+
+  // a Welcome send holds its files aside until the chat it creates exists
+  carryDraftAttachments() {
+    this._carried = this.attachments;
+  },
+
+  // a Welcome send hands its held files to the chat it created, keeping files added there meanwhile
+  adoptCarriedAttachments(ctxid) {
+    const carried = this._carried;
+    const target = String(ctxid || "");
+    if (!carried || !target) return;
+    this._carried = null;
+    const current = target === this._draftCtxid ? this.attachments : attachmentsByContext.get(target) || [];
+    // keep the held list itself while nothing else was added, so a batch still in flight lands in the chat
+    const merged = current.length ? carried.concat(current.filter((attachment) => this.validateDuplicates(attachment, carried))) : carried;
+    if (target === this._draftCtxid) this.attachments = merged;
+    else attachmentsByContext.set(target, merged);
+    this.updateAttachmentState();
+  },
+
+  // held files no send claimed are released, without touching another chat's pending batch
+  stopCarryingDraftAttachments() {
+    const carried = this._carried;
+    this._carried = null;
+    if (!carried || isDraftList(carried, this)) return;
+    carried.forEach(releasePreview);
+  },
+
+  // a deleted chat must not keep its unsent files and preview URLs alive
+  forgetDraftContext(ctxid) {
+    const target = String(ctxid || "");
+    if (!target) return;
+    const stored = target === this._draftCtxid ? this.attachments : attachmentsByContext.get(target) || [];
+    stored.forEach(releasePreview);
+    attachmentsByContext.delete(target);
+    if (target !== this._draftCtxid) return;
+    this.cancelPendingFiles();
     this.attachments = [];
     this.updateAttachmentState();
   },
 
-  validateDuplicates(newAttachment) {
+  clearAttachments() {
+    this.cancelPendingFiles();
+    this.attachments.forEach(releasePreview);
+    this.attachments = [];
+    this.updateAttachmentState();
+  },
+
+  validateDuplicates(newAttachment, target = this.attachments) {
     // Check if attachment already exists based on name and size
-    const isDuplicate = this.attachments.some(
+    const isDuplicate = target.some(
       (existing) =>
         existing.name === newAttachment.name &&
         existing.file &&
@@ -68,6 +161,17 @@ const model = {
 
   isExternalFileDrag(event) {
     return Array.from(event?.dataTransfer?.types || []).includes("Files");
+  },
+
+  isInternalDropTarget(event) {
+    return !!event?.target?.closest?.("[data-internal-dropzone]");
+  },
+
+  isModalOpen() {
+    if (document.querySelector(".modal.show")) return true;
+    return Array.from(document.querySelectorAll(".modal-overlay")).some(
+      (overlay) => getComputedStyle(overlay).display !== "none"
+    );
   },
 
   // Setup drag and drop event handlers
@@ -95,12 +199,12 @@ const model = {
         if (!this.isExternalFileDrag(e)) return;
         console.log("Drag enter detected");
         dragCounter++;
-        if (dragCounter === 1) {
+        if (dragCounter === 1 && !this.isModalOpen() && !this.isInternalDropTarget(e)) {
           console.log("Showing drag drop overlay");
           this.showDragDropOverlay();
         }
       },
-      false
+      true
     );
 
     // Handle drag leave
@@ -113,7 +217,18 @@ const model = {
           this.hideDragDropOverlay();
         }
       },
-      false
+      true
+    );
+
+    // capture phase so internal stopPropagation cannot starve the overlay state
+    document.addEventListener(
+      "dragover",
+      (e) => {
+        if (!this.isExternalFileDrag(e)) return;
+        if (this.isModalOpen() || this.isInternalDropTarget(e)) this.hideDragDropOverlay();
+        else this.showDragDropOverlay();
+      },
+      true
     );
 
     // Handle drop
@@ -121,19 +236,14 @@ const model = {
       "drop",
       async (e) => {
         if (!this.isExternalFileDrag(e)) return;
-        const dataTransfer = e.dataTransfer;
-        console.log("Drop detected with files:", dataTransfer?.files?.length || 0);
         dragCounter = 0;
         this.hideDragDropOverlay();
+        if (this.isModalOpen()) return;
+        if (this.isInternalDropTarget(e)) return;
+        const dataTransfer = e.dataTransfer;
+        console.log("Drop detected with files:", dataTransfer?.files?.length || 0);
 
-        let files = [];
-        try {
-          files = await this.getDroppedFiles(dataTransfer);
-        } catch (error) {
-          console.error("Failed to read dropped files:", error);
-          files = Array.from(dataTransfer?.files || []);
-        }
-        this.handleFiles(files);
+        await this.handleFiles(this.getDroppedFiles(dataTransfer));
       },
       false
     );
@@ -187,37 +297,9 @@ const model = {
   },
 
   // Handle clipboard image pasting
-  async handleClipboardImage(blob) {
-    try {
-      // Generate unique filename
-      const guid = this.generateGUID();
-      const filename = `clipboard-${guid}.png`;
-
-      // Create file object from blob
-      const file = new File([blob], filename, { type: "image/png" });
-
-      // Create attachment object
-      const attachment = {
-        file: file,
-        type: "image",
-        name: filename,
-        extension: "png",
-        displayInfo: this.getAttachmentDisplayInfo(file),
-      };
-
-      // Read as data URL for preview
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        attachment.url = e.target.result;
-        this.addAttachment(attachment);
-      };
-      reader.readAsDataURL(file);
-
-      // Show success feedback
-      console.log("Clipboard image pasted successfully:", filename);
-    } catch (error) {
-      console.error("Failed to handle clipboard image:", error);
-    }
+  handleClipboardImage(blob) {
+    const name = `clipboard-${this.generateGUID()}.png`;
+    return this.handleFiles([new File([blob], name, { type: "image/png" })]);
   },
 
   // Update handleFileUpload to use the attachments store
@@ -228,24 +310,17 @@ const model = {
   },
 
   async getDroppedFiles(dataTransfer) {
-    const items = Array.from(dataTransfer?.items || []);
-    const entries = items
-      .map((item) =>
-        typeof item.webkitGetAsEntry === "function"
-          ? item.webkitGetAsEntry()
-          : null
-      )
-      .filter(Boolean);
-
-    if (!entries.length) {
-      return Array.from(dataTransfer?.files || []);
+    const files = Array.from(dataTransfer?.files || []);
+    try {
+      const entries = Array.from(dataTransfer?.items || [], item => item.webkitGetAsEntry?.()).filter(Boolean);
+      if (!entries.length) return files;
+      const nested = await Promise.all(entries.map(entry => this.readEntryFiles(entry)));
+      const dropped = nested.flat();
+      if (dropped.length) return dropped;
+    } catch (error) {
+      console.error("Failed to read dropped files:", error);
     }
-
-    const nested = await Promise.all(
-      entries.map((entry) => this.readEntryFiles(entry))
-    );
-    const files = nested.flat();
-    return files.length ? files : Array.from(dataTransfer?.files || []);
+    return files;
   },
 
   async readEntryFiles(entry) {
@@ -291,39 +366,70 @@ const model = {
   },
 
   // File handling logic (moved from index.js)
-  handleFiles(files) {
-    const fileList = Array.from(files || []);
-    console.log("handleFiles called with", fileList.length, "files");
-    fileList.forEach((file) => {
-      if (!file?.name) return;
+  async handleFiles(files) {
+    if (!this.pendingFiles) {
+      let finish;
+      const ready = new Promise(resolve => { finish = resolve; });
+      this.pendingFiles = { count: 0, ready, finish };
+    }
+    const pending = this.pendingFiles;
+    // a late batch lands in the list it started for
+    const target = this.attachments;
+    pending.count++;
+    try {
+      const acceptedFiles = await this.filterOversizedFiles(files);
+      if (this.pendingFiles !== pending || !isDraftList(target, this)) return;
+      for (const file of acceptedFiles) {
+        if (!file?.name) continue;
 
-      console.log("Processing file:", file.name, file.type);
-      const ext = file.name.split(".").pop().toLowerCase();
-      const isImage = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "svg"].includes(
-        ext
-      );
-
-      const attachment = {
-        file: file,
-        type: isImage ? "image" : "file",
-        name: file.name,
-        extension: ext,
-        displayInfo: this.getAttachmentDisplayInfo(file),
-      };
-
-      if (isImage) {
-        // Read image as data URL for preview
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          attachment.url = e.target.result;
-          this.addAttachment(attachment);
-        };
-        reader.readAsDataURL(file);
-      } else {
-        // For non-image files, add directly
-        this.addAttachment(attachment);
+        this.addAttachment({
+          file,
+          type: this.isImageFile(file.name) ? "image" : "file",
+          name: file.name,
+          extension: file.name.split(".").pop().toLowerCase(),
+          displayInfo: this.getAttachmentDisplayInfo(file),
+        }, target);
       }
+    } catch (error) {
+      pending.finish(false);
+      if (this.pendingFiles === pending) toastFrontendError(String(error), "Attachment failed");
+    } finally {
+      pending.count--;
+      if (!pending.count && this.pendingFiles === pending) {
+        this.pendingFiles = null;
+        pending.finish(true);
+      }
+    }
+  },
+
+  async filterOversizedFiles(files) {
+    const pending = this.pendingFiles;
+    if (typeof files?.then === "function") files = await files;
+    files = Array.from(files || []);
+    let limitBytes;
+    try {
+      limitBytes = await this.getAttachmentLimitBytes();
+    } catch (error) {
+      console.error("Attachment size limits are unavailable, skipping the size check:", error);
+      return files;
+    }
+    if (this.pendingFiles !== pending) return [];
+    return files.filter((file) => {
+      if (!file?.name || file.size <= limitBytes) return true;
+      toastFrontendError(
+        `File ${file.name} exceeds the ${limitBytes / (1024 * 1024)} MiB attachment size limit.`,
+        "Attachment rejected"
+      );
+      return false;
     });
+  },
+
+  async getAttachmentLimitBytes() {
+    const limits = await fetchWorkDirFileLimits();
+    if (!limits.max_file_bytes) {
+      throw new Error("Attachment size limits are unavailable.");
+    }
+    return limits.max_file_bytes;
   },
 
   // Get attachments for sending message

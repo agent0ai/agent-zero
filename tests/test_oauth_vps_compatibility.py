@@ -70,7 +70,7 @@ def test_reverse_proxy_authentication_is_independent_of_peer_address(proxy_app, 
 
 
 @pytest.mark.parametrize("callback_path", [
-    "/oauth/codex/callback", "/auth/callback", "/oauth/xai-grok/callback", "/oauth/gemini-api/callback",
+    "/oauth/codex/callback", "/auth/callback", "/oauth/gemini-api/callback",
 ])
 def test_remote_oauth_callbacks_remain_accessible_without_proxy_credentials(monkeypatch, proxy_app, callback_path):
     monkeypatch.setattr(routes, "pop_attempt", lambda state: SimpleNamespace(redirect_uri="https://agent.example.invalid/auth/callback", verifier="synthetic-verifier"))

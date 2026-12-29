@@ -29,7 +29,20 @@ Plugins are automatically discovered based on the presence of a `plugin.yaml` fi
 
 Backend extension layouts:
 - `extensions/python/<point>/` for named lifecycle hooks
-- `extensions/python/_functions/<module>/<qualname>/<start|end>/` for implicit `@extensible` hooks
+- `extensions/python/_functions/<module>/<qualname>/<start|end|wrap>/` for implicit `@extensible` hooks
+
+Existing `start` and `end` extensions keep their mutable `data` dictionary. An optional `wrap` extension surrounds both hooks and the function. The first file in discovery order runs outermost. For an async target, a wrapper can hold a resource throughout the call and release it on cancellation.
+
+```python
+from helpers.extension import Call, Extension
+
+class LimitConcurrency(Extension):
+    async def execute(self, call: Call, proceed):
+        async with self.agent.get_data("my_plugin_semaphore"):
+            return await proceed()
+```
+
+This example assumes the plugin has initialized its semaphore. Use `def execute` and `return proceed()` for a synchronous target. Each invocation of `proceed()` repeats the enclosed hooks and function, so only retry operations that are safe to repeat. See [the function hook contract](../helpers/extension.py.dox.md).
 
 Do not use the retired flattened `extensions/python/<module>_<qualname>_<start|end>/` form.
 
@@ -51,7 +64,7 @@ always_enabled: false
 
 ## Plugin Script (`execute.py`)
 
-Plugins can include an optional `execute.py` at the plugin root for user-triggered operations such as setup, post-install steps, maintenance, repairs, migrations, or resource refreshes. Users trigger it from the Plugin List UI.
+Plugins can include an optional `execute.py` at the plugin root for separate, explicitly requested manual operations such as exporting a diagnostic report. Users trigger it from the Plugin List UI. Setup, dependency installation, required initialization, update migrations and uninstall cleanup belong to lifecycle hooks, never a mandatory Execute or post-install step.
 
 Guidelines:
 - Treat it as a manual plugin script, not as the primary way to use the plugin
@@ -64,11 +77,11 @@ Guidelines:
 Plugins can also include an optional `hooks.py` at the plugin root. The framework loads it on demand and can call exported hook functions by name through `helpers.plugins.call_plugin_hook(...)`.
 
 - `hooks.py` runs inside the **Agent Zero framework runtime and Python environment**.
-- Use it for framework-internal work such as install hooks, cache preparation, registration, or filesystem setup.
-- If it runs `sys.executable -m pip install ...`, packages are installed into the same Python environment that runs Agent Zero.
-- If you need to install into the separate agent runtime or into the system environment, explicitly target that environment from a subprocess by selecting the correct interpreter, virtualenv, or package manager.
+- Hooks own install/update/uninstall through framework APIs and may delegate guest provisioning to automatic worker setup at first use or enablement/startup when readiness is needed.
+- Prefer existing sandboxes for plugin-owned dependencies; keep lightweight tools, hooks, configuration and authenticated API/UI adapters in the framework. Follow [Choosing dependency location](../docs/developer/plugin-sandboxes.md#choosing-dependency-location) for worker interfaces, guest installers and cleanup.
+- `sys.executable -m pip install ...` in a hook installs into Agent Zero's environment. Use main-environment dependencies only for code that must run there, document the concrete need and keep them minimal. Hooks running there do not justify installing guest libraries there.
 
-In Docker, `hooks.py` normally affects `/opt/venv-a0`; the agent execution runtime is `/opt/venv`.
+In Docker, `hooks.py` and local Python execution share the official image's global Python environment; sandbox destinations retain their own environments.
 
 For scheduled maintenance, register a `ScheduledTask` with `plugin_name` set to the plugin's name and provide `run_scheduled_task(task, cancel_event)` in `hooks.py`. The scheduler calls the hook in a framework worker thread, without creating an agent chat or calling a model. Return a string for the task's result and check `cancel_event` during long operations. The plugin must be enabled; missing handlers fail rather than falling back to an agent.
 

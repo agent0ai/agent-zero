@@ -31,6 +31,9 @@ AVATAR_SIZE = 512
 RESERVED_PROFILE_IDS = {"_example"}
 NON_PROMPT_MARKDOWN = {"AGENTS.md"}
 USER_AGENTS_ROOT = Path(files.get_abs_path(subagents.USER_AGENTS_DIR))
+USER_PROMPTS_ROOT = Path(files.get_abs_path("usr", "prompts"))
+USER_PLUGINS_ROOT = Path(files.get_abs_path(files.USER_DIR, files.PLUGINS_DIR))
+FRAMEWORK_PROMPTS_ROOT = Path(files.get_abs_path("prompts"))
 STAGED_AVATAR_ROOT = Path(files.get_abs_path("tmp", "agent-editor"))
 _TOOL_POLICY_KEYS = ("mode", "default", "mcp_default", "allowed", "blocked")
 _MUTATION_LOCK = threading.RLock()
@@ -85,6 +88,8 @@ class ChangePlan:
     project_name: str = ""
     creating: bool = False
     remove_empty_root: bool = False
+    root: Path | None = None
+    extra_roots: tuple[Path, ...] = ()
 
     def write(self, path: Path, content: str | bytes) -> None:
         payload = content.encode("utf-8") if isinstance(content, str) else content
@@ -242,22 +247,7 @@ def build_editor_state(
     )
     from plugins._model_config.helpers import model_config
 
-    presets: list[dict[str, Any]] = []
-    for preset in model_config.get_presets():
-        name = str(preset.get("name") or "").strip()
-        if not name:
-            continue
-        resolved = model_config.resolve_config_settings(
-            {model_config.MODEL_PRESET_CONFIG_KEY: name}
-        )
-        presets.append(
-            {
-                "name": name,
-                "main": _model_identity(resolved.get("chat_model")),
-                "utility": _model_identity(resolved.get("utility_model")),
-                "embedding": _model_identity(resolved.get("embedding_model")),
-            }
-        )
+    presets = _editor_preset_state()
     project_name = _context_project_name(agent.context)
     model_path = _profile_config_path(profile_id, "_model_config", project_name)
     model_scope = _read_mapping(model_path)
@@ -275,6 +265,56 @@ def build_editor_state(
         skill_scope.get("visibility_policy")
     )
     effective_skill_policy = skills.get_visibility_policy(agent)
+    skill_catalog = _editor_skill_catalog(
+        agent, skill_policy, effective_skill_policy
+    )
+    return {
+        "profile": build_profile_state(profile_id, context),
+        "prompts": prompt_files,
+        "prompts_complete": mode == "advanced",
+        "tools": _editor_tool_state(agent, tool_scope),
+        "skills": {
+            "policy": skill_policy,
+            "effective_policy": effective_skill_policy,
+            "has_override": "visibility_policy" in skill_scope,
+            "catalog": skill_catalog,
+        },
+        "model_presets": presets,
+        "model_preset": {
+            "effective": selected,
+            "override": model_scope.get(model_config.MODEL_PRESET_CONFIG_KEY),
+            "has_override": model_config.MODEL_PRESET_CONFIG_KEY in model_scope,
+        },
+    }
+
+
+def _editor_preset_state() -> list[dict[str, Any]]:
+    from plugins._model_config.helpers import model_config
+
+    presets: list[dict[str, Any]] = []
+    for preset in model_config.get_presets():
+        name = str(preset.get("name") or "").strip()
+        if not name:
+            continue
+        resolved = model_config.resolve_config_settings(
+            {model_config.MODEL_PRESET_CONFIG_KEY: name}
+        )
+        presets.append(
+            {
+                "name": name,
+                "main": _model_identity(resolved.get("chat_model")),
+                "utility": _model_identity(resolved.get("utility_model")),
+                "embedding": _model_identity(resolved.get("embedding_model")),
+            }
+        )
+    return presets
+
+
+def _editor_skill_catalog(
+    agent: EditorAgent,
+    skill_policy: dict[str, Any],
+    effective_skill_policy: dict[str, Any],
+) -> list[dict[str, Any]]:
     skill_catalog = [
         {**item, "available": True}
         for item in skills.list_skill_catalog(agent=agent)
@@ -312,20 +352,57 @@ def build_editor_state(
             str(item.get("path") or ""),
         )
     )
+    return skill_catalog
+
+
+def build_global_editor_state(project_name: str = "") -> dict[str, Any]:
+    if project_name:
+        project_name = projects.validate_project_name(project_name)
+    from plugins._model_config.helpers import model_config
+
+    agent = EditorAgent("", _EditorContext(project_name))
+    skill_scope = _read_mapping(
+        _profile_config_path("", skills.ACTIVE_SKILLS_PLUGIN_NAME, project_name)
+    )
+    skill_policy = skills.normalize_visibility_policy(
+        skill_scope.get("visibility_policy")
+    )
+    effective_skill_policy = skills.get_visibility_policy(agent)
+    model_scope = _read_mapping(_profile_config_path("", "_model_config", project_name))
+    # Neutral profile stub so the shared workspace renders without identity.
     return {
-        "profile": build_profile_state(profile_id, context),
-        "prompts": prompt_files,
-        "prompts_complete": mode == "advanced",
-        "tools": _editor_tool_state(agent, tool_scope),
+        "profile": {
+            "id": "",
+            "origin": "",
+            "origin_chain": [],
+            "built_in": False,
+            "scope_has_overrides": False,
+            "deletable": False,
+            "metadata": {
+                key: {"effective": "", "has_override": False, "inherited": ""}
+                for key in METADATA_KEYS
+            },
+            "avatar_url": "",
+        },
+        "prompts": global_prompt_catalog(project_name),
+        "prompts_complete": True,
+        "tools": _editor_tool_state(
+            agent,
+            _read_mapping(_profile_config_path("", tool_policy.PLUGIN_NAME, project_name)),
+        ),
         "skills": {
             "policy": skill_policy,
             "effective_policy": effective_skill_policy,
             "has_override": "visibility_policy" in skill_scope,
-            "catalog": skill_catalog,
+            "catalog": _editor_skill_catalog(
+                agent, skill_policy, effective_skill_policy
+            ),
         },
-        "model_presets": presets,
+        "model_presets": _editor_preset_state(),
         "model_preset": {
-            "effective": selected,
+            "effective": model_config.get_configured_preset_name(
+                project_name=project_name or None,
+            ),
             "override": model_scope.get(model_config.MODEL_PRESET_CONFIG_KEY),
             "has_override": model_config.MODEL_PRESET_CONFIG_KEY in model_scope,
         },
@@ -489,6 +566,25 @@ def _scope_has_overrides(profile_id: str, context: Any | None = None) -> bool:
 
 def prompt_catalog(agent: EditorAgent, *, names: set[str] | None = None) -> list[dict[str, Any]]:
     roots = [Path(path) for path in subagents.get_paths(agent, "prompts")]
+    project_name = _context_project_name(agent.context)
+    scope_root = _profile_root(agent.config.profile, project_name) / "prompts"
+    project_root = Path(projects.get_project_meta(project_name)) if project_name else None
+    sources = {root: _prompt_source(root, scope_root, project_root) for root in roots}
+    return _prompt_catalog_rows(
+        roots,
+        sources,
+        names,
+        force_names={SPECIFICS_FILE},
+    )
+
+
+def _prompt_catalog_rows(
+    roots: list[Path],
+    sources: dict[Path, tuple[str, str]],
+    names: set[str] | None,
+    *,
+    force_names: set[str],
+) -> list[dict[str, Any]]:
     root_files = {
         root: {
             path.name: path
@@ -503,17 +599,8 @@ def prompt_catalog(agent: EditorAgent, *, names: set[str] | None = None) -> list
         for name in paths
         if name.endswith(".md") and name not in NON_PROMPT_MARKDOWN
     }
+    names = (names | force_names) - NON_PROMPT_MARKDOWN
     processors = {name for paths in root_files.values() for name in paths if name.endswith(".py")}
-    names.add(SPECIFICS_FILE)
-    project_name = _context_project_name(agent.context)
-    scope_prompt_dir = _profile_root(agent.config.profile, project_name) / "prompts"
-    project_root = (
-        Path(projects.get_project_meta(project_name)) if project_name else None
-    )
-    sources = {
-        root: _prompt_source(root, scope_prompt_dir, project_root)
-        for root in roots if root_files[root]
-    }
     result: list[dict[str, Any]] = []
     for name in sorted(names, key=lambda value: (_prompt_group(value)[0], value)):
         occurrences: list[tuple[Path, str, str]] = []
@@ -580,6 +667,56 @@ def prompt_catalog(agent: EditorAgent, *, names: set[str] | None = None) -> list
             }
         )
     return result
+
+
+def global_prompt_root(project_name: str = "") -> Path:
+    if project_name:
+        return Path(projects.get_project_meta(project_name, "prompts"))
+    return USER_PROMPTS_ROOT
+
+
+def global_prompt_catalog(
+    project_name: str = "",
+    *,
+    names: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    agent = EditorAgent("", _EditorContext(project_name) if project_name else None)
+    roots = [
+        Path(path)
+        for path in subagents.get_paths(agent, "prompts", include_project=bool(project_name))
+    ]
+    project_root = Path(projects.get_project_meta(project_name)) if project_name else None
+    scope_root = global_prompt_root(project_name)
+    sources = {root: _prompt_source(root, scope_root, project_root) for root in roots}
+    return _prompt_catalog_rows(roots, sources, names, force_names=set())
+
+
+def build_global_change_plan(patch: dict[str, Any]) -> ChangePlan:
+    if not isinstance(patch, dict):
+        raise ValueError("The save patch must be an object.")
+    project_name = str(patch.get("project_name") or "")
+    if project_name:
+        project_name = projects.validate_project_name(project_name)
+        if not Path(projects.get_project_folder(project_name)).is_dir():
+            raise ValueError("Project not found.")
+    plan = ChangePlan(
+        project_name=project_name,
+        root=global_prompt_root(project_name),
+        extra_roots=(
+            (Path(projects.get_project_meta(project_name, files.PLUGINS_DIR)),)
+            if project_name
+            else (USER_PLUGINS_ROOT,)
+        ),
+    )
+    if patch.get("prompts") is not None:
+        _plan_prompts(plan, patch.get("prompts"), None, creating=False, easy=True)
+    if patch.get("tool_policy") is not None:
+        _plan_tool_policy(plan, patch.get("tool_policy"))
+    if patch.get("skill_policy") is not None:
+        _plan_skill_policy(plan, patch.get("skill_policy"))
+    if patch.get("model_preset") is not None:
+        _plan_model_preset(plan, patch.get("model_preset"))
+    return plan
 
 
 def effective_avatar_path(profile_id: str, context: Any | None = None) -> Path | None:
@@ -691,7 +828,7 @@ def _prompt_source(
     bundled_agents = Path(files.get_abs_path("agents"))
     if files.is_in_dir(str(root), str(bundled_agents)):
         return "profile", root.parent.name.replace("-", " ").title()
-    if root.resolve() == Path(files.get_abs_path("prompts")).resolve():
+    if root.resolve() == FRAMEWORK_PROMPTS_ROOT.resolve():
         return "framework", "Framework"
     return "global", "Global"
 
@@ -1056,8 +1193,13 @@ def _plan_prompts(
     if set(set_values).intersection(reset_values):
         raise ValueError("A prompt cannot be set and reset in one save.")
 
-    agent = EditorAgent(plan.profile_id, context)
-    catalog = {item["filename"]: item for item in prompt_catalog(agent)}
+    if plan.profile_id:
+        rows = prompt_catalog(EditorAgent(plan.profile_id, context))
+        root = _profile_root(plan.profile_id, plan.project_name) / "prompts"
+    else:
+        rows = global_prompt_catalog(plan.project_name)
+        root = plan.root
+    catalog = {item["filename"]: item for item in rows}
     for filename in [*set_values, *reset_values]:
         if filename not in catalog:
             raise ValueError(f'Prompt file "{filename}" is not in the editor catalog.')
@@ -1075,10 +1217,10 @@ def _plan_prompts(
         if easy and filename == SPECIFICS_FILE and not content.strip():
             raise ValueError(
                 "Instructions can’t be empty. To remove your changes, use "
-                "Restore original instructions."
+                + ("Restore original instructions." if plan.profile_id else "Reset to default.")
             )
         item = catalog[filename]
-        path = _profile_root(plan.profile_id, plan.project_name) / "prompts" / filename
+        path = root / filename
         if (
             not creating
             and item.get("inherited_source")
@@ -1091,9 +1233,7 @@ def _plan_prompts(
     if total > MAX_PROMPTS_BYTES:
         raise ValueError("The combined prompt changes are too large.")
     for filename in reset_values:
-        plan.delete(
-            _profile_root(plan.profile_id, plan.project_name) / "prompts" / filename
-        )
+        plan.delete(root / filename)
 
 
 def _plan_model_preset(plan: ChangePlan, value: Any) -> None:
@@ -1120,11 +1260,7 @@ def _plan_model_preset(plan: ChangePlan, value: Any) -> None:
 def _plan_tool_policy(plan: ChangePlan, value: Any) -> None:
     section = _mapping(value, "tool_policy")
     mode = str(section.get("mode") or "inherit").strip().lower()
-    path = _profile_config_path(
-        plan.profile_id,
-        tool_policy.PLUGIN_NAME,
-        plan.project_name,
-    )
+    path = _profile_config_path(plan.profile_id, tool_policy.PLUGIN_NAME, plan.project_name)
     data = _read_mapping_strict(path, "tool policy configuration")
 
     if mode == "inherit":
@@ -1157,11 +1293,7 @@ def _plan_tool_policy(plan: ChangePlan, value: Any) -> None:
 def _plan_skill_policy(plan: ChangePlan, value: Any) -> None:
     section = _mapping(value, "skill_policy")
     mode = str(section.get("mode") or "inherit").strip().lower()
-    path = _profile_config_path(
-        plan.profile_id,
-        skills.ACTIVE_SKILLS_PLUGIN_NAME,
-        plan.project_name,
-    )
+    path = _profile_config_path(plan.profile_id, skills.ACTIVE_SKILLS_PLUGIN_NAME, plan.project_name)
     data = _read_mapping_strict(path, "skill policy configuration")
 
     if mode == "inherit":
@@ -1277,12 +1409,15 @@ def apply_change_plan(plan: ChangePlan) -> dict[str, Any]:
     )
     if project_name and not Path(projects.get_project_folder(project_name)).is_dir():
         raise ValueError("Project not found.")
-    root = _profile_root(
-        validate_profile_id(plan.profile_id),
-        project_name,
-    )
+    if plan.root is None:
+        root = _profile_root(
+            validate_profile_id(plan.profile_id),
+            project_name,
+        )
+    else:
+        root = plan.root.absolute()
     changes = sorted(plan.changes.values(), key=lambda item: str(item.path))
-    _validate_plan_paths(root, changes)
+    _validate_plan_paths(root, changes, plan.extra_roots)
     receipt = plan.response()
 
     with _MUTATION_LOCK:
@@ -1497,21 +1632,34 @@ def _full_delete_plan(
     return plan
 
 
-def _validate_plan_paths(root: Path, changes: list[FileChange]) -> None:
-    intended_root = root.absolute()
-    if root.is_symlink():
-        raise ValueError("The profile directory cannot be a symlink.")
+def _validate_plan_paths(
+    root: Path,
+    changes: list[FileChange],
+    extra_roots: tuple[Path, ...] = (),
+) -> None:
+    roots = [path.absolute() for path in (root, *extra_roots) if path]
+    for intended_root in roots:
+        if intended_root.is_symlink():
+            raise ValueError("The profile directory cannot be a symlink.")
     for change in changes:
         if change.action not in {"write", "delete"}:
             raise ValueError("Invalid change-plan action.")
         resolved = change.path.resolve(strict=False)
-        if not files.is_in_dir(str(resolved), str(intended_root)):
+        intended_root = next(
+            (
+                path
+                for path in roots
+                if files.is_in_dir(str(resolved), str(path))
+            ),
+            None,
+        )
+        if not intended_root:
             raise ValueError("A planned path is outside the selected profile directory.")
         cursor = change.path.parent
         while files.is_in_dir(str(cursor), str(intended_root)):
             if cursor.is_symlink():
                 raise ValueError("Profile paths cannot traverse symlinks.")
-            if cursor == root:
+            if cursor == intended_root:
                 break
             cursor = cursor.parent
         if change.action == "delete" and change.path.exists() and not (

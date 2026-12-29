@@ -1,6 +1,8 @@
+from functools import partial
 from typing import Any
 from helpers.extension import Extension
 from helpers.strings import replace_file_includes
+from helpers.tool_policy import include_allowed
 
 
 class ReplaceIncludeAlias(Extension):
@@ -13,11 +15,12 @@ class ReplaceIncludeAlias(Extension):
     ):
         if not parsed or not isinstance(parsed, dict):
             return
+        allow = partial(include_allowed, self.agent)
 
         def replace_placeholders(value: Any) -> Any:
             if isinstance(value, str):
                 new_val = value
-                new_val = replace_file_includes(new_val, r"§§include\(([^)]+)\)")
+                new_val = replace_file_includes(new_val, r"§§include\(([^)]+)\)", allow)
                 return new_val
             if isinstance(value, dict):
                 return {k: replace_placeholders(v) for k, v in value.items()}

@@ -21,6 +21,7 @@ import { Scroller, cancelPendingScroll } from "./scroller.js";
 import {
   MessageWindow,
   PROCESS_STEP_TYPES,
+  UTILITY_LOG_TYPES,
   classifyMessageRenderUnits,
   getMessageCacheKey,
 } from "./message-window.js";
@@ -29,6 +30,11 @@ import { addBlankTargetsToLinks } from "/js/html-links.js";
 import { sanitizeHtml } from "/js/safe-markdown.js";
 import { createThreeBubbleLoader } from "/js/loading-indicators.js";
 import { measureMessageCollapseOverflow } from "./message-collapse.js";
+import {
+  getCurrentStep,
+  isAtLiveTail,
+  isGroupComplete,
+} from "/components/messages/process-group/process-group-dom.js";
 
 // Delay before collapsing previous steps when a new step is added
 const STEP_COLLAPSE_DELAY = {
@@ -349,6 +355,7 @@ async function renderMessageWindow({
 
       await nextAnimationFrame();
       refreshCollapsibleMessageOverflow(history);
+      resumeCurrentDetailCollapse(history);
       if (anchor) {
         anchorRestored = restoreMessageWindowAnchor(history, anchor) ||
           anchorRestored;
@@ -1166,6 +1173,12 @@ function captureMessageExpansionState(history) {
         `${kind}:${element.id}`,
         element.classList.contains("expanded"),
       );
+      if (kind === "step" && element.dataset.clicked === "true") {
+        state.set(`clicked:${element.id}`, true);
+      }
+      if (kind === "step" && element.dataset.collapseDeadline) {
+        state.set(`deadline:${element.id}`, element.dataset.collapseDeadline);
+      }
     });
   history
     .querySelectorAll("[data-message-key] > .message")
@@ -1182,6 +1195,7 @@ async function restoreMessageExpansionState(history, state) {
   const pending = [];
   for (const [key, expanded] of state) {
     let element = null;
+    if (key.startsWith("clicked:") || key.startsWith("deadline:")) continue;
     if (key.startsWith("group:") || key.startsWith("step:")) {
       const separator = key.indexOf(":");
       const kind = key.slice(0, separator);
@@ -1198,6 +1212,9 @@ async function restoreMessageExpansionState(history, state) {
       element = container?.querySelector(":scope > .message") || null;
     }
     if (!element || !history.contains(element)) continue;
+    if (state.get(`clicked:${element.id}`)) element.dataset.clicked = "true";
+    const deadline = state.get(`deadline:${element.id}`);
+    if (deadline) element.dataset.collapseDeadline = deadline;
     if (typeof element.__setExpanded === "function") {
       pending.push(Promise.resolve(element.__setExpanded(expanded)));
     } else {
@@ -1205,6 +1222,34 @@ async function restoreMessageExpansionState(history, state) {
     }
   }
   await Promise.allSettled(pending);
+}
+
+function liveProcessGroup(history) {
+  const groups = history?.querySelectorAll(".process-group") || [];
+  return groups[groups.length - 1] || null;
+}
+
+function resumeCurrentDetailCollapse(history) {
+  if (!history || preferencesStore.detailMode !== "current") return;
+  if (!isAtLiveTail(history)) return;
+  const group = liveProcessGroup(history);
+  if (!group) return;
+  const complete = isGroupComplete(group);
+  const currentStep = getCurrentStep(history);
+  history.querySelectorAll(".process-step.expanded").forEach((step) => {
+    if (step === currentStep || step.dataset.clicked === "true") return;
+    if (complete && !step.dataset.collapseDeadline) return;
+    const delay =
+      STEP_COLLAPSE_DELAY[step.getAttribute("data-log-type")] ||
+      STEP_COLLAPSE_DELAY.other;
+    const deadline = Number(step.dataset.collapseDeadline);
+    scheduleStepCollapse(
+      step,
+      Number.isFinite(deadline)
+        ? Math.max(0, deadline - Date.now())
+        : delay,
+    );
+  });
 }
 
 function nextAnimationFrame() {
@@ -1329,7 +1374,7 @@ export function drawProcessStep({
     // A later process step can promote a previously standalone live utility
     // into a substantive unit when the full cache is reclassified.
     group.classList.remove("utility-only");
-  } else if (log.type === "util") {
+  } else if (UTILITY_LOG_TYPES.has(log.type)) {
     // Standalone utilities are not part of a substantive render unit. Mark
     // them directly from the full-log classifier instead of inferring group
     // visibility from whichever child steps happen to be mounted so far.
@@ -1499,7 +1544,7 @@ export function drawProcessStep({
     discardProcessStepDetail(step);
   }
 
-  // update the process grop header by this step
+  // update the process group header by this step
   updateProcessGroupHeader(group);
 
   // remove shine from previous steps and add to this one if new and not completed
@@ -1649,7 +1694,7 @@ function drawStandaloneMessage({
   kvps = null,
   actionButtons = [],
 }) {
-  // end last process group on any standalone messge
+  // end last process group on any standalone message
   completeLastProcessGroup();
 
   const container = getOrCreateMessageContainer(
@@ -1814,6 +1859,12 @@ function renderStandaloneMessageContent({
     }
     contentDiv.className = `msg-content ${contentClasses.join(" ")}`;
 
+    // Re-rendering rebuilds the scroll boxes; carry each one's position over.
+    const scrollBoxes = ".message-markdown-table-wrap, .code-block-wrapper";
+    const scrollOffsets = [...contentDiv.querySelectorAll(scrollBoxes)].map(
+      (el) => [el.scrollLeft, el.scrollTop],
+    );
+
     let processedContent = content;
     if (latex) processedContent = convertLatexDelimiters(processedContent);
     processedContent = convertImageTags(processedContent);
@@ -1832,6 +1883,10 @@ function renderStandaloneMessageContent({
 
     if (latex) renderLatexElements(contentDiv);
     adjustMarkdownRender(contentDiv);
+    contentDiv.querySelectorAll(scrollBoxes).forEach((el, i) => {
+      const [left, top] = scrollOffsets[i] || [];
+      if (left || top) el.scrollTo(left, top);
+    });
     return;
   }
 
@@ -1996,10 +2051,11 @@ export function drawMessageResponse({
     });
   }
 
-  // response of agent 0, render as response to user
-  // get last process group or create new container (if first message)
-
-  let group = getLastProcessGroup();
+  // A standalone setup card at the DOM tail must not detach the response from its GEN group.
+  const renderInfo = arguments[0][PROCESS_GROUP_RENDER_INFO];
+  let group = renderInfo
+    ? getOrCreateProcessGroup(id, true, renderInfo)
+    : getLastProcessGroup();
   if (group?.classList.contains("utility-only")) {
     group.setAttribute("data-group-complete", "true");
     updateProcessGroupHeader(group);
@@ -2256,8 +2312,16 @@ export async function drawMessageTool({
   return drawMessageToolSimple({ ...arguments[0] });
 }
 
+export function missingToolTitle(tool_name, content) {
+  if (!tool_name) return "";
+  const notice = /^Tool [^\r\n]+ not found(?: or could not be initialized|\. Available tools:)/;
+  if (!notice.test(String(content ?? "").trim())) return "";
+  return `Tool not found - '${tool_name}'`;
+}
+
 /**
  * @param {MessageHandlerArgs & Record<string, any>} param0
+ * @param {string} [displayContent]
  * @returns {MessageHandlerResult}
  */
 export function drawMessageToolSimple({
@@ -2270,9 +2334,10 @@ export function drawMessageToolSimple({
   agentno = 0,
   code,
   displayKvps,
+  classes,
   ...additional
-}) {
-  const title = cleanStepTitle(heading);
+}, displayContent = content) {
+  const title = missingToolTitle(kvps?._tool_name, content) || cleanStepTitle(heading);
   displayKvps = displayKvps || { ...kvps };
   const headerLabels = [
     kvps?._tool_name && { label: kvps._tool_name, class: "tool-name-badge" },
@@ -2294,9 +2359,9 @@ export function drawMessageToolSimple({
     id,
     title,
     code: code || "USE",
-    classes: undefined,
+    classes,
     kvps: displayKvps,
-    content,
+    content: displayContent,
     // contentClasses: [],
     actionButtons,
     log: arguments[0],
@@ -2317,13 +2382,22 @@ export function drawMessageMcp({
   agentno = 0,
   ...additional
 }) {
-  const title = cleanStepTitle(heading);
-  let displayKvps = { ...kvps };
-  const headerLabels = [
-    kvps?.tool_name && { label: kvps.tool_name, class: "tool-name-badge" },
-  ].filter(Boolean);
+  const { tool_name, ...fields } = kvps || {};
   const contentText = String(content ?? "");
-  const actionButtons = contentText.trim()
+  const text = contentText.trim();
+  const missingTitle = missingToolTitle(tool_name, text);
+  const missingTool = Boolean(missingTitle);
+  const title = missingTitle || cleanStepTitle(heading);
+  const firstLines = text.split("\n", 4).join("\n");
+  const excerpt = truncateText(
+    firstLines.length < text.length ? firstLines.trimEnd() + "\n…" : firstLines,
+    320,
+  );
+  const truncation = /^<< \d+ Characters hidden >>$/m.test(text) ? "\nLog truncated" : "";
+  const headerLabels = [
+    tool_name && { label: tool_name, class: "tool-name-badge" },
+  ].filter(Boolean);
+  const actionButtons = text
     ? [
         createActionButton("detail", "", () =>
           stepDetailStore.showStepDetail(
@@ -2340,8 +2414,8 @@ export function drawMessageMcp({
     title,
     code: "MCP",
     classes: undefined,
-    kvps: displayKvps,
-    content,
+    kvps: tool_name && title.includes(`'${tool_name}'`) ? fields : kvps,
+    content: missingTool ? "" : excerpt + truncation,
     // contentClasses: [],
     actionButtons,
     log: arguments[0],
@@ -2775,12 +2849,25 @@ function renderLatexElements(container) {
   });
 }
 
-function convertImgFilePaths(str) {
-  return str.replace(/img:\/\//g, "/api/image_get?path=");
+// Fenced and inline code keep their literal text; split() puts code at odd indexes.
+function replaceOutsideCode(str, pattern, replacement) {
+  return str
+    .split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/)
+    .map((part, index) => (index % 2 ? part : part.replace(pattern, replacement)))
+    .join("");
 }
 
+function convertImgFilePaths(str) {
+  return replaceOutsideCode(str, /img:\/\//g, "/api/image_get?path=");
+}
+
+// Markdown links to absolute paths name container files, not WebUI routes.
 function convertFilePaths(str) {
-  return str.replace(/file:\/\//g, "/api/download_work_dir_file?path=");
+  return replaceOutsideCode(
+    str,
+    /file:\/\/|(?<=\]\()(?=\/(?!\/|api\/))/g,
+    "/api/download_work_dir_file?path=",
+  );
 }
 
 function escapeHTML(str) {
@@ -3018,6 +3105,7 @@ function scheduleStepCollapse(
   // Schedule the collapse
   const timeoutId = setTimeout(() => {
     stepElement.removeAttribute("data-collapse-timeout-id");
+    delete stepElement.dataset.collapseDeadline;
 
     if (stepElement.dataset.clicked === "true") {
       console.log(`Skip clicked collapse: ${stepElement.id}`);
@@ -3034,8 +3122,8 @@ function scheduleStepCollapse(
     toggleStepCollapse(stepElement, false);
   }, delayMs);
 
-  // Store the timeout ID
   stepElement.setAttribute("data-collapse-timeout-id", String(timeoutId));
+  stepElement.dataset.collapseDeadline = String(Date.now() + delayMs);
 }
 
 function setupProcessStepHandlers(stepElement, stepHeader) {
@@ -3072,6 +3160,7 @@ function cancelStepCollapse(stepElement) {
   const timeoutId = Number(timeoutIdStr);
   if (!Number.isNaN(timeoutId)) clearTimeout(timeoutId);
   stepElement.removeAttribute("data-collapse-timeout-id");
+  delete stepElement.dataset.collapseDeadline;
 }
 
 /**
@@ -3432,7 +3521,7 @@ function refreshCollapsibleMessageOverflow(root) {
 }
 
 // returns true if this is the initial render of a chat eg. when reloading window, switching chat or catching up after a break
-// returns false when already in a rendered chat and adding messages regurarly
+// returns false when already in a rendered chat and adding messages regularly
 function isMassRender() {
   return _massRender;
 }

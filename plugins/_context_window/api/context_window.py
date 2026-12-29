@@ -4,6 +4,7 @@ from helpers.api import ApiHandler, Input, Output, Request
 from helpers import plugins
 from plugins._context_window.helpers.currency import get_exchange_rate
 from plugins._context_window.helpers.usage import (
+    image_count,
     latest_provider_usage,
     usage_snapshot,
 )
@@ -35,6 +36,7 @@ class ContextWindow(ApiHandler):
             "tokens": max(int(window.get("tokens") or 0), 0),
             "context_window": max(int(config.get("ctx_length") or 0), 0),
             "usage": usage_snapshot(window.get("usage")),
+            "images": image_count(window),
             "provider_usage": provider_usage,
             "price_currency": price_currency,
             "display": {

@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
+import shutil
+import sqlite3
 import time
 import uuid
 from pathlib import Path, PurePosixPath
 
+from flask import session
+
 from agent import AgentContext
-from helpers import files, persist_chat, projects as a0_projects
+from helpers import files, modules, persist_chat, plugins, projects as a0_projects
 from helpers.api import ApiHandler, Input, Output, Request, Response
 from plugins._migrate_agents.api.migration_preview import uploaded_files
+from plugins._migrate_agents.helpers.kanban import KanbanPreview, get_kanban_preview
 from plugins._migrate_agents.helpers.migration import Asset, Project, build_a0_chat, parse_bundle
 
 
@@ -128,9 +134,66 @@ def import_chats(source: str, conversations, chat_projects: dict[str, str] | Non
     return ctxids
 
 
+
+def _import_kanban_board(title: str, snapshot: Path, import_tasks) -> dict:
+    base = _slug(f"hermes_kanban_{title}", "hermes_kanban")
+    name = f"{base}_{uuid.uuid4().hex[:12]}"
+    project_path = Path(a0_projects.get_project_folder(name))
+    board_path = Path(files.get_abs_path("usr", "plugin_data", "welcome_kanban", "projects", name))
+    if project_path.exists() or board_path.exists():
+        raise ValueError("Could not reserve a new project name. Try again.")
+
+    try:
+        with snapshot.open("rb") as upload:
+            result = import_tasks(upload, name)
+        a0_projects.create_project(name, {
+            "title": title,
+            "description": "Kanban board imported from Hermes.",
+        })
+    except Exception:
+        if project_path.exists():
+            a0_projects.delete_project(name)
+        shutil.rmtree(board_path, ignore_errors=True)
+        raise
+    return {"project": name, "title": title, "cards": result["imported"]}
+
+
+def import_kanban_preview(staged: KanbanPreview) -> dict:
+    with staged.lock:
+        warnings = []
+        if staged.pending:
+            plugin_dir = plugins.find_plugin_dir("welcome_kanban")
+            transfer = Path(plugin_dir, "helpers", "transfer.py") if plugin_dir else None
+            if not transfer or not transfer.is_file():
+                raise ValueError("Install or update Welcome Kanban in Plugin Hub to import these boards.")
+            import_tasks = getattr(modules.import_module(str(transfer)), "import_tasks", None)
+            if not callable(import_tasks):
+                raise ValueError("Update Welcome Kanban in Plugin Hub to import these boards.")
+
+            for title, snapshot in staged.pending[:]:
+                try:
+                    result = _import_kanban_board(title, snapshot, import_tasks)
+                except ValueError as exc:
+                    warnings.append(f"{title}: {exc}")
+                except (OSError, sqlite3.DatabaseError):
+                    warnings.append(f"{title}: Could not save the board to Agent Zero.")
+                else:
+                    staged.imported.append(result)
+                    staged.pending.remove((title, snapshot))
+            if not staged.pending:
+                staged.directory.cleanup()
+
+        return {"ok": True, "boards": list(staged.imported), "warnings": warnings}
+
+
 class MigrationImport(ApiHandler):
     async def process(self, input: Input, request: Request) -> Output:
         try:
+            if request.is_json:
+                token = input.get("kanban_preview") if isinstance(input, dict) else None
+                staged = get_kanban_preview(session["csrf_token"], token)
+                return await asyncio.to_thread(import_kanban_preview, staged)
+
             source = str(request.form.get("source") or "").strip().lower()
             include_chats = request.form.get("include_chats", "true").lower() == "true"
             include_projects = request.form.get("include_projects", "true").lower() == "true"

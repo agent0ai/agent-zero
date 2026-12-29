@@ -9,7 +9,7 @@
 <body>
     <div x-data>
         <template x-if="$store.pluginListStore">
-            <div x-init="$store.pluginListStore.init && $store.pluginListStore.init()">
+            <div x-create="$store.pluginListStore.loadActiveTab()">
 
                 <ul class="nav nav-tabs" id="plugin-list-tabs" role="tablist">
                     <li class="nav-item" role="presentation">
@@ -64,26 +64,21 @@
                                     class="button"
                                     title="Refresh"
                                     @click="$store.pluginListStore.refresh()"
-                                    :disabled="$store.pluginListStore.loading">
-                                    <x-icon class="icon" name="refresh"></x-icon> Refresh
+                                    :disabled="$store.pluginListStore.loading"
+                                    :aria-busy="$store.pluginListStore.busy.toString()">
+                                    <x-icon class="icon" :class="{ spin: $store.pluginListStore.busy }" name="refresh"></x-icon> Refresh
                                 </button>
 
                                 <x-extension id="plugins-list-header-buttons"></x-extension>
                             </div>
                         </div>
 
-                        <div x-show="$store.pluginListStore.loading" class="loading">
+                        <div x-show="$store.pluginListStore.loading && !$store.pluginListStore.hasLoaded" class="loading">
                             <span>Loading plugins...</span>
                         </div>
 
                         <div class="plugins-list">
-                            <template x-for="plugin in (($store.pluginListStore.plugins || []).filter((plugin) => {
-                                const q = (($store.pluginListStore.searchQuery || '').trim().toLowerCase());
-                                if (!q) return true;
-                                const name = (plugin.display_name || plugin.name || '').toLowerCase();
-                                const description = (plugin.description || '').toLowerCase();
-                                return name.includes(q) || description.includes(q);
-                            }))" :key="plugin.path || plugin.name">
+                            <template x-for="plugin in $store.pluginListStore.visiblePlugins" :key="plugin.path || plugin.name">
                                 <div class="plugin-card">
                                     <div class="plugin-header">
                                         <template x-if="plugin.thumbnail_url">
@@ -195,6 +190,16 @@
                                     </div>
                                 </div>
                             </template>
+
+                            <template x-if="$store.pluginListStore.hasLoaded && !$store.pluginListStore.loading && $store.pluginListStore.visiblePlugins.length === 0">
+                                <div class="plugins-empty-state">
+                                    <x-icon name="search_off"></x-icon>
+                                    <div>
+                                        <div class="plugins-empty-title" x-text="$store.pluginListStore.emptyStateTitle"></div>
+                                        <div class="plugins-empty-text" x-text="$store.pluginListStore.emptyStateText"></div>
+                                    </div>
+                                </div>
+                            </template>
                         </div>
                     </div>
                 </template>
@@ -248,6 +253,7 @@
             flex-wrap: wrap;
             margin-top: 0.5rem;
             margin-bottom: 0.75rem;
+            --plugins-toolbar-font-size: 0.95rem;
         }
 
         .plugins-toolbar-search {
@@ -263,7 +269,7 @@
             background: var(--color-background);
             color: var(--color-text-primary);
             font-family: "Rubik", Arial, Helvetica, sans-serif;
-            font-size: 0.95rem;
+            font-size: var(--plugins-toolbar-font-size);
         }
 
         .plugins-search-input:focus {
@@ -278,8 +284,51 @@
             gap: var(--spacing-sm);
         }
 
+        /* match the search input's font size so toolbar buttons and the field render the same height */
+        .plugins-toolbar-actions .button {
+            font-size: var(--plugins-toolbar-font-size);
+        }
+
+        .plugins-toolbar-actions .button x-icon {
+            font-size: 1em;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .plugins-toolbar-actions .button x-icon.spin {
+                animation: none;
+            }
+        }
+
         .plugins-list {
             margin-top: 0.25rem;
+        }
+
+        .plugins-empty-state {
+            display: flex;
+            align-items: center;
+            gap: 0.85rem;
+            padding: 1rem 1.05rem;
+            border: 1px solid var(--color-border);
+            border-radius: 10px;
+            margin-top: 0.75rem;
+            background: var(--color-background);
+        }
+
+        .plugins-empty-state x-icon {
+            font-size: 1.5rem;
+            color: var(--color-text-muted);
+        }
+
+        .plugins-empty-title {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: var(--color-text-primary);
+        }
+
+        .plugins-empty-text {
+            margin-top: 0.15rem;
+            font-size: 0.88rem;
+            color: var(--color-text-secondary);
         }
 
         .plugin-card {

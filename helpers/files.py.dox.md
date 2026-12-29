@@ -44,15 +44,19 @@
 - `move_dir_safe(src, dst, rename_format=...)`
 - `create_dir_safe(dst, rename_format=...)`
 - `create_dir(relative_path: str)`
+- `validate_dir_name(name: str | None, label: str=...) -> str`: Return the stripped name when it is a single folder name; raise `ValueError("Invalid <label>")` for empty values, `.`, `..`, or anything with a path separator. Use it before joining a request value onto a directory.
+- `safe_file_name(filename: str) -> str`: NFC-normalize and replace unsafe characters with underscores while keeping unicode letters, digits, dash, underscore and dot, so distinct non-latin names stay distinct files.
 - Notable constants/configuration names: `AGENTS_DIR`, `PLUGINS_DIR`, `PROJECTS_DIR`, `EXTENSIONS_DIR`, `USER_DIR`, `TEMP_DIR`, `API_DIR`.
 
 ## Runtime Contracts
 
+- Prompt condition nesting accepts the same whitespace after `if` as top-level conditions, including tabs and newlines. Only `endif` reduces nesting depth; false blocks omit their entire nested content before placeholders and file includes are expanded. Unterminated blocks and evaluation errors remain unchanged.
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
-- `fix_dev_path` remaps `/a0/...` display paths onto the local base dir, but a path already inside the checkout (a dev instance nested under `/a0`) is used as-is.
+- `fix_dev_path` remaps `/a0` and `/a0/...` display paths onto the local base dir, but a path already inside the checkout (a dev instance nested under `/a0`) is used as-is. Apply this only at local filesystem boundaries; provider paths retain their own roots.
 - Observed side-effect areas: filesystem reads, filesystem writes, filesystem deletion, subprocess/runtime control, plugin state, settings/state persistence, secret handling.
 - Imported dependency areas include: `abc`, `base64`, `fnmatch`, `glob`, `helpers`, `helpers.strings`, `json`, `mimetypes`, `os`, `re`, `shutil`, `simpleeval`, `tempfile`, `typing`, `zipfile`.
+- `zip_dir` writes archives with `strict_timestamps=False`: files whose mtime predates the ZIP floor of 1980-01-01 (package registries extract epoch-zero entries) are stored with a clamped `1980-01-01` date instead of aborting the download; source file timestamps are never modified.
 
 ## Key Concepts
 
@@ -69,6 +73,7 @@
 
 - Run targeted tests for changed helper behavior; run security regressions for auth, filesystem, WebSocket, tunnel, upload, or secret-handling helpers.
 - Related tests observed by source search:
+  - `tests/test_prompt_condition_whitespace.py`
   - `tests/test_a0_connector_prompt_gating.py`
   - `tests/test_browser_agent_regressions.py`
   - `tests/test_default_prompt_budget.py`

@@ -14,11 +14,15 @@
 - `extensions/webui/` owns lifecycle registration on the shared modal stack and
   the global entry points used by existing WebUI surfaces.
 
+- `socket/agent_editor.py` exposes the existing JSON editor operation with the same scope validation, planning and explicit apply requirements.
+
 ## Local Contracts
 
 - Plugin profile metadata layers merge bundled roots before user roots using
   stable root-priority sorting, matching runtime profile loading and catalogs.
 - The editor performs zero model calls.
+- Opening Create or Edit validates the project scope first, then fetches the
+  profile list and editor state in parallel.
 - Editor loads request `mode: easy` for only the main instruction prompt;
   omitted API modes retain the full catalog. The first Advanced entry loads
   the remaining prompts through the same scoped, authenticated handler and
@@ -67,6 +71,19 @@
   processors in the editor.
   Per-file close/check actions discard or accept the current edit checkpoint,
   while the editor's global save remains the only persistence boundary.
+- Global settings open from the `Global settings` button in the Manage agents header and render inside the shared profile editor.
+- The global view opens in Easy mode, hides the identity controls (avatar and name), and keeps instructions, capabilities, and the model preset; a global Easy surface also hides the Instructions field and skips its client validation.
+- The shared mode switch and Easy instructions validation apply as for profiles with scope-aware wording, and the Advanced nav omits the identity section.
+- The editor topbar scope select is the single scope control: `Global` writes `usr/prompts/`, a project writes `<project>/.a0proj/prompts/` (`helpers.projects.get_project_meta(project_name, "prompts")`). There is no separate layer value; the API takes only `project_name`.
+- Scope switches go through the profile editor's confirm path in `onScopeChanged`, then reload the whole draft; a failed load restores the previous scope.
+- One draft carries prompts, the model preset, and tool and skill policies for the selected scope. Catalogs reuse the shared prompt inventory and `_prompt_source` labels, and saves reuse `_plan_prompts` and the profile policy planners with an empty profile id.
+- Global writes go to the selected scope root for cataloged Markdown files and to that scope's plugin config JSON for tool and skill policy and the model preset.
+- The config JSON is `usr/plugins/<name>/config.json` or `<project>/.a0proj/plugins/<name>/config.json`, written through `build_global_change_plan` and `apply_change_plan` on the existing scoped, authenticated, CSRF-protected handler.
+- Empty shared instructions are rejected in every scope, so an override is removed through reset; files outside the catalog are rejected, bundled `prompts/` and `agents/` stay read-only, and reset removes only the override in the selected scope.
+- `build_global_editor_state` supplies a neutral profile stub so the shared identity-driven store renders without a profile.
+- The Model preset select shows `Use current preset (<effective>)` while the scope has no preset override and the override when it has one, so inherited and pinned presets stay distinguishable and the preset in use can be pinned.
+- Opening the editor from any entry point tears down the stacked previous surface first, so only one store-bound copy stays mounted; a declined unsaved-changes prompt keeps the running surface.
+- The chosen editor mode survives scope switches; fresh opens still start in Easy, and a global scope switch with the Advanced Review open recomputes its plan for the new scope.
 - New profiles require a display name and non-empty agent instructions in both
   Easy and Advanced; existing Advanced prompt edits retain per-file semantics.
 - Easy and Advanced share the same segmented capability controls: Default
@@ -116,6 +133,8 @@
 - Save & test activates the saved profile in a fresh chat using that same scope.
 - The WebUI uses the shared modal stack, labeled prompt scroll regions, and
   24px-or-larger policy and text-action targets.
+- Mobile modals size themselves with `100dvh`, not `100vh`, so the close button stays reachable when browser chrome covers part of the viewport.
+- The Easy editor instructions textarea keeps its vertical grip instant: the shared settings stylesheet animates every textarea property, so the editor's own rule disables that transition.
 
 ## Verification
 

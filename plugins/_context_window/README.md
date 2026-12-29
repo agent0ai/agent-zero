@@ -3,7 +3,7 @@
 The bundled Context Window plugin adds a compact usage ring beside the chat's
 model and agent selectors. Its popover shows token counts and full-window
 percentages for Messages, System tools, Skills, MCP tools, System prompt,
-Extras, and Free space.
+Protocol, Extras, and Free space.
 
 Older chats gain the detailed breakdown after their next model turn. Mobile and
 desktop visibility can be changed under **Settings > Interface**.
@@ -20,8 +20,12 @@ service. Hover over a converted amount to see the rate date. If a rate is
 unavailable, the price is explicitly shown in USD and retries wait five minutes.
 
 When a model provider reports usage, the popover shows price, cache-hit rate,
-and input/output tokens. Unreported price and cache data are omitted. The
-context breakdown does not guess model-specific image token costs.
+and input/output tokens. Unreported price and cache data are omitted.
+**Output speed** shows how fast the last model call generated, in tokens per
+second, after its first token arrived. It is left out for calls shorter than a
+second or paused while streaming. The context breakdown does not guess
+model-specific image token costs; when the prompt carries images, a final
+Images row shows only how many were sent.
 
 For streamed chat calls, the transport requests LiteLLM's terminal usage
 event and the plugin drains it after Agent Zero has accepted the response.

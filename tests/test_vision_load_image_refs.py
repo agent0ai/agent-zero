@@ -10,7 +10,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from helpers import images
+from helpers import images, runtime
+from helpers.tool import coerce_bool
 
 
 class _TestResponse(SimpleNamespace):
@@ -55,6 +56,7 @@ def _install_tool_stub(monkeypatch):
     tool_stub = types.ModuleType("helpers.tool")
     tool_stub.Response = _TestResponse
     tool_stub.Tool = _TestTool
+    tool_stub.coerce_bool = coerce_bool
     history_stub = types.ModuleType("helpers.history")
 
     class _RawMessage(dict):
@@ -76,6 +78,31 @@ def test_prepare_content_keeps_missing_local_image_refs_strict():
         )
 
 
+def test_model_image_data_urls_fit_the_provider_side_limit(tmp_path):
+    import base64
+    import io
+
+    from PIL import Image
+
+    def sent(name, size):
+        path = tmp_path / name
+        Image.new("RGB", size, "white").save(path)
+        url = images.to_data_url(str(path))
+        assert url.startswith("data:image/png;base64,")
+        return path.read_bytes(), base64.b64decode(url.split(",", 1)[1])
+
+    original, encoded = sent("wide.png", (4096, 1024))
+    assert Image.open(io.BytesIO(encoded)).size == (2048, 512)
+    assert Image.open(io.BytesIO(encoded)).format == "PNG"
+    assert len(encoded) < len(original)
+
+    original, encoded = sent("small.png", (2048, 100))
+    assert encoded == original
+
+    svg = b"<svg xmlns='http://www.w3.org/2000/svg'/>"
+    assert images.downscale(svg) == svg
+
+
 @pytest.mark.anyio
 async def test_vision_load_materializes_local_image_to_chat_artifact(monkeypatch, tmp_path):
     _install_tool_stub(monkeypatch)
@@ -92,13 +119,13 @@ async def test_vision_load_materializes_local_image_to_chat_artifact(monkeypatch
     monkeypatch.setattr(vision_load_module, "get_chat_model_config", lambda _agent: {"vision": True, "max_embeds": 10})
     monkeypatch.setattr(vision_load_module, "get_vision_model_config", lambda _agent: {})
 
-    async def direct_call(func, *args, **kwargs):
-        return func(*args, **kwargs)
+    def no_dispatch(*args, **kwargs):
+        raise AssertionError("Vision files must be checked locally")
 
     monkeypatch.setattr(
-        vision_load_module.runtime,
+        runtime,
         "call_development_function",
-        direct_call,
+        no_dispatch,
     )
 
     image_path = tmp_path / "sample-image.png"
@@ -195,8 +222,8 @@ async def test_vision_model_sends_multiple_images_once_and_keeps_history_text_on
     _install_tool_stub(monkeypatch)
     import tools.vision_load as vision_load_module
 
-    async def direct_call(func, *args, **kwargs):
-        return func(*args, **kwargs)
+    def no_dispatch(*args, **kwargs):
+        raise AssertionError("Vision files must be checked locally")
 
     calls = []
 
@@ -205,7 +232,7 @@ async def test_vision_model_sends_multiple_images_once_and_keeps_history_text_on
             calls.append(kwargs)
             return "The second screenshot fixes the red login error.", ""
 
-    monkeypatch.setattr(vision_load_module.runtime, "call_development_function", direct_call)
+    monkeypatch.setattr(runtime, "call_development_function", no_dispatch)
     monkeypatch.setattr(vision_load_module, "build_vision_model", lambda _agent: FakeVisionModel())
     monkeypatch.setattr(
         vision_load_module,
@@ -405,10 +432,10 @@ async def test_independent_vision_model_calls_can_run_concurrently(monkeypatch, 
             active -= 1
             return "done", ""
 
-    async def direct_call(func, *args, **kwargs):
-        return func(*args, **kwargs)
+    def no_dispatch(*args, **kwargs):
+        raise AssertionError("Vision files must be checked locally")
 
-    monkeypatch.setattr(vision_load_module.runtime, "call_development_function", direct_call)
+    monkeypatch.setattr(runtime, "call_development_function", no_dispatch)
     monkeypatch.setattr(vision_load_module, "build_vision_model", lambda _agent: FakeVisionModel())
     monkeypatch.setattr(vision_load_module, "get_chat_model_config", lambda _agent: {"vision": False})
     monkeypatch.setattr(
@@ -449,3 +476,47 @@ async def test_independent_vision_model_calls_can_run_concurrently(monkeypatch, 
     assert call_count == 4
     assert max_active == 4
     assert all("done" in response.message for response in responses)
+
+
+def test_history_masking_keeps_local_image_refs(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "mask_content_ext",
+        Path(__file__).resolve().parents[1] / "extensions/python/hist_add_before/_10_mask_content.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    secrets = SimpleNamespace(mask_values=lambda text: text.replace("nico", "§§secret(AUTH_LOGIN)"))
+    path = str(tmp_path / "nico-photo.png")
+    content = [
+        {"type": "text", "text": f"Loaded {path}"},
+        {"type": "image_url", "image_url": {"url": path}},
+        {"type": "image_url", "image_url": "https://example.com/nico.png"},
+    ]
+
+    extension = module.MaskHistoryContent.__new__(module.MaskHistoryContent)
+    masked = extension._mask_content(content, secrets)
+
+    assert masked[0]["text"] == f"Loaded {path}".replace("nico", "§§secret(AUTH_LOGIN)")
+    assert masked[1] == content[1]
+    assert masked[2]["image_url"] == "https://example.com/§§secret(AUTH_LOGIN).png"
+
+
+def test_resolve_ref_reads_paths_masked_by_older_histories(monkeypatch, tmp_path):
+    image = tmp_path / "nico-photo.png"
+    image.write_bytes(b"png-data")
+    manager = SimpleNamespace(replace_placeholders=lambda text: text.replace("§§secret(AUTH_LOGIN)", "nico"))
+    monkeypatch.setattr("helpers.secrets.get_secrets_manager", lambda: manager)
+
+    assert images.resolve_ref(str(tmp_path / "§§secret(AUTH_LOGIN)-photo.png")) == image
+
+
+def test_resolve_ref_reports_unresolved_masked_paths_masked(monkeypatch):
+    def fail(_text):
+        raise RuntimeError("unknown secret")
+
+    monkeypatch.setattr("helpers.secrets.get_secrets_manager", lambda: SimpleNamespace(replace_placeholders=fail))
+
+    with pytest.raises(FileNotFoundError, match=r"§§secret\(UNKNOWN\)"):
+        images.resolve_ref("/tmp/§§secret(UNKNOWN)/image.png")

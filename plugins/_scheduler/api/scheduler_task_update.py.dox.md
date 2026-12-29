@@ -20,6 +20,7 @@
 - Update this file whenever request payloads, authentication or CSRF requirements, response shapes, route side effects, or WebSocket event contracts change.
 - `SchedulerTaskUpdate` is an `ApiHandler`.
 - `SchedulerTaskUpdate` defines `process(...)`.
+- An invalid replacement cron schedule returns a JSON `error` without saving any part of the edit.
 - Observed side-effect areas: settings/state persistence, secret handling, scheduler state.
 - Imported dependency areas include: `helpers.api`, `helpers.localization`, `helpers.task_scheduler`.
 
@@ -37,7 +38,7 @@
 ## Verification
 
 - Run endpoint-specific or API/WebSocket tests for changed behavior; smoke-test browser callers when no focused test exists.
-- No direct test reference was found by name search; choose the nearest behavioral test or perform a focused smoke check.
+- `tests/test_task_scheduler_catchup.py` covers rejected schedule updates and repair of a saved task.
 
 ## Child DOX Index
 

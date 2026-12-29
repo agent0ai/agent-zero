@@ -232,6 +232,31 @@ def test_sdk_embedding_batch_over_http(provider):
     assert "a0_api_mode" not in provider.requests[0][2]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_call", [False, True])
+@pytest.mark.parametrize("model", ["openrouter/test/model", "deepseek/deepseek-chat"])
+async def test_sdk_done_marker_inside_content_does_not_end_stream(provider, model, async_call):
+    base = {"id": "chatcmpl-test", "created": 1, "model": "test", "object": "chat.completion.chunk"}
+    arguments = json.dumps({"q": "data: [DONE]"})
+    call = {"index": 0, "id": "call_test", "type": "function"}
+    deltas = [
+        {"role": "assistant", "content": "before "}, {"content": "data: [DONE]"}, {"content": " after"},
+        {"tool_calls": [{**call, "function": {"name": "lookup", "arguments": ""}}]},
+        {"tool_calls": [{"index": 0, "function": {"arguments": arguments}}]},
+    ]
+    provider.replies.append((200, sse([
+        *({**base, "choices": [{"index": 0, "finish_reason": None, "delta": delta}]} for delta in deltas),
+        {**base, "choices": [{"index": 0, "finish_reason": "tool_calls", "delta": {}}]},
+    ], done=True)))
+    transport = LiteLLMTransport(
+        model=model, messages=[{"role": "user", "content": "Explain SSE"}], kwargs=provider.kwargs,
+    )
+    chunks = [chunk async for chunk in transport.astream()] if async_call else list(transport.stream())
+    assert "".join(chunk["response_delta"] for chunk in chunks).startswith("before data: [DONE] after")
+    assert transport.last_finish_reason == "tool_calls"
+    assert transport.last_result.function_calls[0].arguments == {"q": "data: [DONE]"}
+
+
 def test_sdk_anthropic_cache_markers_over_http(provider):
     provider.replies.append((200, {"id": "msg_test", "type": "message", "role": "assistant",
         "model": "claude-sonnet-4-5", "content": [{"type": "text", "text": "Hello"}],

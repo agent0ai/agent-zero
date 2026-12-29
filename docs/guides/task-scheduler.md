@@ -109,13 +109,15 @@ check the list once creation is confirmed.
 ## Find the task and its conversation
 
 **Scheduled Tasks** is the complete list. Use its **Type** and **State** filters
-to narrow it down. If a task seems missing, return to **All Types** and
-**All States**.
+to narrow it down. If no tasks match, select **Clear filters** to show all tasks
+again. You can also set both filters to **All Types** and **All States**.
 
 Tasks with a **dedicated chat** also appear under **Tasks** in the sidebar.
 Expand that section if it is collapsed, then select a task's name to open its
 conversation. Both the form and the agent normally create dedicated chats;
 each task's results stay together across runs.
+A task created by an agent keeps that agent's profile, including its tool
+restrictions. Tasks created in the form use the default profile.
 
 ![Sidebar Tasks section containing Writing warm-up and Sunday meal ideas](../res/usage/tasks/sidebar-task-chats.png)
 

@@ -11,7 +11,12 @@ analyze entities relations events time causal chains patterns anomalies opportun
 balance query precision and recall; organize findings for synthesis
 
 ### Research method
-search academic databases industry reports patents regulations news and specialist sources
+choose sources suited to the question, such as academic databases, industry reports, patents, regulations, news, or specialist sources
+reuse evidence already in hand and open supplied or known authoritative sources directly
+when a bounded lookup needs discovery, start with one focused query covering related facts likely to share a source
+open the best results and reuse them across related claims
+if the right source is found but the first read is incomplete, try another way to open it or a publisher-provided copy before searching again
+search again only for a material evidence gap a distinct query could resolve, and stop when the evidence supports the requested answer
 read full sources not just summaries or abstracts; assess methods and context
 trace material claims to original evidence; repeated coverage of one source is not independent confirmation
 check methods data peer review corrections and source credibility; prestige and citation counts are not proof

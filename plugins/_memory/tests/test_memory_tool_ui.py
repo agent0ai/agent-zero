@@ -38,10 +38,10 @@ def test_memory_delete_headline_uses_ids():
     assert entry["heading"] == "icon://delete Deleting memories: 123"
 
 
-def test_memory_forget_headline_uses_query():
-    entry = _tool({"action": "forget", "query": "stale"}).get_log_object()
+def test_memory_delete_headline_lists_ids():
+    entry = _tool({"action": "delete", "ids": ["123", " 456 "]}).get_log_object()
 
-    assert entry["heading"] == "icon://auto_delete Forgetting memories: stale"
+    assert entry["heading"] == "icon://delete Deleting memories: 123, 456"
 
 
 def test_headlines_fall_back_without_args():

@@ -64,12 +64,12 @@
                   <span class="model-gate-option-sub">Runs on your machine</span>
                 </button>
               </div>
-              <a href="#provider-plugins"
+              <a href="#direct-chat"
                  class="model-gate-provider-link"
                  x-show="!$store.modelGate.accountConnected"
-                 @click.prevent="$store.modelGate.openProviderPlugins()">
-                <x-icon aria-hidden="true" name="extension"></x-icon>
-                <span>or click here to browse provider plugins</span>
+                 @click.prevent="$store.modelGate.openDirectChat()">
+                <x-icon aria-hidden="true" name="terminal"></x-icon>
+                <span>or use your Claude Code, Codex, Pi, OpenCode or other coding agents inside Agent Zero</span>
               </a>
             </div>
 

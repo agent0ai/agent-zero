@@ -1,5 +1,1 @@
-~~~json
-{
-    "memories_deleted": "{{memory_count}}"
-}
-~~~
+Memories deleted: {{memory_count}}

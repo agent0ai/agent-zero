@@ -41,23 +41,24 @@ On a VPS, browser access through a reverse proxy or tunnel keeps the same OAuth 
 - Stores credentials under `usr/plugins/_oauth/gemini_api/auth.json`.
 - Uses Gemini API billing and quotas. It does not use Antigravity, Gemini Code Assist, Gemini CLI, Google AI Pro, or Google AI Ultra subscription quota.
 
-### xAI Grok (`xai_grok_oauth`)
+### Grok (`xai_grok_oauth`)
 
-- Uses xAI's browser-based PKCE flow.
-- Supports manual callback paste for remote hosts where the browser cannot reach the local callback directly.
+- Uses the device-code flow: Agent Zero shows a code, the sign-in page opens with it filled in, and the connection completes once you approve it. No callback has to reach Agent Zero, so it works the same locally, in Docker, and on a remote host.
+- Signs in with the account behind your X Subscription (Free, Plus, Premium, Super, Ultra) or an earlier SuperGrok or X Premium plan. Which tiers may use third-party sign-in is decided on the provider's side; a denied sign-in or request points to the tier, and the API-key `xai` provider remains the alternative.
+- Sends requests to the Grok API at `api.x.ai` through `/oauth/xai-grok/v1`.
 - Stores credentials under `usr/plugins/_oauth/xai_grok/auth.json`.
 
 ## Usage Plan Metadata
 
-The status API exposes `usage_plan_catalog` for subscription and billing context. It covers only connectable providers: Codex, GitHub Copilot, Google Cloud Gemini, and xAI Grok.
+The status API exposes `usage_plan_catalog` for subscription and billing context. It covers only connectable providers: Codex, GitHub Copilot, Google Cloud Gemini, and Grok.
 
 The same status response also includes `oauth_accounts`, a compact summary used by the settings modal, welcome discovery card, and onboarding wizard. Keep that summary provider-registry driven so new OAuth providers appear consistently across those surfaces.
 
-## Remote xAI Callback
+## Remote Google Cloud Callback
 
-When Agent Zero is running on a remote host, the browser may complete the xAI authorization step somewhere other than the machine serving the local callback route. In that case, paste the callback value into the xAI card.
+When Agent Zero is running on a remote host, the browser may complete the Google authorization step somewhere other than the machine serving the local callback route. In that case, paste the callback value into the Google Cloud Gemini card.
 
-The xAI card accepts any of these formats:
+The card accepts any of these formats:
 
 - Full callback URL.
 - Query string such as `?code=...&state=...`.

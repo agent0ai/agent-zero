@@ -1,5 +1,11 @@
 /* Scheduler Styles */
 
+.toast-item[data-toast-group="scheduler-save-error"] {
+  position: fixed;
+  inset: 12px 17px auto auto;
+  max-width: min(400px, calc(100vw - 34px));
+}
+
 /* ==========================================================================
    Status Badges
    ========================================================================== */
