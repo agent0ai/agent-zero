@@ -408,7 +408,7 @@ class MCPTool(Tool):
             return dict(item)
         model_dump = getattr(item, "model_dump", None)
         if callable(model_dump):
-            dumped = model_dump(mode="python")
+            dumped = model_dump(mode="json")
             if isinstance(dumped, dict):
                 return dumped
         item_vars = getattr(item, "__dict__", None)
