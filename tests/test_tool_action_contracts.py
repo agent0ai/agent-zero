@@ -65,6 +65,7 @@ class _FakeContext:
 class _FakeAgent:
     def __init__(self) -> None:
         self.data = {}
+        self.config = types.SimpleNamespace(profile="")
         self.context = _FakeContext()
         self.history = types.SimpleNamespace(output=lambda: [])
 
