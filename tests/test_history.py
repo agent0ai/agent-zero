@@ -156,6 +156,31 @@ async def test_single_exchange_topic_is_handed_off_whole(compact_history):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("closed", [True, False])
+async def test_blank_handoff_is_requested_once_more(compact_history, closed):
+    hist = compact_history
+    for i in range(11):
+        hist.add_message(bool(i % 2), str(i), tokens=1000)
+    if closed:
+        hist.new_topic()
+    hist.agent.call_utility_model.side_effect = ["", *["Short handoff"] * 3]
+    assert await hist.compress()
+    first, second = hist.agent.call_utility_model.await_args_list[:2]
+    assert first == second
+    assert "Short handoff" in [m["content"] for m in hist.output()]
+
+
+def test_summary_message_ends_with_the_task():
+    from helpers import files
+
+    record = 'ai: {"tool_name": "code_execution_tool", "tool_args": {"runtime": "terminal"}}'
+    message = files.read_prompt_file("fw.topic_summary.msg.md", ["prompts"], content=record)
+    records, task = message.split("</records>")
+    assert record in records
+    assert "do not continue it" in task
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("summary", ["  ", "bloat " * 10000])
 @pytest.mark.parametrize("closed", [True, False])
 async def test_reject_useless_handoff_without_rewriting(compact_history, summary, closed):

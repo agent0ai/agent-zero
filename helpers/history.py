@@ -297,14 +297,7 @@ class Topic(Record):
         return True
 
     async def summarize_messages(self, messages: list[Message]):
-        msg_txt = [m.output_text() for m in messages]
-        summary = await self.history.agent.call_utility_model(
-            system=self.history.agent.read_prompt("fw.topic_summary.sys.md"),
-            message=self.history.agent.read_prompt(
-                "fw.topic_summary.msg.md", content=msg_txt
-            ),
-        )
-        return summary
+        return await self.history._summarize([m.output_text() for m in messages])
 
     def to_dict(self):
         return {
@@ -348,12 +341,7 @@ class Bulk(Record):
         return False
 
     async def summarize(self):
-        self.summary = await self.history.agent.call_utility_model(
-            system=self.history.agent.read_prompt("fw.topic_summary.sys.md"),
-            message=self.history.agent.read_prompt(
-                "fw.topic_summary.msg.md", content=self.output_text()
-            ),
-        )
+        self.summary = await self.history._summarize(self.output_text())
         return self.summary
 
     def to_dict(self):
@@ -635,6 +623,15 @@ class History(Record):
         if oldest.compress_large_messages(limit):
             return True
         return await oldest.compress_attention(HISTORY_TOPIC_ATTENTION_COMPRESSION)
+
+    async def _summarize(self, content: str | list[str]) -> str:
+        system = self.agent.read_prompt("fw.topic_summary.sys.md")
+        message = self.agent.read_prompt("fw.topic_summary.msg.md", content=content)
+        summary = await self.agent.call_utility_model(system=system, message=message)
+        if not summary or not summary.strip():
+            # Gemini ends a malformed tool call with an empty reply and no error.
+            summary = await self.agent.call_utility_model(system=system, message=message)
+        return summary
 
     def _summary_budget(self) -> int:
         from plugins._model_config.helpers.model_config import get_utility_model_config

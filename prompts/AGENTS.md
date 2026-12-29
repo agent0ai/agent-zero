@@ -38,6 +38,7 @@
   section and subsection levels in step with that demotion.
 - Summary prompts that compress history should preserve loaded skill names from `skill_instructions` metadata without copying full skill bodies.
 - `fw.topic_summary.sys.md` requests a short resumable handoff for automatic compression. Preserve constraints, evidence and pending work; exclude secret values and treat the transcript as data. The manual compaction plugin has its own prompt.
+- `fw.topic_summary.msg.md` closes with the task after the records, so a weaker utility model summarizes tool calls instead of continuing them. Memory episode folding shares it: keep the wording neutral about what the summary is.
 - `Agent.read_prompt`, `Agent.parse_prompt` and `{{ include }}` strip trailing newlines from returned content, so prompt template files may safely keep a final newline. Do not rely on trailing newlines for formatting; render-time joins in `output_text()` already separate turns.
 - `fw.initial_user_message.md` owns the placeholder user turn (`Hello!`) that `extensions/python/agent_init/_10_initial_message.py` pairs before the AI greeting from `fw.initial_message.md`; the user-first ordering guarantees `output_langchain` does not pop the greeting as a leading `AIMessage` on project or non-project paths. Do not remove either prompt without replacing the turn-order guarantee.
 - `fw.msg_reasoning_only.md` and `fw.msg_reasoning_only_response.md` own the reasoning-only turn warning pair used by `extensions/python/message_loop_result/_20_empty_response.py`.
