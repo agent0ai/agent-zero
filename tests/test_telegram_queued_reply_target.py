@@ -1,68 +1,48 @@
-from helpers import message_queue as mq
+"""A Telegram answer quotes the message it answers, also when later ones are queued."""
+
+import json
+
+from agent import AgentContext
+from helpers import message_queue as mq, persist_chat
+from initialize import initialize_agent
 from plugins._telegram_integration.helpers.constants import CTX_TG_REPLY_TO
-from plugins._telegram_integration.helpers.handler import note_incoming_reply_target
 
 
-class _Context:
-    def __init__(self):
-        self.data = {CTX_TG_REPLY_TO: 11}
-        self.output_data = {}
-        self.communicated = None
+def test_queued_messages_are_quoted_in_turn_also_after_a_restart(monkeypatch):
+    sent = []
+    monkeypatch.setattr(AgentContext, "communicate", lambda self, message: sent.append(message.message))
+    context = AgentContext(config=initialize_agent())
+    try:
+        context.data[CTX_TG_REPLY_TO] = 11  # the answer in flight
+        mq.add(context, "second", context_updates={CTX_TG_REPLY_TO: 22})
+        mq.add(context, "third", context_updates={CTX_TG_REPLY_TO: 33})
+        assert context.data[CTX_TG_REPLY_TO] == 11
+        assert "context_updates" not in context.output_data[mq.QUEUE_KEY][0]
 
-    def get_data(self, key, recursive=True):
-        return self.data.get(key)
+        saved = json.loads(persist_chat.export_json_chat(context))
+        AgentContext.remove(context.id)
+        context = persist_chat._deserialize_context(saved)
 
-    def set_data(self, key, value, recursive=True):
-        self.data[key] = value
-
-    def set_output_data(self, key, value, recursive=True):
-        self.output_data[key] = value
-
-    def communicate(self, message):
-        self.communicated = message
-
-
-def test_message_queued_during_a_run_keeps_the_inflight_reply_target():
-    context = _Context()
-    item = {}
-
-    note_incoming_reply_target(context, 22, running=True, queue_item=item)
-
-    assert context.data[CTX_TG_REPLY_TO] == 11
-    assert item["context_updates"][CTX_TG_REPLY_TO] == 22
+        assert mq.send_next(context)
+        assert context.data[CTX_TG_REPLY_TO] == 22
+        assert mq.send_next(context)
+        assert context.data[CTX_TG_REPLY_TO] == 33
+        assert sent == ["second", "third"]
+    finally:
+        AgentContext.remove(context.id)
 
 
-def test_message_that_starts_a_run_becomes_the_reply_target():
-    context = _Context()
+def test_a_batch_quotes_its_oldest_message(monkeypatch):
+    sent = []
+    monkeypatch.setattr(AgentContext, "communicate", lambda self, message: sent.append(message.message))
+    context = AgentContext(config=initialize_agent())
+    try:
+        mq.add(context, "from the web UI")
+        mq.add(context, "first", context_updates={CTX_TG_REPLY_TO: 21})
+        mq.add(context, "second", context_updates={CTX_TG_REPLY_TO: 22})
 
-    note_incoming_reply_target(context, 22, running=False)
-
-    assert context.data[CTX_TG_REPLY_TO] == 22
-
-
-def test_sending_a_queued_message_restores_its_reply_target(monkeypatch):
-    context = _Context()
-    monkeypatch.setattr(mq, "log_user_message", lambda *args, **kwargs: None)
-
-    mq.send_message(
-        context,
-        {
-            "text": "And goodbye",
-            "attachments": [],
-            "context_updates": {CTX_TG_REPLY_TO: 22},
-        },
-    )
-
-    assert context.data[CTX_TG_REPLY_TO] == 22
-
-
-def test_aggregated_queue_quotes_the_oldest_stored_reply_target(monkeypatch):
-    context = _Context()
-    monkeypatch.setattr(mq, "log_user_message", lambda *args, **kwargs: None)
-    context.set_data(mq.QUEUE_KEY, [
-        {"id": "a", "seq": 1, "text": "first", "attachments": [], "context_updates": {CTX_TG_REPLY_TO: 21}},
-        {"id": "b", "seq": 2, "text": "second", "attachments": [], "context_updates": {CTX_TG_REPLY_TO: 22}},
-    ])
-
-    assert mq.send_all_aggregated(context) == 2
-    assert context.data[CTX_TG_REPLY_TO] == 21
+        assert mq.send_all_aggregated(context) == 3
+        assert context.data[CTX_TG_REPLY_TO] == 21
+        assert len(sent) == 1
+    finally:
+        AgentContext.remove(context.id)

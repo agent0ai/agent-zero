@@ -28,6 +28,7 @@
 - Render text/script results and supported effects in Telegram. Browser-only settings return guidance instead of pretending to open a modal; host computer permissions remain controlled by Launcher/CLI.
 - Settings menus and every settings callback require the current sender to pass both `allowed_users` and the separate `admin_users` list; an omitted or empty administrator list grants nobody settings access. Derive administration from the current bot configuration for each event, never from context or callback data.
 - Permission callbacks bind canonical tool IDs to the current context/project/profile, revalidate the live catalog, and refuse changes during an active run. Required tools stay outside the menu. Plugin toggles are instance-wide, protect always-enabled plugins, and keep Telegram/Commands enabled so the connection remains controllable.
+- An answer quotes the message it answers. A message that starts a run sets the quote target; one received during a run stores its target on the queue item (`context_updates`), so the answer in flight keeps its own and the queued message is quoted when it is sent.
 - `/new` creates and binds a fresh context without resetting the previous chat. `/clear` retains Telegram's existing reset behavior. Compaction confirms the current idle context and uses the existing backup-producing compactor.
 - Restart bots when their token, delivery mode, group mode, webhook URL, or webhook secret changes. Polling may start on the next job-loop tick after saving settings.
 - Webhook dispatch requires an active webhook and a matching nonempty secret header. Setup requires a random 32–256 character secret using letters, digits, `_` or `-`; polling and webhook removal revoke HTTP delivery.
@@ -53,6 +54,7 @@
 ## Verification
 
 - Smoke-test connection checks, polling or webhook delivery, per-user context reuse, attachments, and replies when practical.
+- Run `tests/test_telegram_queued_reply_target.py` for quote targets of queued messages.
 - Run `tests/test_telegram_config_scope.py` for all scopes, duplicate-token shutdown, inherited activation, current authorization, revocation, and session isolation.
 - Run `tests/test_telegram_migration.py` for exact configuration/state preservation, private backups, webhook-secret upgrades, symlink preservation, and retry after interrupted or failed writes.
 - Run `python -m pytest -q tests/test_telegram_commands.py tests/test_telegram_webhook_security.py` for command routing, menu bounds, configuration normalization, bot lifecycle, stamp-gated event polling, and administrator-only policy persistence and revocation regressions.

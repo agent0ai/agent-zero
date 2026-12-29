@@ -204,8 +204,12 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
     )
 
     if context.is_running():
-        item = mq.add(context, user_msg, attachments)
-        note_incoming_reply_target(context, message.message_id, running=True, queue_item=item)
+        # The answer in flight keeps quoting its own message. This one is quoted
+        # once the queue sends it.
+        item = mq.add(
+            context, user_msg, attachments,
+            context_updates={CTX_TG_REPLY_TO: message.message_id},
+        )
         save_tmp_chat(context)
         await _send_with_temp_bot(
             instance.bot.token,
@@ -216,7 +220,7 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
         )
         return
 
-    note_incoming_reply_target(context, message.message_id, running=False)
+    context.data[CTX_TG_REPLY_TO] = message.message_id
 
     # Start persistent typing indicator (thread-based, works across event loops)
     typing_stop = _start_typing(instance.bot.token, message.chat.id)
@@ -324,16 +328,16 @@ async def handle_callback_query(query: CallbackQuery, bot_name: str, bot_cfg: di
 
     msg_id = str(uuid.uuid4())
     if context.is_running():
-        item = mq.add(context, user_msg, [])
-        note_incoming_reply_target(
-            context, query.message.message_id, running=True, queue_item=item,
+        mq.add(
+            context, user_msg, [],
+            context_updates={CTX_TG_REPLY_TO: query.message.message_id},
         )
         save_tmp_chat(context)
         if instance:
             await slash_commands.reply(instance.bot.token, query.message.chat.id,
                 query.message.message_id, "Message queued. Use /send to flush it or /steer to intervene.")
         return
-    note_incoming_reply_target(context, query.message.message_id, running=False)
+    context.data[CTX_TG_REPLY_TO] = query.message.message_id
     mq.log_user_message(context, user_msg, [], message_id=msg_id, source=" (telegram)")
     context.communicate(UserMessage(message=user_msg, id=msg_id))
     save_tmp_chat(context)
@@ -532,23 +536,6 @@ async def _download_attachments(bot, message: TgMessage, bot_name: str = "") -> 
             paths.append(path)
 
     return paths
-
-def note_incoming_reply_target(
-    context, message_id: int, *, running: bool, queue_item: dict | None = None,
-) -> None:
-    """Pin the Telegram quote to the message this run is answering.
-
-    A message accepted while a run is active only joins the queue. Writing it
-    into CTX_TG_REPLY_TO would make the in-flight answer quote that later
-    message. The id is restored when the queued item is sent.
-    """
-    if running:
-        if queue_item is not None:
-            updates = queue_item.setdefault("context_updates", {})
-            updates[CTX_TG_REPLY_TO] = message_id
-        return
-    context.data[CTX_TG_REPLY_TO] = message_id
-
 
 # Reply sending (called from process_chain_end extension)
 

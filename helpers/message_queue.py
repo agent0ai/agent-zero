@@ -47,8 +47,13 @@ def add(
     text: str,
     attachments: list[str] | None = None,
     item_id: str | None = None,
+    context_updates: dict | None = None,
 ) -> dict:
-    """Add message to queue. Attachments should be filenames, will be converted to full paths."""
+    """Add message to queue. Attachments should be filenames, will be converted to full paths.
+
+    context_updates is context data to set when this message is sent, for state
+    that belongs to the message and not to the run in flight.
+    """
     queue = get_queue(context)
     
     # Convert filenames to full paths
@@ -65,6 +70,8 @@ def add(
         "text": text,
         "attachments": full_paths,
     }
+    if context_updates:
+        item["context_updates"] = dict(context_updates)
     queue.append(item)
     context.set_data(QUEUE_KEY, queue)
     _sync_output(context)
