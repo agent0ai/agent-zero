@@ -524,6 +524,22 @@ class MCPTool(Tool):
 
             notes.append(self._summarize_unknown_item(item, "unknown"))
 
+        structured = getattr(response, "structuredContent", None)
+        if structured is not None:
+            # MCP servers may also send a JSON text block for older clients.
+            rendered = json.dumps(structured, ensure_ascii=False, sort_keys=True)
+            for text in text_parts:
+                if not text.startswith("{"):
+                    continue
+                try:
+                    # Compare JSON so that true and 1 remain distinct.
+                    if json.dumps(json.loads(text), ensure_ascii=False, sort_keys=True) == rendered:
+                        break
+                except (ValueError, RecursionError):
+                    continue
+            else:
+                text_parts.append(self._format_resource_text(rendered))
+
         message = "\n\n".join(part for part in [*text_parts, *notes] if part.strip())
         if not message and content_items:
             message = "MCP tool returned content that could not be rendered as text."
