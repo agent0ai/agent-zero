@@ -534,6 +534,8 @@ def _structured_result_history(module, monkeypatch, payload, *texts):
         (["2 matches"], {"items": ["茶", "coffee"]}),
         (["{no matches}"], {}),
         (['{"value": 1}'], {"value": True}),
+        ([], {"result": "sunny"}),
+        (["Created"], {"result": {"id": 7}}),
     ],
 )
 def test_mcp_structured_result_reaches_history(mcp_handler_module, monkeypatch, texts, payload):
@@ -542,6 +544,20 @@ def test_mcp_structured_result_reaches_history(mcp_handler_module, monkeypatch, 
     *prefix, rendered = message.split("\n\n")
     assert prefix == texts
     assert json.loads(rendered) == payload
+
+
+@pytest.mark.parametrize(
+    ("texts", "payload"),
+    [
+        (["sunny"], {"result": "sunny"}),
+        (["42"], {"result": 42}),
+        (["a", "b"], {"result": ["a", "b"]}),
+    ],
+)
+def test_mcp_wrapped_plain_result_is_not_repeated(mcp_handler_module, monkeypatch, texts, payload):
+    module, _ = mcp_handler_module
+    message = _structured_result_history(module, monkeypatch, payload, *texts)
+    assert message == "\n\n".join(texts)
 
 
 def test_mcp_structured_result_keeps_the_servers_json_copy(mcp_handler_module, monkeypatch):

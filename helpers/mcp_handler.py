@@ -525,6 +525,14 @@ class MCPTool(Tool):
             notes.append(self._summarize_unknown_item(item, "unknown"))
 
         structured = getattr(response, "structuredContent", None)
+        if (
+            text_parts
+            and isinstance(structured, dict)
+            and list(structured) == ["result"]
+            and not isinstance(structured["result"], dict)
+        ):
+            # The Python MCP SDKs wrap a plain return value like this and send it as text too.
+            structured = None
         if structured is not None:
             # MCP servers may also send a JSON text block for older clients.
             rendered = json.dumps(structured, ensure_ascii=False, sort_keys=True)
