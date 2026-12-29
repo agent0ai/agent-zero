@@ -536,6 +536,11 @@ def _structured_result_history(module, monkeypatch, payload, *texts):
         (['{"value": 1}'], {"value": True}),
         ([], {"result": "sunny"}),
         (["Created"], {"result": {"id": 7}}),
+        (["2 matches"], {"result": ["茶", "coffee"]}),
+        (["Done"], {"result": 42}),
+        (["Forecast"], {"result": "sunny"}),
+        (["1"], {"result": True}),
+        (["a", "b"], {"result": ["a", "c"]}),
     ],
 )
 def test_mcp_structured_result_reaches_history(mcp_handler_module, monkeypatch, texts, payload):
@@ -552,6 +557,8 @@ def test_mcp_structured_result_reaches_history(mcp_handler_module, monkeypatch, 
         (["sunny"], {"result": "sunny"}),
         (["42"], {"result": 42}),
         (["a", "b"], {"result": ["a", "b"]}),
+        (['[1,2]'], {"result": [1, 2]}),
+        (['{"b":2, "a":1}', "true"], {"result": [{"a": 1, "b": 2}, True]}),
     ],
 )
 def test_mcp_wrapped_plain_result_is_not_repeated(mcp_handler_module, monkeypatch, texts, payload):
