@@ -28,6 +28,12 @@ def _get_user_plugins_dir() -> str:
     return files.get_abs_path(files.USER_DIR, files.PLUGINS_DIR)
 
 
+def _get_staging_dir() -> str:
+    """Return a new path in usr/ to prepare a plugin in: moved files keep the permissions of the folder they were created in."""
+    temp_name = f"tmp_plugin_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+    return files.get_abs_path(files.USER_DIR, ".plugin_installs", temp_name)
+
+
 def _get_plugin_name(meta: PluginMetadata) -> str:
     plugin_name = (meta.name or "").strip()
     if not plugin_name:
@@ -93,9 +99,7 @@ def install_from_zip(zip_path: str, original_filename: str | None = None) -> dic
     """Extract ZIP, find plugin.yaml, move its parent to usr/plugins/.
     Returns dict with plugin name and metadata.
     Cleans up tmp files regardless of outcome."""
-    temp_name = f"tmp_plugin_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
-    extract_dir = files.get_abs_path(files.TEMP_DIR, "plugin_installs", temp_name)
-    extract_dir = files.create_dir_safe(extract_dir)
+    extract_dir = files.create_dir_safe(_get_staging_dir())
     dest = ""
 
     try:
@@ -186,8 +190,7 @@ def install_from_git(url: str, token: str | None = None, plugin_name: str = "", 
     Returns dict with plugin name and metadata."""
     from helpers.git import clone_repo
 
-    temp_name = f"tmp_plugin_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
-    git_dir = files.get_abs_path(files.TEMP_DIR, "plugins_installer", temp_name)
+    git_dir = _get_staging_dir()
 
     try:
         files.create_dir_safe(git_dir)

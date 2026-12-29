@@ -37,7 +37,7 @@ from mcp.client.stdio import stdio_client
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.message import SessionMessage
-from mcp.types import CallToolResult, ListToolsResult
+from mcp.types import CallToolResult, ListToolsResult, PaginatedRequestParams
 from anyio.streams.memory import (
     MemoryObjectReceiveStream,
     MemoryObjectSendStream,
@@ -408,7 +408,7 @@ class MCPTool(Tool):
             return dict(item)
         model_dump = getattr(item, "model_dump", None)
         if callable(model_dump):
-            dumped = model_dump(mode="python")
+            dumped = model_dump(mode="json")
             if isinstance(dumped, dict):
                 return dumped
         item_vars = getattr(item, "__dict__", None)
@@ -523,6 +523,30 @@ class MCPTool(Tool):
                 continue
 
             notes.append(self._summarize_unknown_item(item, "unknown"))
+
+        structured = getattr(response, "structuredContent", None)
+        if (
+            text_parts
+            and isinstance(structured, dict)
+            and list(structured) == ["result"]
+            and not isinstance(structured["result"], dict)
+        ):
+            # The Python MCP SDKs wrap a plain return value like this and send it as text too.
+            structured = None
+        if structured is not None:
+            # MCP servers may also send a JSON text block for older clients.
+            rendered = json.dumps(structured, ensure_ascii=False, sort_keys=True)
+            for text in text_parts:
+                if not text.startswith("{"):
+                    continue
+                try:
+                    # Compare JSON so that true and 1 remain distinct.
+                    if json.dumps(json.loads(text), ensure_ascii=False, sort_keys=True) == rendered:
+                        break
+                except (ValueError, RecursionError):
+                    continue
+            else:
+                text_parts.append(self._format_resource_text(rendered))
 
         message = "\n\n".join(part for part in [*text_parts, *notes] if part.strip())
         if not message and content_items:
@@ -1572,15 +1596,26 @@ class MCPClientBase(ABC):
             )
 
         async def list_tools_op(current_session: ClientSession):
-            response: ListToolsResult = await current_session.list_tools()
-            tools = [
-                {
-                    "name": tool.name,
-                    "description": tool.description,
-                    "input_schema": tool.inputSchema,
-                }
-                for tool in response.tools
-            ]
+            tools = []
+            cursor = None
+            seen_cursors: set[str] = set()
+            # Stop on a repeated cursor so a buggy server cannot loop forever.
+            while True:
+                response: ListToolsResult = await current_session.list_tools(
+                    params=PaginatedRequestParams(cursor=cursor) if cursor else None
+                )
+                tools.extend(
+                    {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "input_schema": tool.inputSchema,
+                    }
+                    for tool in response.tools
+                )
+                cursor = response.nextCursor
+                if not cursor or cursor in seen_cursors:
+                    break
+                seen_cursors.add(cursor)
             return tools, initialized.get("instructions", "")
 
         try:

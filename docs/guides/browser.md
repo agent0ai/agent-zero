@@ -52,11 +52,12 @@ for common tasks and connect browser results to the rest of Agent Zero.
 In **Host access**, enabling **Browser** grants DevTools control of the selected
 Chromium profile, including its signed-in tabs and browser-level operations.
 The file upload and named screenshot actions also honor the connector's Files
-permissions. In Agent Editor, **Skills → browser-automation** controls the
-whole Browser capability, including CDP. Blocking the skill takes effect on
-the next Browser call, including in a chat that loaded it earlier.
-On upgrade, a saved Tool Access denial of Browser or any of its former actions
-blocks the entire capability and hides the Browser plugin's skills in that scope.
+permissions. In Agent Editor, **Tools → Browser** and **Skills →
+browser-automation** each control the whole Browser capability, including CDP.
+Blocking either takes effect on the next Browser call, including in a chat that
+loaded the skill earlier. Blocking the tool also hides the Browser plugin's
+skills in that scope. On upgrade, a saved denial of any former Browser action
+does the same.
 
 ![Browser tool history](../res/usage/browser/browser-tool-history-expanded.png)
 
@@ -184,6 +185,19 @@ To upload a file from your computer, share its folder through the connector and 
 > Canvas is not a stream of your personal browser window.
 
 For setup details, profiles, and troubleshooting, see the [A0 CLI Connector guide](a0-cli-connector.md#host-browser).
+
+### Connect to a browser over WSS
+
+If you already run a dedicated Chromium browser on another machine, choose
+**Custom endpoint** and enter its full browser-level `wss://` URL. Keep any
+path and query string intact and make sure the URL is reachable from the
+machine running A0 CLI. The browser must already be running.
+
+Test the connection in a disposable profile. Open a test page, check that the
+agent reads its title, disconnect A0 CLI, then reconnect with the same URL and
+check that the tab is still there. Disconnecting the connector releases its
+connection and leaves the browser running. Keep the endpoint private and
+revoke it when you finish testing if your provider supports revocation.
 
 ## Chrome Extensions
 

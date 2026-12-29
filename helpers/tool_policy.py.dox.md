@@ -17,6 +17,7 @@
 - `tool_prompt_description` owns compact editor catalog summaries; Responses owns full native tool descriptions and schema projection.
 - `resolve_tool` returns the effective decision and provenance.
 - `get_tool_actions` and `allowed_tool_actions` expose the resolved bundled action contract and allowed actions; catalog entries carry an `actions` list for editor projection.
+- `include_allowed(agent, path)` is the extensible question both `§§include` hooks ask before reading a file for an agent. Core answers yes and names no tool; the Tool Access plugin narrows it.
 - `ensure_tool_allowed` raises the stable repairable runtime policy error and
   accepts the source path of the loaded tool or an explicit canonical ID from
   transports that already resolved one.
@@ -46,7 +47,7 @@
   invocation supplies its explicit namespaced ID.
 - Registered skill handlers use their declared plugin identity. Refuse an inactive skill before applying ordinary Tool Access, return the declaration with allowed decisions, and recheck the selected binding during execution.
 - Moved bundled tools honor their saved core IDs; behavior adjustment honors its old plugin/spelling ID. Matching legacy IDs remain editable in the catalog while their replacement is available. Explicit blocks win across both IDs; unrelated profile overrides retain their own identity.
-- Unified memory checks both its tool-wide ID and the corresponding legacy action ID. Without an action, discovery exposes memory if any action is allowed; execution checks the requested action through `ensure_tool_allowed`. Legacy memory names stay action-specific, and a tool-wide block also blocks those aliases.
+- Unified memory checks both its tool-wide ID and the corresponding legacy action ID. Without an action, discovery exposes memory if any action is allowed; execution checks the requested action through `ensure_tool_allowed`. Legacy memory names stay action-specific, and a tool-wide block also blocks those aliases. The retired `memory_forget` ID is a legacy ID of `memory_delete`: runtime checks and the editor read a saved forget rule as the delete rule, and an explicit block on either blocks delete.
 - Bundled multi-action tools, including registered skill handlers with a bundled action contract, check whole-tool and action IDs with explicit-block precedence. Discovery exposes a tool when any action is allowed. Execution supplies `tool_args` (including an empty dict) to resolve defaults and compound operations. Omitting both arguments and action is a discovery query.
 - `allowed_tool_actions` supplies allowed action enums for registered multi-action tools. `allowed_memory_actions` remains a compatibility wrapper. Custom/profile implementations do not inherit bundled action contracts.
 - Plugin IDs are derived relative to the canonical roots from `helpers.plugins`,

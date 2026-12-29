@@ -234,11 +234,20 @@ function mountOverflow(row) {
     for (const item of [...items].reverse()) {
       if (used <= available) break;
       const record = records.get(item);
-      if (!record) continue;
+      if (!record || item.matches("[data-overflow-keep]")) continue;
       const css = getComputedStyle(item);
       used -= item.getBoundingClientRect().width + (parseFloat(css.marginLeft) || 0) + (parseFloat(css.marginRight) || 0) + gap;
       overflowed.unshift(record);
       item.classList.add("overflow-hidden");
+    }
+    // dividers follow visible adjacency: a section edge shows only when another section stays visible before it
+    let section = null;
+    for (const item of items) {
+      if (item.classList.contains("overflow-hidden")) continue;
+      const owner = item.closest?.("[data-overflow-section]");
+      const next = owner ? owner.dataset.overflowSection : section;
+      item.classList.toggle("overflow-divider", section !== null && next !== section);
+      section = next;
     }
     for (const record of records.values()) {
       if (!overflowed.includes(record)) record.entry.remove();

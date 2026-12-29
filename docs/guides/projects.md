@@ -84,6 +84,11 @@ When this project is active:
 That is enough. A project prompt does not need to be a constitution. Start small,
 then improve it when you notice what the agent should do differently.
 
+If the project folder has an `AGENTS.md`, Agent Zero follows it too. An
+`AGENTS.md` in a subfolder adds rules for the files inside it: Agent Zero sees it
+the first time it opens or edits a file there, and the nearest file wins when
+rules disagree.
+
 ## Activate A Project
 
 Open or create a chat. In the top-right corner, click the project picker. It may

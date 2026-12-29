@@ -51,48 +51,28 @@ class FakeVectorSearch:
         self.embedding_function = FakeEmbeddings()
         self.docs = [
             (Document(page_content="main", metadata={"area": "main"}), 0.8),
-            (Document(page_content="solution", metadata={"area": "solutions"}), 0.7),
+            (Document(page_content="fragment", metadata={"area": "fragments"}), 0.7),
             (Document(page_content="weak", metadata={"area": "main"}), 0.2),
         ]
         self.embeddings: list[list[float]] = []
 
-    def search(self, embedding, k, filter):
+    def search(self, embedding, k, filter, floor=None):
         self.embeddings.append(embedding)
         return [(doc, score) for doc, score in self.docs if filter(doc.metadata)][:k]
 
 
-def test_memory_forget_removes_exact_matches_and_derived_fragments():
-    main = Document(
-        page_content="User currently prefers memory cleanup token banana-397.",
-        metadata={"id": "main-1", "area": "main"},
-    )
-    fragment = Document(
-        page_content="Derived note from old preference.",
-        metadata={
-            "id": "fragment-1",
-            "area": "fragments",
-            "consolidated_from": ["main-1"],
-        },
-    )
-    unrelated = Document(
-        page_content="Unrelated memory about project setup.",
-        metadata={"id": "other-1", "area": "main"},
-    )
-    fake_db = FakeFaiss([main, fragment, unrelated])
+def test_similarity_delete_never_matches_by_substring():
+    # the retired forget also deleted every record whose text or metadata contained the query
+    docs = [
+        Document(page_content="User prefers the dark roast.", metadata={"id": "main-1", "area": "main"}),
+        Document(page_content="Reviewed the login flow.", metadata={"id": "episode-1", "area": "episodes"}),
+    ]
+    fake_db = FakeFaiss(docs)
     memory = Memory(fake_db, memory_subdir="test")
 
-    removed = asyncio.run(
-        memory.delete_documents_by_query(
-            query="banana-397",
-            threshold=0.99,
-            include_exact=True,
-            cascade=True,
-        )
-    )
-
-    assert {doc.metadata["id"] for doc in removed} == {"main-1", "fragment-1"}
-    assert fake_db.deleted == ["main-1", "fragment-1"]
-    assert set(fake_db.docs) == {"other-1"}
+    for query in ("the", "area", "main"):
+        assert asyncio.run(memory.delete_documents_by_query(query=query, threshold=0.99)) == []
+    assert fake_db.deleted == [] and len(fake_db.docs) == 2
 
 
 def test_memory_delete_cascades_even_when_original_id_is_already_missing():
@@ -129,18 +109,18 @@ def test_memory_reuses_one_query_embedding_across_filtered_searches():
             filter="area == 'main'",
             embedding=embedding,
         )
-        solutions = await memory.search_similarity_threshold(
+        fragments = await memory.search_similarity_threshold(
             query="shared recall query",
             limit=8,
             threshold=0.7,
-            filter="area == 'solutions'",
+            filter="area == 'fragments'",
             embedding=embedding,
         )
-        return memories, solutions
+        return memories, fragments
 
-    memories, solutions = asyncio.run(search())
+    memories, fragments = asyncio.run(search())
 
     assert fake_db.embedding_function.queries == ["shared recall query"]
     assert fake_db.embeddings == [[0.25, 0.75], [0.25, 0.75]]
     assert [doc.page_content for doc in memories] == ["main"]
-    assert [doc.page_content for doc in solutions] == ["solution"]
+    assert [doc.page_content for doc in fragments] == ["fragment"]

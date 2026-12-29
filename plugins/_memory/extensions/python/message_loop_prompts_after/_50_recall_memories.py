@@ -4,6 +4,7 @@ from agent import LoopData
 from helpers import cache, dirty_json, errors, log, plugins
 
 # Direct import - this extension lives inside the memory plugin
+from plugins._memory.helpers.episodes import dated, recall_filter
 from plugins._memory.helpers.memory import Memory, get_agent_memory_subdir
 from plugins._memory.tools.memory import DEFAULT_THRESHOLD as DEFAULT_MEMORY_THRESHOLD
 
@@ -19,10 +20,10 @@ SEARCH_TIMEOUT = 30
 def apply_recall_result(loop_data: LoopData, result: dict | None):
     extras = loop_data.extras_persistent
     extras.pop("memories", None)
-    extras.pop("solutions", None)
+    extras.pop("episodes", None)
     if not isinstance(result, dict):
         return
-    for key in ("memories", "solutions"):
+    for key in ("memories", "episodes"):
         if result.get(key):
             extras[key] = result[key]
 
@@ -37,9 +38,8 @@ class RecallMemories(Extension):
     # INTERVAL = 3
     # HISTORY = 10000
     # MEMORIES_MAX_SEARCH = 12
-    # SOLUTIONS_MAX_SEARCH = 8
     # MEMORIES_MAX_RESULT = 5
-    # SOLUTIONS_MAX_RESULT = 3
+    # EPISODES_MAX_RESULT = 3
     # THRESHOLD = DEFAULT_MEMORY_THRESHOLD
 
     async def execute(self, loop_data: LoopData = LoopData(), **kwargs):
@@ -188,9 +188,13 @@ class RecallMemories(Extension):
                 )
                 return {}
         
-        # otherwise use the message and history as query
+        # otherwise search for the request alone: the embedding model reads only the start
+        # of a text, and history (the greeting first) would take most of that from the request
         else:
-            query = user_instruction + "\n\n" + history
+            content = loop_data.user_message.content if loop_data.user_message else ""
+            if isinstance(content, dict):
+                content = content.get("user_message") or content.get("user_intervention") or ""
+            query = str(content).strip()
 
         # if there is no query (or just dash by the LLM), do not continue
         if not query or len(query) <= 3:
@@ -213,29 +217,30 @@ class RecallMemories(Extension):
             query=query,
             limit=set["memory_recall_memories_max_search"],
             threshold=set["memory_recall_similarity_threshold"],
-            filter=f"area == '{Memory.Area.MAIN.value}' or area == '{Memory.Area.FRAGMENTS.value}'",  # exclude solutions
+            filter=f"area == '{Memory.Area.MAIN.value}' or area == '{Memory.Area.FRAGMENTS.value}'",  # exclude episodes
             embedding=embedding,
         )
 
-        # search for solutions
-        solutions = await db.search_similarity_threshold(
+        # search for episodes; the setting is newer than configs saved before it
+        episodes_max_result = set.get("memory_recall_episodes_max_result", 3)
+        episodes = await db.search_similarity_threshold(
             query=query,
-            limit=set["memory_recall_solutions_max_search"],
+            limit=episodes_max_result,
             threshold=set["memory_recall_similarity_threshold"],
-            filter=f"area == '{Memory.Area.SOLUTIONS.value}'",  # exclude solutions
+            filter=recall_filter(self.agent),  # not what the agent's history already holds
             embedding=embedding,
         )
 
-        if not memories and not solutions:
+        if not memories and not episodes:
             log_item.update(
-                heading="No memories or solutions found",
+                heading="No memories or episodes found",
             )
             return {}
 
         # if post filtering is enabled
         if set["memory_recall_post_filter"]:
-            # assemble an enumerated dict of memories and solutions for AI validation
-            mems_list = {i: memory.page_content for i, memory in enumerate(memories + solutions)}
+            # assemble an enumerated dict of memories and episodes for AI validation
+            mems_list = {i: memory.page_content for i, memory in enumerate(memories + episodes)}
 
             # call AI to validate the memories
             try:
@@ -250,9 +255,9 @@ class RecallMemories(Extension):
                 )
                 filter_inds = dirty_json.try_parse(filter)
 
-                # filter memories and solutions based on filter_inds
+                # filter memories and episodes based on filter_inds
                 filtered_memories = []
-                filtered_solutions = []
+                filtered_episodes = []
                 mem_len = len(memories)
 
                 # process each index in filter_inds
@@ -264,14 +269,14 @@ class RecallMemories(Extension):
                                 # this is a memory
                                 filtered_memories.append(memories[idx])
                             else:
-                                # this is a solution, adjust index
-                                sol_idx = idx - mem_len
-                                if sol_idx < len(solutions):
-                                    filtered_solutions.append(solutions[sol_idx])
+                                # this is an episode, adjust index
+                                epi_idx = idx - mem_len
+                                if epi_idx < len(episodes):
+                                    filtered_episodes.append(episodes[epi_idx])
 
                 # replace original lists with filtered ones
                 memories = filtered_memories
-                solutions = filtered_solutions
+                episodes = filtered_episodes
 
             except Exception as e:
                 err = errors.format_error(e)
@@ -281,31 +286,31 @@ class RecallMemories(Extension):
                 filter_inds = []
 
 
-        # limit the number of memories and solutions
+        # limit the number of memories and episodes
         memories = memories[: set["memory_recall_memories_max_result"]]
-        solutions = solutions[: set["memory_recall_solutions_max_result"]]
+        episodes = episodes[: episodes_max_result]
 
         # log the search result
         log_item.update(
-            heading=f"{len(memories)} memories and {len(solutions)} relevant solutions found",
+            heading=f"{len(memories)} memories and {len(episodes)} relevant episodes found",
         )
 
         memories_txt = "\n\n".join([mem.page_content for mem in memories]) if memories else ""
-        solutions_txt = "\n\n".join([sol.page_content for sol in solutions]) if solutions else ""
+        episodes_txt = "\n\n".join([dated(epi) for epi in episodes]) if episodes else ""
 
         # log the full results
         if memories_txt:
             log_item.update(memories=memories_txt)
-        if solutions_txt:
-            log_item.update(solutions=solutions_txt)
+        if episodes_txt:
+            log_item.update(episodes=episodes_txt)
 
         result = {}
         if memories_txt:
             result["memories"] = self.agent.parse_prompt(
                 "agent.system.memories.md", memories=memories_txt
             )
-        if solutions_txt:
-            result["solutions"] = self.agent.parse_prompt(
-                "agent.system.solutions.md", solutions=solutions_txt
+        if episodes_txt:
+            result["episodes"] = self.agent.parse_prompt(
+                "agent.system.episodes.md", episodes=episodes_txt
             )
         return result

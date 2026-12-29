@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Callable
 
 from helpers import guids
 from helpers.print_style import PrintStyle
@@ -16,7 +16,7 @@ from .native_store import NativeStore
 from enum import Enum
 from agent import Agent, AgentContext
 import models
-from simpleeval import simple_eval
+from simpleeval import NameNotDefined, simple_eval
 
 
 class Memory:
@@ -24,7 +24,7 @@ class Memory:
     class Area(Enum):
         MAIN = "main"
         FRAGMENTS = "fragments"
-        SOLUTIONS = "solutions"
+        EPISODES = "episodes"
 
     index: dict[str, "NativeStore"] = {}
 
@@ -108,13 +108,16 @@ class Memory:
         PrintStyle.standard("Initializing VectorDB...")
 
         if log_item:
-            log_item.stream(progress="\nInitializing VectorDB")
+            log_item.stream(progress="Initializing VectorDB")
 
         model = models.get_embedding_model(model_config.provider, model_config.name, **model_config.build_kwargs())
         identity = [model_config.provider, model_config.name]
         cache = None if in_memory else files.get_abs_path("tmp/memory/embeddings")
         db = NativeStore(abs_db_dir(memory_subdir), model, identity, files.safe_file_name("_".join(identity)), cache)
-        return db, db.initialize()
+        created = db.initialize()
+        # The solutions area is retired; its records live on as ordinary memories.
+        db.rename_area("solutions", Memory.Area.MAIN.value)
+        return db, created
 
     def __init__(
         self,
@@ -184,7 +187,7 @@ class Memory:
                 recursive=False,
             )
             # subdirectories go to their folders
-            for area in Memory.Area:
+            for area in (Memory.Area.MAIN, Memory.Area.FRAGMENTS):
                 index = knowledge_import.load_knowledge(
                     log_item,
                     # files.get_abs_path("knowledge", kn_dir, area.value),
@@ -207,34 +210,34 @@ class Memory:
         query: str,
         limit: int,
         threshold: float,
-        filter: str = "",
+        filter: str | Callable[[dict], bool] = "",
         embedding: list[float] | None = None,
     ):
         scored = await self.search_similarity_threshold_with_scores(query, limit, threshold, filter, embedding)
         return [doc for doc, _ in scored]
 
     async def search_similarity_threshold_with_scores(
-        self, query: str, limit: int, threshold: float, filter: str = "",
+        self, query: str, limit: int, threshold: float, filter: str | Callable[[dict], bool] = "",
         embedding: list[float] | None = None,
     ) -> list[tuple[Document, float]]:
         if embedding is None:
             embedding = await self.embed_query(query)
-        predicate = Memory._get_comparator(filter) if filter else None
-        hits = await asyncio.to_thread(self.db.search, embedding, limit, predicate)
+        predicate = filter if callable(filter) else Memory._get_comparator(filter) if filter else None
+        floor = 2 * threshold - 1 - 1e-6  # the raw score at which _cosine_normalizer reaches the threshold
+        hits = await asyncio.to_thread(self.db.search, embedding, limit, predicate, floor)
         return [(doc, score) for doc, raw in hits if (score := Memory._cosine_normalizer(raw)) >= threshold]
 
+    def list_documents(self, filter: str = "") -> list[Document]:
+        comparator = Memory._get_comparator(filter) if filter else None
+        docs = [doc for doc in self.db.get_all_docs().values() if not comparator or comparator(doc.metadata)]
+        # Episodes carry the time they cover in "end"; other memories the time they were saved.
+        return sorted(docs, key=lambda doc: str(doc.metadata.get("end") or doc.metadata.get("timestamp") or ""), reverse=True)
+
     async def delete_documents_by_query(
-        self,
-        query: str,
-        threshold: float,
-        filter: str = "",
-        *,
-        include_exact: bool = False,
-        cascade: bool = False,
+        self, query: str, threshold: float, filter: str = ""
     ):
         k = 100
         removed = []
-        removed_ids: set[str] = set()
 
         while True:
             # Perform similarity search with score
@@ -243,33 +246,14 @@ class Memory:
             )
             removed += docs
 
-            # Extract document IDs and filter based on score
-            document_ids = [result.metadata["id"] for result in docs]
-            removed_ids.update(str(doc_id) for doc_id in document_ids)
-
             # Delete documents with IDs over the threshold score
+            document_ids = [result.metadata["id"] for result in docs]
             if document_ids:
                 await self.db.adelete(ids=document_ids)
 
             # If fewer than K document IDs, break the loop
             if len(document_ids) < k:
                 break
-
-        if include_exact:
-            exact_docs = self._find_exact_query_docs(query, filter, removed_ids)
-            if exact_docs:
-                exact_ids = [doc.metadata["id"] for doc in exact_docs]
-                await self.db.adelete(ids=exact_ids)
-                removed += exact_docs
-                removed_ids.update(str(doc_id) for doc_id in exact_ids)
-
-        if cascade and removed_ids:
-            related_docs = self._find_related_docs_by_ids(removed_ids)
-            if related_docs:
-                related_ids = [doc.metadata["id"] for doc in related_docs]
-                await self.db.adelete(ids=related_ids)
-                removed += related_docs
-                removed_ids.update(str(doc_id) for doc_id in related_ids)
 
         return removed
 
@@ -326,28 +310,6 @@ class Memory:
             if not self.db.get_by_ids(doc_id):  # check if exists
                 return doc_id
 
-    def _find_exact_query_docs(
-        self, query: str, filter: str, skip_ids: set[str]
-    ) -> list[Document]:
-        needle = _normalize_memory_match_text(query)
-        if len(needle) < 3:
-            return []
-
-        docs: list[Document] = []
-        comparator = Memory._get_comparator(filter) if filter else None
-        for doc in self.db.get_all_docs().values():
-            doc_id = str(doc.metadata.get("id", ""))
-            if not doc_id or doc_id in skip_ids:
-                continue
-            if comparator and not comparator(doc.metadata):
-                continue
-            haystack = _normalize_memory_match_text(
-                f"{doc.page_content}\n{json.dumps(doc.metadata, sort_keys=True, default=str)}"
-            )
-            if needle in haystack:
-                docs.append(doc)
-        return docs
-
     def _find_related_docs_by_ids(
         self, ids: set[str], filter: str = ""
     ) -> list[Document]:
@@ -382,6 +344,8 @@ class Memory:
             try:
                 result = simple_eval(condition, names=data, functions={})
                 return result
+            except NameNotDefined:
+                return False  # the record lacks a field the filter names
             except Exception as e:
                 PrintStyle.error(f"Error evaluating condition: {e}")
                 return False
@@ -424,10 +388,6 @@ def get_custom_knowledge_subdir_abs(agent: Agent) -> str:
 def reload():
     # clear the memory index, this will force all DBs to reload
     Memory.index = {}
-
-
-def _normalize_memory_match_text(value: str) -> str:
-    return " ".join(str(value or "").casefold().split())
 
 
 def _metadata_references_any(value: Any, ids: set[str]) -> bool:

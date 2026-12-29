@@ -6,7 +6,7 @@
     @keydown.window="keyboardFocus = true; $store.sidebarFolders.cancelMenuExit(); if ($event.key === 'Escape') $store.sidebarFolders.closeMenu()"
     @pointerover.window="$store.sidebarFolders.menuPointer($event)" @pointerout.window="$store.sidebarFolders.menuPointer($event)"
     @focusin.window="$store.sidebarFolders.menuFocus($event)" @scroll.window.capture="$store.sidebarFolders.menuScroll($event)"
-    @resize.window="$store.sidebarFolders.dismissMenus()" x-destroy="$store.sidebarFolders.dismissMenus()"
+    @resize.window="$store.sidebarFolders.menuResize()" x-destroy="$store.sidebarFolders.dismissMenus()"
     x-effect="$store.sidebar.rowMenuOpenId && $store.sidebarFolders.closeMenu()">
     <template x-if="$store.sidebarFolders">
       <div class="sidebar-folder-controls">

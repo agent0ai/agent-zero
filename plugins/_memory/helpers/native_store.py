@@ -144,6 +144,11 @@ class NativeStore:
                 conn.execute("INSERT INTO settings VALUES (?, 1)", (self.identity,))
             return not docs
 
+    def rename_area(self, old, new):
+        # IDs and vectors stay as they are, so the search index is still valid.
+        with closing(self._connect()) as conn, conn:
+            conn.execute("UPDATE docs SET metadata=json_set(metadata,'$.area',?) WHERE json_extract(metadata,'$.area')=?", (new, old))
+
     @staticmethod
     def _read_docs(conn):
         return {key: Document(id=key, page_content=text, metadata=json.loads(metadata))
@@ -214,7 +219,7 @@ class NativeStore:
             conn.executemany("DELETE FROM docs WHERE id=?", [(key,) for key in ids])
             conn.execute("UPDATE settings SET revision=revision+1")
 
-    def search(self, vector, limit, predicate=None):
+    def search(self, vector, limit, predicate=None, floor=None):
         if limit <= 0:
             return []
         with self._lock, closing(self._connect()) as conn:
@@ -234,9 +239,12 @@ class NativeStore:
             query = np.asarray([vector], dtype="float32")
             if query.shape != (1, self._index.d) or not np.isfinite(query).all():
                 raise ValueError("Query embedding dimension differs from the memory index")
-            scores, positions = self._index.search(query, min(20 if predicate else limit, len(self._ids)))
+            # A filter may reject any number of nearer records, so rank the whole (exact, flat) index.
+            scores, positions = self._index.search(query, len(self._ids) if predicate else min(limit, len(self._ids)))
             hits = []
             for score, pos in zip(scores[0], positions[0]):
+                if floor is not None and score < floor:
+                    break  # ranked nearest first: nothing further can pass the caller's threshold
                 key = self._ids[pos]
                 text, metadata = conn.execute("SELECT text,metadata FROM docs WHERE id=?", (key,)).fetchone()
                 metadata = json.loads(metadata)

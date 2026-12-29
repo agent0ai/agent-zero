@@ -52,6 +52,7 @@ const document = {addEventListener() {}};
 const createStore = (_name, model) => model;
 const modelConfigStore = {}, onboardingStore = {};
 const requests = [];
+const callJsExtensions = async () => {};
 const callJsonApi = async (endpoint, data) => {
   requests.push({endpoint, data});
   return {model_configured: true};
@@ -175,7 +176,6 @@ const inputStore = {
 };
 const chatsStore = {selectedContext: {running: false}};
 const messageQueueStore = {hasQueue: false};
-const callJsExtensions = async () => {};
 const msgs = {scrollOnNextProcessGroup() {}};
 const forceScrollChatToBottom = () => {}, adjustTextareaHeight = () => {};
 const generateGUID = () => 'pending-id', setContext = () => {};

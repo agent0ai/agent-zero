@@ -25,7 +25,7 @@ def test_agent_secret_manager_masks_runtime_credentials_only(monkeypatch, tmp_pa
         "usr/.env": (
             "API_KEY_OPENAI=llm-secret-value\n"
             'API_KEY_ANTHROPIC=""\n'
-            "AUTH_LOGIN=\n"
+            "AUTH_LOGIN=utility\n"
             "ROOT_PASSWORD=generated-root-value\n"
             "ANONYMIZED_TELEMETRY=false\n"
             "DEFAULT_USER_TIMEZONE=Europe/Rome\n"

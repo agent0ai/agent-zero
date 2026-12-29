@@ -36,6 +36,7 @@
 - Shared modal layers must stay above the mobile right-canvas rail while confirmation dialogs remain above normal modals.
 - Generic `.loading` placeholders and their shimmer pseudo-elements remain invisible for the default 500ms loading delay.
 - Markdown tables in messages keep their compact width and wrap cell text at spaces once they reach the message width; words too long for a column scroll the table sideways instead of breaking.
+- A message table's wrapper hugs the table and is its only scroll box: capped at 70vh and scrolling on both axes, so the scrollbars and the sticky header row stay reachable on tall tables. Sideways overscroll is contained there, away from browser history gestures. Keep separate borders (collapsed ones do not travel with a stuck header), `overflow: clip` on the table (`hidden` would capture the sticky header), and an opaque header background.
 - Shared message collapsing targets `.message-collapse-content`; user-message attachments must remain outside that target so expanding text never changes attachment visibility.
 - The virtualized chat history disables native scroll anchoring and replay fade-in motion; the message-window renderer owns anchor restoration during atomic page swaps.
 - The persistent right panel transitions its background symmetrically between Welcome and chat in 200ms; the Welcome container remains transparent so it cannot hide the return transition.

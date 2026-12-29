@@ -347,7 +347,7 @@ def process_includes(
         if not remaining_dirs:
             return ""
         try:
-            return read_prompt_file(_source_file, remaining_dirs, **kwargs)
+            return read_prompt_file(_source_file, remaining_dirs, **kwargs).rstrip("\n")
         except FileNotFoundError:
             return ""
 
@@ -361,7 +361,7 @@ def process_includes(
         if os.path.isabs(include_path):
             return match.group(0)
         try:
-            return read_prompt_file(include_path, _directories, **kwargs)
+            return read_prompt_file(include_path, _directories, **kwargs).rstrip("\n")
         except FileNotFoundError:
             return match.group(0)
 
@@ -440,7 +440,17 @@ def remove_code_fences(text, language: str | None = None):
             rf"(?ims)^[ \t]*(```|~~~)[ \t]*{re.escape(language)}[ \t]*\r?\n"
             r"(.*?)^[ \t]*\1[ \t]*\r?$"
         )
-        return re.sub(pattern, lambda match: match.group(2), text)
+
+        def unfence(match):
+            body = match.group(2).rstrip("\r\n")
+            if language.lower() != "json":
+                return body
+            try:  # examples cost tokens; whitespace carries no meaning in JSON
+                return json.dumps(json.loads(body), ensure_ascii=False, separators=(",", ":"))
+            except ValueError:
+                return body
+
+        return re.sub(pattern, unfence, text)
 
     # Pattern to match code fences with optional language specifier
     pattern = r"(```|~~~)(.*?\n)(.*?)(\1)"

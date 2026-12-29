@@ -55,8 +55,10 @@ else:
             stream.flush()
             os.fsync(stream.fileno())
             stream.close()
-            if info:
-                staged.chmod(stat.S_IMODE(info.st_mode) & 0o777)
+            # A new file gets the mode any other program would give it, not the private staging mode.
+            umask = os.umask(0)
+            os.umask(umask)
+            staged.chmod(stat.S_IMODE(info.st_mode) & 0o777 if info else 0o666 & ~umask)
             if expected and hashlib.sha256(read()).hexdigest() != expected:
                 raise ValueError('File changed since it was read')
             if info is None:
@@ -82,14 +84,13 @@ async def resolve(agent, destination: str = "local") -> ExecutionDestination:
 
 
 def _sandbox_command(agent, sandbox, operation, path, limit, expected, payload):
-    from plugins._sandboxing.helpers.runtime import defaults, get_manager
+    from plugins._sandboxing.helpers.runtime import ensure_running, get_manager
 
     manager = get_manager(agent=agent)
     if (manager.config.instances_dir / sandbox / "metadata.json").exists():
         if manager.inspect(sandbox).service:
             raise PermissionError("Plugin service sandboxes are not agent file destinations")
-    _, sandbox_type, network = defaults(agent=agent)
-    manager.ensure_running(sandbox, sandbox_type=sandbox_type, network=network)
+    ensure_running(sandbox, agent=agent)
     argv = manager.process_command(
         sandbox, ["python3", "-I", "-c", _GUEST_FILE, operation, path, str(limit), expected or ""],
         agent_only=True,

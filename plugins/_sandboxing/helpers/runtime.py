@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import hashlib
+import re
 import threading
 from pathlib import Path
 from typing import Any
 
-from helpers import files, plugins, runtime
+from helpers import files, plugins, projects, runtime
+from helpers.sandbox_types import SandboxMount
 
 from plugins._sandboxing.helpers.builtin_image import BUILTIN_IMAGE, LEGACY_BUILTIN_IMAGES
 
@@ -94,6 +97,7 @@ def manager_config(
         default_image=str(raw["default_image"]),
         instance_id=instance_id,
         user_dir=_absolute_path("usr"),
+        plugins_dir=_absolute_path("plugins"),
         default_sandbox=raw["default_sandbox"],
         default_type=raw["default_type"],
         temporary_lifetime_days=float(raw["temporary_lifetime_days"]),
@@ -142,10 +146,47 @@ def reset_manager() -> None:
         _manager_config = None
 
 
+def project_sandbox_name(project: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9_.-]", "-", project)[:40]
+    if slug != project:
+        slug += "-" + hashlib.sha256(project.encode()).hexdigest()[:8]
+    return f"project-{slug}"
+
+
+def project_sandbox(agent: object | None) -> tuple[str, SandboxMount] | None:
+    """Name and writable folder binding of the sandbox owned by the chat's active project."""
+    context = getattr(agent, "context", None)
+    project = projects.get_context_project_name(context) if context is not None else None
+    if not project:
+        return None
+    folder = projects.get_project_folder(project)
+    return project_sandbox_name(project), SandboxMount(Path(folder), files.normalize_a0_path(folder), False)
+
+
+def ensure_running(name: str, *, agent: object | None = None):
+    """Create or wake an agent destination. A project's own sandbox binds the project folder."""
+    default_name, sandbox_type, network = defaults(agent=agent)
+    project = project_sandbox(agent)
+    owned = project is not None and name == project[0]
+    return get_manager(agent=agent).ensure_running(
+        name,
+        network=network,
+        sandbox_type=sandbox_type if name == default_name else None,
+        mounts=[project[1]] if owned else (),
+        ownership={"project_id": projects.get_context_project_name(agent.context)} if owned else None,
+    )
+
+
+def workdir(name: str, *, agent: object | None = None) -> str:
+    project = project_sandbox(agent)
+    return project[1].destination if project and name == project[0] else "/workspace"
+
+
 def defaults(*, agent: object | None = None) -> tuple[str, str, str]:
     config = normalize_config(plugins.get_plugin_config(PLUGIN_NAME, agent=agent) or {})
+    project = project_sandbox(agent)
     return (
-        str(config["default_sandbox"]),
+        project[0] if project else str(config["default_sandbox"]),
         creation_type(config["default_type"], is_default=True),
         str(config["default_network"]),
     )

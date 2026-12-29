@@ -72,6 +72,7 @@ class SandboxConfig:
     max_output_bytes: int = 1_048_576
     instance_id: str = ""
     user_dir: Path | None = None
+    plugins_dir: Path | None = None
     default_sandbox: str = "default"
     default_type: SandboxType | Literal["auto"] = "auto"
 
@@ -284,6 +285,18 @@ class SandboxManager:
                 image_error = f"base image will be restored on start: {exc}"
                 if status not in {"stopped", "recoverable"}:
                     status = "broken"
+        missing = [] if metadata.get("service") else [
+            str(mount.source)
+            for mount in self._normalize_mounts(metadata.get("mounts", []), allow_missing=True)
+            if not mount.source.is_dir()
+        ]
+        if missing:
+            return self._info(
+                name,
+                metadata,
+                "broken",
+                f"bound folder no longer exists; restore it or delete this sandbox: {', '.join(missing)}",
+            )
         return self._info(
             name,
             metadata,
@@ -407,25 +420,31 @@ class SandboxManager:
         network: NetworkMode = "host",
         sandbox_type: SandboxType | None = None,
         image: str = "",
+        mounts: Sequence[SandboxMount | Mapping[str, Any]] = (),
+        ownership: Mapping[str, str | None] | None = None,
     ) -> SandboxInfo:
         name = validate_name(name)
-        path = self._instance_path(name)
-        if not path.exists() and not path.is_symlink():
-            return self.create(
-                name,
-                network=network,
-                sandbox_type=sandbox_type,
-                image=image,
+        # Simultaneous first uses wait for one creation instead of racing it.
+        with self._name_thread_lock(name):
+            path = self._instance_path(name)
+            if not path.exists() and not path.is_symlink():
+                return self.create(
+                    name,
+                    network=network,
+                    sandbox_type=sandbox_type,
+                    image=image,
+                    mounts=mounts,
+                    ownership=ownership,
+                )
+            info = self.inspect(name)
+            if info.status == "running":
+                self.touch(name)
+                return self.inspect(name)
+            if info.status in {"stopped", "recoverable"}:
+                return self.start(name)
+            raise SandboxError(
+                f"sandbox {name!r} cannot be started automatically from status {info.status!r}"
             )
-        info = self.inspect(name)
-        if info.status == "running":
-            self.touch(name)
-            return self.inspect(name)
-        if info.status in {"stopped", "recoverable"}:
-            return self.start(name)
-        raise SandboxError(
-            f"sandbox {name!r} cannot be started automatically from status {info.status!r}"
-        )
 
     def exec(
         self,
@@ -655,11 +674,14 @@ class SandboxManager:
                 handle.seek(max(0, info.st_size - limit))
                 return handle.read(limit).decode("utf-8", errors="replace")
 
-    def delete(self, name: str, *, missing_ok: bool = False) -> bool:
+    def delete(self, name: str, *, missing_ok: bool = False, purge_data: bool = False) -> bool:
         name = validate_name(name)
         self._ensure_layout()
         with self._name_thread_lock(name), self._index_lock(exclusive=True):
             path = self._instance_path(name)
+            if purge_data and self.config.user_dir is not None:
+                # The owner of this data is gone too; a later guest of the same name starts clean.
+                shutil.rmtree(self.config.user_dir / "sandbox_data" / name, ignore_errors=True)
             if not path.exists() and not path.is_symlink():
                 if missing_ok:
                     return False
@@ -868,7 +890,7 @@ class SandboxManager:
         mounts = value.get("mounts", [])
         if not isinstance(mounts, list):
             raise SandboxError(f"sandbox {name!r} has invalid mount metadata")
-        self._normalize_mounts(mounts, allow_missing=value.get("service") is True)
+        self._normalize_mounts(mounts, allow_missing=True)
         value["ownership"] = self._normalize_ownership(value.get("ownership"))
         return value
 
@@ -895,7 +917,7 @@ class SandboxManager:
         status: SandboxStatus,
         runtime_error: str | None,
     ) -> SandboxInfo:
-        mounts = self._normalize_mounts(metadata.get("mounts", []), allow_missing=metadata.get("service") is True)
+        mounts = self._normalize_mounts(metadata.get("mounts", []), allow_missing=True)
         workspace = self._managed_workspace(name, metadata)
         if workspace is not None:
             mounts = (SandboxMount(workspace, "/workspace", False), *mounts)
@@ -949,9 +971,10 @@ class SandboxManager:
                 return {**state, 'status': 'running'}, None
             if state.get('status') == 'stopped':
                 return state, None
-        except FileNotFoundError:
+        except (FileNotFoundError, ValueError):
+            # A power cut can empty the file; the guest it described did not survive that either.
             pass
-        except (OSError, ValueError) as exc:
+        except OSError as exc:
             return None, str(exc)
         return None, 'runtime not found'
 
@@ -1022,9 +1045,12 @@ class SandboxManager:
                     storage.prepare_workspace(data_root / name, gid=uid)
                 else:
                     storage.migrate_shared_group(data_root, shared_gid, registry)
+                    storage.adopt_binding(data_root, shared_gid, 0o710)
                     storage.prepare_workspace(workspace.parent, gid=uid, mode=0o710)
+                    storage.adopt_binding(workspace.parent, uid, 0o710)
                     seed = workspace_seed if workspace_seed and workspace_seed.is_dir() else None
                     storage.prepare_workspace(workspace, seed, gid=uid)
+                    storage.adopt_binding(workspace, uid, 0o770, uid=uid, child_gid=shared_gid)
                     mounts.insert(0, SandboxMount(workspace, "/workspace", False))
                 storage.link_sandbox_data(path / "data", data_root / name)
         state_root = self.config.instances_dir.parent
@@ -1038,7 +1064,14 @@ class SandboxManager:
         storage.prepare_workspace(shared, gid=shared_gid)
         if self.config.user_dir is not None and shared == self.config.user_dir / 'sandbox-shared':
             storage.migrate_shared_group(shared, shared_gid, registry, recursive=True)
+            storage.adopt_binding(shared, shared_gid, 0o770, child_gid=shared_gid)
         bindings.append((str(shared), '/shared'))
+        plugins = self.config.plugins_dir
+        if plugins is not None and plugins.is_dir() and not metadata.get('service'):
+            # Skill scripts keep the path the framework announces to the agent.
+            bindings.append((str(plugins), '/a0/plugins'))
+            readonly.append(str(plugins))
+        usr = self.config.user_dir
         for item in mounts:
             if item.source == Path('/'):
                 raise SandboxError('Host-root bindings are unavailable with PRoot; use explicit directories')
@@ -1048,6 +1081,10 @@ class SandboxManager:
             bindings.append((str(item.source), item.destination))
             if item.read_only:
                 readonly.append(str(item.source))
+            elif usr is not None and item.source.is_relative_to(usr) and not any(
+                    item.source.is_relative_to(kept) for kept in (*private, shared)):
+                # Agent Zero's user data, or a folder of it such as a project, is every guest's to edit.
+                storage.grant_binding_apart(item.source, shared_gid, root=usr, skip=(*private, shared))
             # Hide manager state even inside a broad user-directory binding.
             for hidden in private:
                 try:
@@ -1070,6 +1107,9 @@ class SandboxManager:
                            PIP_NO_CACHE_DIR='1', PIP_ROOT_USER_ACTION='ignore', PYTHONDONTWRITEBYTECODE='1',
                            A0_INSTANCE_ID=str(metadata.get('instance_id') or ''))
         environment.setdefault('PATH', '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin')
+        if 'GIT_CONFIG_COUNT' not in environment:
+            # Bound repositories belong to other Linux users; inside its own guest, git may use them all.
+            environment.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0='*')
         command = self._validate_command(metadata.get('command', [])) or ['/bin/sh', '-c', 'while :; do sleep 3600; done']
         config = dict(uid=uid, shared_gid=shared_gid, proot=str(self.config.proot), root=str(root), control=str(path / 'cow'),
                       temp=str(temp), bindings=bindings, readonly=readonly, network=metadata['network'],
@@ -1552,8 +1592,7 @@ class SandboxManager:
         return "\n".join(content.splitlines()[-40:])
 
     def _process_command(self, name, metadata, args, cwd='/workspace'):
-        if metadata.get('service'):
-            self._normalize_mounts(metadata.get('mounts', []))
+        self._normalize_mounts(metadata.get('mounts', []))
         return [sys.executable, str(Path(processes.__file__)), '--cwd', cwd, 'execute',
                 str(self._instance_path(name) / 'bundle/config.json'), '--', *args]
 

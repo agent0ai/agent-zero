@@ -103,8 +103,35 @@ test('window tracking works without capture, ignores other pointers and clamps l
   assert.equal(preview.properties['--resize-left'], '1440px');
   assert.equal(t.rootStyles.get('width'), '0px');
   t.dispatch('pointerup', { clientX: 1500 });
-  assert.deepEqual(t.widths, [0]);
-  assert.equal(t.saves(), 1);
+  assert.deepEqual(t.widths, [0, 0]);
+  assert.equal(t.saves(), 2);
+  assert.equal(t.store.isOpen, false);
+});
+
+test('releasing at 5px or less closes the canvas, while a wider release and a cancelled drag stay open', () => {
+  const closed = setup(); closed.start();
+  closed.dispatch('pointerup', { clientX: 1500 });
+  assert.equal(closed.store.width, 0);
+  assert.equal(closed.store.isOpen, false);
+  assert.equal(closed.saves(), 2);
+  assert.equal(closed.notifications.at(-1), 'right-canvas-resize-end');
+
+  const sliver = setup(); sliver.start();
+  sliver.dispatch('pointerup', { clientX: 1436 });
+  assert.equal(sliver.store.width, 4);
+  assert.equal(sliver.store.isOpen, false);
+
+  const narrow = setup(); narrow.start();
+  narrow.dispatch('pointerup', { clientX: 1432 });
+  assert.equal(narrow.store.width, 8);
+  assert.equal(narrow.store.isOpen, true);
+
+  const cancelled = setup(); cancelled.start();
+  cancelled.dispatch('pointermove', { clientX: 2000 });
+  cancelled.dispatch('keydown', { key: 'Escape' });
+  assert.equal(cancelled.store.width, 720);
+  assert.equal(cancelled.store.isOpen, true);
+  assert.equal(cancelled.saves(), 0);
 });
 
 test('cancel, lost capture, blur, viewport changes, Escape and unmount restore shell and surface widths', () => {

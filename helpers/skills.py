@@ -182,7 +182,7 @@ def _normalize_name(name: str) -> str:
 
 
 def _read_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8", errors="replace")
+    return path.read_text(encoding="utf-8-sig", errors="replace")
 
 
 def split_frontmatter(markdown: str) -> Tuple[Dict[str, Any], str, List[str]]:

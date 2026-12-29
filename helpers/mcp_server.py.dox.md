@@ -29,6 +29,7 @@
 ## Runtime Contracts
 
 - `send_message` reports progress to clients that send a progress token. Streamable HTTP replies are streamed (`json_response=False`) so notifications reach the client; clients must accept both `application/json` and `text/event-stream`, as the MCP spec requires. FastMCP injects `ctx` and keeps it out of the tool schema.
+- `send_message` rejects an empty message before it creates a chat. A chat created for the call is removed when its project cannot be activated, and a non-persistent one is removed after its run whether the run succeeded or failed.
 
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.

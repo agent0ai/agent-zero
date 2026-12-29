@@ -1058,9 +1058,13 @@ def memory_policy_agent(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("default,allowed,blocked,expected", [
     ("block", ["plugin:_memory:memory_load"], [], ["load"]),
-    ("allow", [], ["plugin:_memory:memory_delete", "plugin:_memory:memory_forget"], ["load", "save"]),
-    ("block", ["plugin:_memory:memory"], [], ["load", "save", "delete", "forget"]),
-    ("allow", ["plugin:_memory:memory"], ["plugin:_memory:memory_delete"], ["load", "save", "forget"]),
+    ("allow", [], ["plugin:_memory:memory_delete"], ["load", "save"]),
+    ("block", ["plugin:_memory:memory"], [], ["load", "save", "delete"]),
+    ("allow", ["plugin:_memory:memory"], ["plugin:_memory:memory_delete"], ["load", "save"]),
+    # the retired forget permission governs delete: a profile that blocked forget finds delete blocked
+    ("allow", [], ["plugin:_memory:memory_forget"], ["load", "save"]),
+    ("allow", ["plugin:_memory:memory_delete"], ["plugin:_memory:memory_forget"], ["load", "save"]),
+    ("block", ["plugin:_memory:memory_forget"], [], ["delete"]),
     ("allow", ["plugin:_memory:memory_load"], ["plugin:_memory:memory"], []),
     ("block", [], [], []),
 ])
@@ -1075,7 +1079,7 @@ async def test_unified_memory_preserves_action_permissions_in_discovery_and_exec
     assert set(names) == ({"memory"} if expected else set())
     if expected:
         assert schemas[0]["parameters"]["properties"]["action"]["enum"] == expected
-        if len(expected) < 4:
+        if len(expected) < len(tool_policy.MEMORY_ACTIONS):
             assert "Permitted memory actions for this agent: " + ", ".join(expected) in schemas[0]["description"]
     for action in tool_policy.MEMORY_ACTIONS:
         for name, args in (("memory", {"action": f" {action.upper()} "}), (f"memory_{action}", {"action": "delete"})):
@@ -1106,14 +1110,14 @@ def test_memory_profile_override_does_not_inherit_bundled_action_policy(monkeypa
     assert tool_policy.resolve_tool(agent, "memory", action="delete").allowed
 
 
-def test_retired_search_tool_legacy_policy_stays_editable(monkeypatch, tmp_path):
+def test_moved_tool_legacy_policy_stays_editable(monkeypatch, tmp_path):
     root = Path(__file__).resolve().parents[1] / "plugins/_search_engine"
     monkeypatch.setattr(tool_policy.subagents, "get_paths", lambda _agent, *parts, **kwargs: [str(root.joinpath(*parts))])
     monkeypatch.setattr(tool_policy, "get_policy", lambda _agent: _custom_policy(default="allow", blocked=["local:search_engine"]))
     monkeypatch.setattr(mcp_handler.MCPConfig, "get_for_agent", lambda _agent: _NoMCPTools())
-    catalog = tool_policy.get_tool_catalog(_Agent(root / "prompts"))
+    catalog = tool_policy.get_tool_catalog(_Agent(root / "prompts", profile="search-engine-legacy"))
     legacy = next(item for item in catalog if item["id"] == "local:search_engine")
-    assert legacy["available"] is False
+    assert legacy["available"] is True
     assert legacy["name"] == "search_engine"
 
 

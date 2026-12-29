@@ -132,7 +132,8 @@ const model = {
       }
 
       if (action.startsWith("open-plugin-config:")) {
-        const pluginName = action.split(":")[1];
+        const [pluginName, section] = action.slice("open-plugin-config:".length).split("#");
+        if (section) history.replaceState(null, "", `#${section}`);
         await pluginListStore.openPluginConfig(pluginName);
         return;
       }
@@ -149,6 +150,13 @@ const model = {
       const message = error instanceof Error ? error.message : String(error);
       await toastFrontendError(message, "Discovery");
     }
+  },
+
+  // plenty left reads green, then amber and red as the window runs out
+  usageLevel(window) {
+    const left = this.remainingPercent(window);
+    if (!Number.isFinite(left)) return "";
+    return left > 25 ? "" : left > 10 ? "low" : "out";
   },
 
   usageWidth(window) {
@@ -208,7 +216,7 @@ const model = {
   },
 
   get oauthAccountCards() {
-    return this.bottomHeroCards.filter((card) => card.id === "discovery-oauth-accounts");
+    return this.bottomHeroCards.filter((card) => card.id === "discovery-oauth-accounts" || card.id === "discovery-acp-direct-chat");
   },
 
   get heroCards() {

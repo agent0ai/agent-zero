@@ -7,7 +7,9 @@
 
 ## Ownership
 
-- `destination_files.py` owns bounded binary file access for agent tools across local, sandbox and connected-host filesystems. Resolve guest paths inside PRoot and honor the connected host folder and transfer grants.
+- `destination_files.py` owns bounded binary file access for agent tools across local, sandbox and connected-host filesystems. Resolve guest paths inside PRoot and honor the connected host folder and transfer grants. A new guest file receives the mode its umask allows; a replaced file keeps its mode.
+- `projects.py` rejects new project names containing `:`, `!` or line breaks, which a sandbox binding cannot carry; existing projects stay loadable. `delete_project` is extensible so plugins can remove what they keep for a project.
+- `git.py` opens project repositories through `_project_repo`, which adds that folder as a Git `safe.directory` for its own commands, so status, branch switching and cloning work when a sandbox or the host user owns the files. Other repositories keep Git's ownership check.
 
 - Helper modules provide reusable services; feature-specific route handlers belong in `api/`, tool behavior in `tools/`, and plugin-local logic inside plugin directories.
 - Security, auth, settings, file access, plugin discovery, extension dispatch, notifications, state snapshots, scheduler, sandbox access, tunnel-origin discovery, and WebSocket primitives live here.
@@ -18,7 +20,7 @@
 - Preserve public helper APIs used by core code and plugins unless all callers, docs, and tests are updated.
 - Use structured parsers and serializers for YAML, JSON, paths, and URLs instead of ad hoc string handling.
 - Keep path handling constrained to intended roots for user files, uploads, downloads, projects, and workdirs.
-- Project metadata defaults must remain backwards-compatible; missing `include_agents_md` is treated as enabled, project instruction file content is injected with an explicit source path, and active-project AGENTS.md path-chain guidance is assembled into prompt protocol without duplicating the project root AGENTS.md.
+- Project metadata defaults must remain backwards-compatible; missing `include_agents_md` is treated as enabled, project instruction file content is injected with an explicit source path, and active-project AGENTS.md path-chain guidance is assembled into prompt protocol without duplicating the project root AGENTS.md. Workspace targets inherit from `usr/`, not the framework root. The protocol also covers folders recorded per agent by `remember_agents_md_target`, listing each file once, parents first.
 - Do not hardcode secrets, provider keys, local absolute paths, or environment-specific values.
 - `helpers.ws_limits` owns the process-start WebSocket payload ceiling shared by
   transport configuration and connector capability negotiation. Protocol

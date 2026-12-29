@@ -642,7 +642,7 @@ export function createFileBrowserView(name, { embedded = false, rememberKey = FI
     if (request !== this._directoryRequest) return false;
     const explicitPath = this.normalizeOpeningPath(path || this.initialPath);
     const rememberedPath = !explicitPath ? this.getRememberedDirectory() : "";
-    const targetPath = explicitPath || rememberedPath || "$WORK_DIR";
+    const targetPath = explicitPath || rememberedPath || (await this.chatHomePath());
     const loaded = await this.fetchFiles(targetPath, {
       preserveOnError: Boolean(rememberedPath && targetPath === rememberedPath),
       suppressErrorToast: Boolean(rememberedPath && targetPath === rememberedPath),
@@ -1623,6 +1623,22 @@ export function createFileBrowserView(name, { embedded = false, rememberKey = FI
 
   navigateForward() {
     return this.navigateStack("forwardHistory", "history");
+  },
+
+  async chatHomePath() {
+    const ctxid = getStore("chats")?.selected;
+    if (!ctxid) return "$WORK_DIR";
+    try {
+      const resp = await callJsonApi("/chat_files_path_get", { ctxid });
+      if (resp?.ok && resp.path) return resp.path;
+    } catch (error) {
+      console.error("Error getting chat files path", error);
+    }
+    return "$WORK_DIR";
+  },
+
+  async navigateHome() {
+    return await this.navigateToFolder(await this.chatHomePath());
   },
 
   async navigateToFolder(path) {

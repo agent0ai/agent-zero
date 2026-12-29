@@ -51,12 +51,12 @@ class TextEditor(Tool):
         if destination and destination != "local":
             kwargs.pop("action", None)
             return await self._sandbox_edit(destination, action, **kwargs)
-        if action == "read":
-            return await self._read(**kwargs)
-        elif action == "write":
-            return await self._write(**kwargs)
-        elif action == "patch":
-            return await self._patch(**kwargs)
+        if action in {"read", "write", "patch"}:
+            if getattr(self.agent, "context", None) is not None:
+                from helpers import projects
+
+                projects.remember_agents_md_target(self.agent, kwargs.get("path"))
+            return await getattr(self, f"_{action}")(**kwargs)
         return Response(
             message=(
                 f"unknown action '{action or self.method or ''}'. "

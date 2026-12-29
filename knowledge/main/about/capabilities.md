@@ -6,7 +6,7 @@ Agent Zero can:
 - read, write, and patch files with text editor tools
 - browse the web with the browser/search tools
 - create and query document artifacts
-- save, load, and forget memories
+- save, load, and delete memories
 - schedule tasks
 - call subordinate agents
 - use MCP and A2A integrations when configured

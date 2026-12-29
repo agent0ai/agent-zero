@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import errno
 import fcntl
+import functools
 import grp
 import os
 from pathlib import Path
 import pwd
 import stat
+import struct
 import subprocess
 import sys
 
@@ -54,6 +57,8 @@ def lease_uid(registry: Path, owner: Path) -> int:
                 continue
             with record.open('x') as handle:
                 handle.write(str(owner))
+                handle.flush()
+                os.fsync(handle.fileno())  # a sandbox whose record a power cut emptied could never start again
             record.chmod(0o600)
             return uid
     raise RuntimeError('No sandbox UIDs available')
@@ -123,6 +128,32 @@ def prepare_workspace(path: Path, seed: Path | None = None, *, gid: int | None =
     return result.returncode == 0
 
 
+def adopt_binding(path: Path, gid: int, mode: int, *, uid: int | None = None, child_gid: int | None = None,
+                  leased_only=False) -> bool:
+    """Hand a kept managed directory to its current guest when its Linux group is not the leased one.
+
+    A recreated container or a restored backup keeps the files while the leases start over.
+    leased_only limits this to groups from the lease range, for folders a user may own.
+    """
+    fd = open_directory(path)
+    try:
+        root = f'/proc/self/fd/{fd}'
+        group = os.fstat(fd).st_gid
+        if group == gid or _has_acl(root) or leased_only and not 20000 <= group < 60000:
+            return False
+        if child_gid is not None:
+            def own(child, _path, info):
+                if child != fd and not (stat.S_ISREG(info.st_mode) and info.st_nlink > 1):
+                    os.chown(f'/proc/self/fd/{child}', -1 if uid is None else uid, child_gid)
+            _visit_tree(fd, path, own, children_first=True)
+        # The top directory changes last: an interrupted pass is repeated on the next launch.
+        os.chown(root, -1, gid)
+        os.chmod(root, mode)
+        return True
+    finally:
+        os.close(fd)
+
+
 def link_sandbox_data(link: Path, data: Path) -> None:
     target = Path(os.path.relpath(data, link.parent))
     try:
@@ -184,7 +215,7 @@ def _mode_allows(fd, uid, bits):
     return (info.st_mode >> shift) & bits == bits
 
 
-def _acl(fd: int, uid: int, permissions: str, *, default=False, augment=False) -> None:
+def _acl(fd: int, uid: int, permissions: str, *, default=False, augment=False, who='user') -> None:
     # Descriptor paths pin the inode: a concurrent guest rename cannot redirect ACL changes.
     import ctypes
     library = ctypes.CDLL('libacl.so.1', use_errno=True)
@@ -213,9 +244,9 @@ def _acl(fd: int, uid: int, permissions: str, *, default=False, augment=False) -
         entries = [f'{label}::' + ''.join(c if mode & (bit << shift) else '-' for c,bit in [('r',4),('w',2),('x',1)])
                    for label,shift in [('user',6),('group',3),('other',0)]]
     old_mask = next((line.split(':')[2] for line in entries if line.startswith('mask:')), 'rwx')
-    principal = f'user:{uid}:'
+    principal = f'{who}:{uid}:'
     if augment:
-        previous = next((line.split(':')[2] for line in entries if line.startswith(f'user:{uid}:')), '')
+        previous = next((line.split(':')[2] for line in entries if line.startswith(principal)), '')
         permissions = ''.join(c if c in permissions or c in previous and c in old_mask else '-' for c in 'rwx')
     updated = []
     for line in entries:
@@ -368,6 +399,149 @@ def grant_worker_input(path: Path, uid: int, *, root: Path) -> None:
         os.close(fd)
 
 
+@functools.lru_cache(maxsize=1024)  # a tree repeats a handful of distinct ACLs
+def _missing(raw: bytes, grants: tuple) -> dict[tuple[int, int], int]:
+    """The grants an ACL lacks, counting its mask."""
+    entries = list(struct.iter_unpack('<HHI', raw[4:]))  # tag 2 is a named user, 8 a named group, 16 the mask
+    mask = next((perm for tag, perm, _ in entries if tag == 16), 7)
+    # A named user is matched before any group: a guest's narrower entry would hide the shared grant from it.
+    shared = max((bits for (tag, _), bits in grants if tag == 8), default=0)
+    wanted = {(2, ident): shared for tag, _, ident in entries if tag == 2 and 20000 <= ident < 60000} | dict(grants)
+    held = {(tag, ident): perm & mask for tag, perm, ident in entries}
+    return {who: bits for who, bits in wanted.items() if held.get(who, 0) & bits != bits}
+
+
+def _mode_acl(mode: int, grants: dict[tuple[int, int], int]) -> bytes:
+    """The ACL of an entry that has only mode bits, with named users and groups added."""
+    group = mode >> 3 & 7
+    mask = group
+    for bits in grants.values():
+        mask |= bits
+    named = [(tag, bits, ident) for (tag, ident), bits in sorted(grants.items())]
+    entries = [(1, mode >> 6 & 7, 0xFFFFFFFF), *(entry for entry in named if entry[0] == 2),
+               (4, group, 0xFFFFFFFF), *(entry for entry in named if entry[0] == 8),
+               (16, mask, 0xFFFFFFFF), (32, mode & 7, 0xFFFFFFFF)]
+    return struct.pack('<I', 2) + b''.join(struct.pack('<HHI', *entry) for entry in entries)
+
+
+def _grant(target: str, info: os.stat_result, grants: dict[tuple[int, int], int], kind: str) -> None:
+    name = 'system.posix_acl_' + kind
+    try:
+        raw = os.getxattr(target, name, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno != errno.ENODATA:
+            raise
+        # The common case needs no merge: write the mode bits and the grants in one call.
+        os.setxattr(target, name, _mode_acl(info.st_mode, grants), follow_symlinks=False)
+        return
+    missing = _missing(raw, tuple(grants.items()))
+    if missing:
+        fd = os.open(target, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            for (tag, ident), bits in missing.items():
+                _acl(fd, ident, ''.join(c if bits & bit else '-' for c, bit in (('r', 4), ('w', 2), ('x', 1))),
+                     default=kind == 'default', who='group' if tag == 8 else 'user')
+        finally:
+            os.close(fd)
+
+
+@contextlib.contextmanager
+def _keeps_host_permissions():
+    """Pass over an entry that vanished or takes no access rule."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ENOTSUP, errno.EROFS, errno.EPERM, errno.EACCES,
+                             errno.ENOSPC):
+            raise
+
+
+def _private_key(target: str, info: os.stat_result) -> bool:
+    if info.st_mode & 0o007 or info.st_size > 65536:
+        return False
+    fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        head = os.read(fd, 64)
+    finally:
+        os.close(fd)
+    return head.startswith(b'-----BEGIN ') and b'PRIVATE KEY-----' in head
+
+
+def grant_binding(path: Path, gid: int, *, root: Path, skip=()) -> None:
+    """Let guests read and write a user folder through their common group, now and for files created there later.
+
+    The folder's owner keeps the same access, so host edits never need another user's files unlocked.
+    Managed trees named in skip keep their own ownership. A live folder changes during the walk: an entry
+    that vanishes, or takes no access rule as on a read-only mount, a filesystem without ACLs or a full
+    ACL, keeps its host permissions and the walk goes on. So do private keys and .ssh folders: ssh refuses
+    them once anyone but their owner has access.
+    """
+    skip = {str(item) for item in skip}
+    for parent in reversed(path.parents):
+        if parent == root or root in parent.parents:
+            with _keeps_host_permissions():
+                info = parent.lstat()
+                # Reaching the folder needs no rule where the mode already lets everyone through.
+                if _has_acl(parent) or not info.st_mode & 1:
+                    _grant(str(parent), info, {(8, gid): info.st_mode & 7 | 1}, 'access')
+
+    def visit(directory, logical):
+        base = f'/proc/self/fd/{directory}'
+        # Entry names resolve under the pinned directory; a swapped-in symlink is never followed.
+        with os.scandir(directory) as scan:
+            entries = list(scan)
+        for entry in entries:
+            child = f'{logical}/{entry.name}'
+            if child in skip or entry.name == '.ssh':
+                continue
+            with _keeps_host_permissions():
+                info = entry.stat(follow_symlinks=False)
+                apply(f'{base}/{entry.name}', info)
+                if stat.S_ISDIR(info.st_mode):
+                    fd = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                    try:
+                        visit(fd, child)
+                    finally:
+                        os.close(fd)
+
+    def apply(target, info):
+        is_dir = stat.S_ISDIR(info.st_mode)
+        if not is_dir and (not stat.S_ISREG(info.st_mode) or info.st_nlink > 1 or _private_key(target, info)):
+            return
+        bits = 6 | int(is_dir or bool(info.st_mode & 0o111))
+        _grant(target, info, {who: bits for who in principals if who != (2, info.st_uid)}, 'access')
+        if is_dir:
+            _grant(target, info, dict.fromkeys(principals, 7), 'default')
+
+    pinned = open_directory(path)
+    try:
+        info = os.fstat(pinned)
+        principals = {(8, gid)} | ({(2, info.st_uid)} - {(2, 0)})
+        with _keeps_host_permissions():
+            apply(f'/proc/self/fd/{pinned}/.', info)
+            fd = os.open('.', os.O_RDONLY | os.O_DIRECTORY, dir_fd=pinned)
+            try:
+                visit(fd, str(path))
+            finally:
+                os.close(fd)
+    finally:
+        os.close(pinned)
+
+
+def grant_binding_apart(path: Path, gid: int, *, root: Path, skip=()) -> None:
+    """Run grant_binding in its own process.
+
+    The walk makes several short system calls per file. Inside Agent Zero each of them waits for the
+    interpreter lock, so other busy threads, as after a restart, stretch seconds into minutes.
+    """
+    result = subprocess.run(
+        [sys.executable, '-m', __name__, str(path), str(gid), str(root), *map(str, skip)],
+        cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True,
+    )
+    if result.returncode:
+        raise OSError(f'Cannot open {path} to sandboxes: {result.stderr.strip()}')
+
+
 def ensure_base(root: Path) -> None:
     with (root.parent / '.cow.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -393,3 +567,11 @@ def private_bytes(root: Path, uid: int | None) -> int:
             continue
         total += info.st_blocks * 512
     return total
+
+
+if __name__ == '__main__':
+    target, group, top, *kept = sys.argv[1:]
+    try:
+        grant_binding(Path(target), int(group), root=Path(top), skip=kept)
+    except OSError as exc:
+        sys.exit(str(exc))

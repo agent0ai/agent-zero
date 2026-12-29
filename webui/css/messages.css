@@ -271,22 +271,38 @@
 
 .message-body .message-markdown-table-wrap {
   display: block;
-  width: 100%;
-  overflow-x: auto;
-  /* padding-bottom: 1em; */
+  width: fit-content;
+  max-width: 100%;
+  max-height: 70vh;
+  overflow: auto;
+  overscroll-behavior-x: contain;
 }
 
+/* Separate borders travel with the sticky header; collapsed ones stay behind it. */
 .message-body .message-markdown-table-wrap table {
   width: auto;
   table-layout: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: solid var(--color-border);
+  border-width: 1px 0 0 1px;
+  overflow: clip;
 }
 
 /* Wrap at spaces only; .message lets words break anywhere, which squeezes narrow columns. */
 .message-body .message-markdown-table-wrap th,
 .message-body .message-markdown-table-wrap td {
+  border-width: 0 1px 1px 0;
   white-space: normal;
   overflow-wrap: normal;
   word-break: normal;
+}
+
+/* The row tint may be translucent; back it so rows never show through the stuck header. */
+.message-body .message-markdown-table-wrap thead th {
+  position: sticky;
+  top: 0;
+  background: linear-gradient(var(--color-table-row), var(--color-table-row)) var(--color-chat-background);
 }
 
 .message-body .code-block-wrapper{

@@ -94,6 +94,8 @@ async def test_default_agent0_prompt_contracts():
     assert '"tool_name": "text_editor"' in system_text
     assert '"action": "read"' in system_text
     assert '"tool_name": "code_execution_tool"' in system_text
+    # Includes the Chat tool catalog; the native transport projects it into schemas.
+    assert tokens.count_tokens(rendered_system_text) < 5000
     assert "informative but tight" in system_text
     assert "Your actual output starts with `{` and ends with `}`" in system_text
     assert "~~~json" in communication_prompt
@@ -204,6 +206,16 @@ After
     assert "~~~json" not in rendered
     assert '{"tool_name":"response"' in rendered
     assert '~~~python\nprint("keep me fenced")\n~~~' in rendered
+
+
+def test_json_fence_removal_compacts_examples_without_extra_blank_lines():
+    from helpers import files
+
+    prompt = 'Use:\n~~~json\n{\n  "tool_name": "goal",\n  "tool_args": {"action": "get"}\n}\n~~~\n\nNext\n~~~json\n{"a": 1,}\n~~~\n'
+
+    rendered = files.remove_code_fences(prompt, language="json")
+
+    assert rendered == 'Use:\n{"tool_name":"goal","tool_args":{"action":"get"}}\n\nNext\n{"a": 1,}\n'
 
 
 @pytest.mark.asyncio

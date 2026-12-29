@@ -52,6 +52,7 @@ class CodexOAuthProvider:
             short_name="Codex",
             model_provider_id=CODEX_PROVIDER_ID,
             icon="openai",
+            logo="/plugins/_oauth/webui/assets/codex.svg",
             auth_flow="device_code",
             default_model=models[0] if models else CODEX_DEFAULT_MODEL,
             default_models=models or [CODEX_DEFAULT_MODEL, CODEX_DEFAULT_UTILITY_MODEL],

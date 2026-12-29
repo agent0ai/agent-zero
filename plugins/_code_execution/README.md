@@ -19,6 +19,7 @@ This plugin provides the code execution tool used by agents for development task
   - Maintains per-session shell state in agent data so subsequent calls can reuse the same terminal session.
   - Runs multiline scripts in the current shell, preserving changes to the working directory and environment.
   - Managed local and sandbox Bash sessions use a private completion marker and report nonzero exit codes. Leave `PROMPT_COMMAND` intact. Send Ctrl+C through the input tool to interrupt a command.
+  - Commands sent while an `ssh` login or another shell is open in the session run there, until it exits. Prompt patterns detect when they finish.
   - PowerShell retains prompt detection. Connected hosts use their connector's shell and report exit codes when supplied by the client.
 - **Multiple runtimes**
   - Dispatches requests based on `runtime`: `terminal`, `python`, `nodejs`, `output`, or `reset`.

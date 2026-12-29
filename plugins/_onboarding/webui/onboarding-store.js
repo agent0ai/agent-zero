@@ -192,7 +192,8 @@ export const store = createStore("onboarding", {
         short_description: oauth.connected
           ? (oauth.account_label || "Connected")
           : (oauth.note || oauth.warning || "Connect this account-backed provider."),
-        logo: override.logo || fromDetails.logo || "/public/darkSymbol.svg",
+        logo: oauth.logo || override.logo || fromDetails.logo || "/public/darkSymbol.svg",
+        logo_mono: Boolean(oauth.logo_mono),
         api_key_mode: "oauth",
         default_chat_model: oauth.default_model || defaultModels[0] || fromDetails.default_chat_model || "",
         default_utility_model: defaultModels[1] || oauth.default_model || fromDetails.default_utility_model || "",
@@ -262,7 +263,7 @@ export const store = createStore("onboarding", {
   },
 
   oauthMark(provider) {
-    return provider?.connected ? "check" : (provider?.mark || OAUTH_MARKS[provider?.icon] || "account_circle");
+    return provider?.mark || OAUTH_MARKS[provider?.icon] || "account_circle";
   },
 
   oauthCardTitle(provider) {
@@ -296,7 +297,7 @@ export const store = createStore("onboarding", {
     if (this.step === "setup") return "Choose your main model";
     if (this.step === "utility") return "Choose your utility model";
     if (this.step === "ready") return "Agent Zero is ready";
-    return "Choose your AI provider";
+    return "Choose how to use AI";
   },
 
   stepNumber(stepName) {
@@ -313,7 +314,7 @@ export const store = createStore("onboarding", {
   },
 
   setProviderMode(mode) {
-    this.providerMode = ["local", "account"].includes(mode) ? mode : "cloud";
+    this.providerMode = ["local", "account", "agent"].includes(mode) ? mode : "cloud";
   },
 
   goBack() {
@@ -606,7 +607,7 @@ export const store = createStore("onboarding", {
         this.oauthConnecting = false;
         this.oauthConnectingProvider = "";
         this.stopOauthPolling();
-        globalThis.justToast?.(error?.message || "Could not connect account", "error");
+        globalThis.justToast?.(error?.message || "Could not connect account", "error", 5000, "", false);
         return;
       }
       if (Date.now() - this.oauthPollStartedAt > MAX_OAUTH_POLL_MS) {
@@ -864,6 +865,14 @@ export const store = createStore("onboarding", {
     installer.setBrowseFilter("tag:provider");
     installer.initialBrowseFilter = "tag:provider";
     await plugins.open("pluginHub");
+  },
+
+  // The path without a model: a coding agent answers chats itself, through the community plugin ACP Direct Chat.
+  async openDirectChat() {
+    const { store: plugins } = await import("/components/plugins/list/pluginListStore.js");
+    await window.closeModal?.();
+    history.replaceState(null, "", "#direct-chat");
+    await plugins.openPluginConfig("_a0_acp");
   },
 
   async openAdvancedSettings() {

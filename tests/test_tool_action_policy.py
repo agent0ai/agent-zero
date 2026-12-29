@@ -109,7 +109,7 @@ async def test_browser_skill_respects_saved_tool_access(monkeypatch, browser_age
 
     policy(monkeypatch, default="block", allowed=[tool_id])
     assert tool_id not in BUNDLED_ACTIONS
-    assert "browser" not in {item["name"] for item in tool_policy.get_tool_catalog(agent)}
+    assert tool_id in {item["id"] for item in tool_policy.get_tool_catalog(agent)}
     assert skills.find_skill("browser-automation", agent=agent)
     await check(False)
     assert '"tool_name":"browser"' in loader._load("browser-automation").message

@@ -16,9 +16,8 @@ AGENTS = {
     "pi": ("Pi", ["npx", "-y", "pi-acp@0.0.35"], {}, ["pi"]),
     "opencode": ("OpenCode", ["opencode", "acp"], {}, []),
     "copilot": ("GitHub Copilot", ["copilot", "--acp"], {}, []),
-    "cursor": ("Cursor CLI", ["agent", "acp"], {}, []),
     "antigravity": ("Antigravity", ["agy", "acp"], {}, []),
-    "grok": ("Grok Build", ["npx", "-y", "@xai-official/grok@1.0.104", "agent", "stdio"], {}, []),
+    "grok": ("Grok Build", ["grok", "agent", "stdio"], {}, []),
     "a0": ("Agent Zero", ["a0", "acp"], {}, []),
 }
 _EDIT_KINDS = {"read", "edit", "search", "think"}

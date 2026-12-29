@@ -11,31 +11,49 @@
     <template x-if="$store.chats">
       <div class="chats-list-container" x-data>
         <x-extension id="sidebar-chats-list-start"></x-extension>
-        <div class="section-header-row">
-          <h3 class="section-header">Chats</h3>
-          <!-- New Chat Button -->
-          <button id="newChat" class="btn-icon-action chat-list-action-btn" @click="$store.chats.newChat()" aria-label="New Chat" title="New Chat" data-bs-placement="top" data-bs-trigger="hover">
-            <x-icon name="chat_add_on"></x-icon>
-          </button>
-          <x-extension id="chats-header-controls"></x-extension>
+        <div class="section-header-row"
+             @click="if (!$event.target.closest('button, a, input, textarea, select, label, x-extension, .chats-header-actions')) $store.sidebar.toggleSection('chats')">
+          <h3 class="section-header section-header-collapsible"
+              role="button" tabindex="0"
+              :aria-expanded="$store.sidebar.isSectionOpen('chats').toString()"
+              @keydown.enter.self.prevent="$store.sidebar.toggleSection('chats')"
+              @keydown.space.self.prevent="$store.sidebar.toggleSection('chats')"
+              x-effect="!$store.sidebar.isSectionOpen('chats') ? $el.classList.add('collapsed') : $el.classList.remove('collapsed')">
+            Chats
+            <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+              <path d="M8 4l8 8-8 8" />
+            </svg>
+          </h3>
+          <div class="chats-header-actions">
+            <!-- New Chat Button -->
+            <button id="newChat" class="btn-icon-action chat-list-action-btn" @click="$store.chats.newChat()" aria-label="New Chat" title="New Chat" data-bs-placement="top" data-bs-trigger="hover">
+              <x-icon name="chat_add_on"></x-icon>
+            </button>
+            <x-extension id="chats-header-controls"></x-extension>
+          </div>
         </div>
 
-        <x-extension id="sidebar-chats-list-view" class="sidebar-list-view"></x-extension>
-        <template x-if="!$store.sidebar.hasListView('chat')">
-          <div class="sidebar-default-list">
-            <ul class="config-list chats-config-list no-scrollbar" x-show="$store.chats.topLevelContexts().length > 0">
-              <template x-for="(context, contextIndex) in $store.chats.topLevelContexts()" :key="context.id">
-                <li class="chat-tree-item"
-                  :class="{ 'sidebar-list-divider': $store.sidebar.hasRowDividerBefore('chat', context, contextIndex, $store.chats.topLevelContexts()) }">
-                  <x-component path="sidebar/chats/chat-tree.html"></x-component>
-                </li>
-              </template>
-            </ul>
-            <div class="empty-list-message" x-show="$store.chats.topLevelContexts().length === 0">
-              <p><i>No chats to list.</i></p>
+        <!-- plugin controls that must stay usable while the section is folded, like the chat search field -->
+        <div id="sidebar-chats-search-slot"></div>
+
+        <div class="collapse" id="chats-collapse" x-effect="$store.sidebar.syncSection('chats', $el)">
+          <x-extension id="sidebar-chats-list-view" class="sidebar-list-view"></x-extension>
+          <template x-if="!$store.sidebar.hasListView('chat')">
+            <div class="sidebar-default-list" x-data="{ rows: [] }" x-effect="rows = $store.chats.topLevelContexts()">
+              <ul class="config-list chats-config-list no-scrollbar" x-show="rows.length > 0">
+                <template x-for="(context, contextIndex) in rows" :key="context.id">
+                  <li class="chat-tree-item"
+                    :class="{ 'sidebar-list-divider': $store.sidebar.hasRowDividerBefore('chat', context, contextIndex, rows) }">
+                    <x-component path="sidebar/chats/chat-tree.html"></x-component>
+                  </li>
+                </template>
+              </ul>
+              <div class="empty-list-message" x-show="rows.length === 0">
+                <p><i>No chats to list.</i></p>
+              </div>
             </div>
-          </div>
-        </template>
+          </template>
+        </div>
         <x-extension id="sidebar-chats-list-end"></x-extension>
       </div>
     </template>
@@ -50,12 +68,29 @@
       top: 0;
       flex-shrink: 0;
       margin-bottom: var(--spacing-xs);
+      padding-right: calc(16px + var(--spacing-xs));
+      cursor: pointer;
       z-index: 10;
+    }
+
+    /* the action cluster and the gaps between its buttons never fold the section and keep the default cursor */
+    .chats-header-actions {
+      display: flex;
+      align-items: center;
+      cursor: default;
     }
 
     .chats-list-container .section-header {
       margin: 0;
       margin-right: auto;
+    }
+
+    /* the chevron closes the row after the header actions, like Tasks and Preferences */
+    .chats-list-container .section-header-row .arrow-icon {
+      position: absolute;
+      right: 0;
+      top: 50%;
+      margin-top: -8px;
     }
 
     /* Chats list container and items */

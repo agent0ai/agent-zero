@@ -2,7 +2,7 @@ import { createStore, getStore } from "/js/AlpineStore.js";
 import * as shortcuts from "/js/shortcuts.js";
 import { isMobileUserAgent } from "/js/surface-keyboard.js";
 import { store as fileBrowserStore } from "/components/modals/file-browser/file-browser-store.js";
-import { openLatest as openLatestSurface } from "/js/surfaces.js";
+import { select as selectSurface } from "/js/surfaces.js";
 import { store as messageQueueStore } from "/components/chat/message-queue/message-queue-store.js";
 import { store as attachmentsStore } from "/components/chat/attachments/attachmentsStore.js";
 import { store as chatsStore } from "/components/sidebar/chats/chats-store.js";
@@ -170,8 +170,14 @@ const model = {
       if (attachmentsStore.pendingFiles && !(await this.waitForPendingFiles(pendingMessage))) return;
 
       if (!chatsStore.selected && (this.message.trim() || attachmentsStore?.attachments?.length > 0)) {
-        const ctxid = await chatsStore.newChat();
-        if (!ctxid && !chatsStore.selected) return;
+        attachmentsStore.carryDraftAttachments();
+        try {
+          const ctxid = await chatsStore.newChat();
+          if (!ctxid && !chatsStore.selected) return;
+          attachmentsStore.adoptCarriedAttachments(ctxid || chatsStore.selected);
+        } finally {
+          attachmentsStore.stopCarryingDraftAttachments();
+        }
         this.message = pendingMessage;
       }
 
@@ -418,23 +424,12 @@ const model = {
   },
 
   async browseFiles(path) {
-    if (!path) {
-      const ctxid = shortcuts.getCurrentContextId();
-
-      if (ctxid) {
-        try {
-          const resp = await shortcuts.callJsonApi("/chat_files_path_get", {
-            ctxid,
-          });
-          if (resp.ok) path = resp.path;
-        } catch (_e) {
-          console.error("Error getting chat files path", _e);
-        }
-      }
+    if (!path && shortcuts.getCurrentContextId()) {
+      path = await fileBrowserStore.chatHomePath();
     }
     let opened = false;
     try {
-      opened = await openLatestSurface("files", { path, source: "sidebar" });
+      opened = await selectSurface("files", { path, source: "sidebar" });
     } catch (error) {
       console.error("Error opening Files surface", error);
     }
@@ -453,8 +448,8 @@ const model = {
     if (nextCtxid === this._draftCtxid) return;
     if (this._draftCtxid !== null) {
       this._syncMessageFromEditor();
-      attachmentsStore.cancelPendingFiles();
     }
+    attachmentsStore.setDraftContext(nextCtxid);
 
     this._draftCtxid = nextCtxid;
     this._historyIndex = null;
@@ -467,6 +462,12 @@ const model = {
     this._message = draft;
     this._renderEditorFromText(draft);
     queueMicrotask(() => this.adjustTextareaHeight());
+  },
+
+  forgetDraftContext(ctxid) {
+    if (!ctxid) return;
+    try { attachmentsStore.forgetDraftContext(ctxid); } catch (_e) { /* ignore */ }
+    try { sessionStorage.removeItem(DRAFT_STORAGE_PREFIX + ctxid); } catch (_e) { /* ignore unavailable storage */ }
   },
 
   _saveDraft() {

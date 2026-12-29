@@ -11,7 +11,7 @@
 - `prompts/` owns framework repair messages.
 - `api/` owns the scheduler CRUD HTTP endpoints (`scheduler_task_create`, `scheduler_task_delete`, `scheduler_task_run`, `scheduler_task_update`, `scheduler_tasks_list`); core `api/scheduler_tick.py` stays with the scheduling engine.
 - `webui/scheduler/` owns the Scheduled Tasks modal (store, modal, detail, editor, list) and `webui/css/` owns the scheduler styles loaded through the plugin `page-head` extension.
-- `webui/sidebar/` owns the sidebar tasks list and its store, injected through the `sidebar-extensions` extension point.
+- `webui/sidebar/` owns the sidebar tasks list and its store, injected through the `sidebar-extensions` extension point. Task rows nest their subordinate chats through the shared `chat-tree.html`, and the empty list keeps the `No tasks to list.` copy in the folder list's muted full-opacity style; `Searching…` and `No matching …` belong to an active search.
 - `extensions/webui/sidebar-extensions/` owns the plugin contribution to that extension point.
 - `extensions/webui/sidebar-quick-actions-dropdown-start/` owns the Scheduled Tasks dropdown button, moved after the Files item via `x-move-after`.
 - `extensions/webui/welcome-actions-start/` owns the Scheduled Tasks card on the welcome screen, contributed through the `welcome-actions-start` point and using the shared Quick Actions tile layout.

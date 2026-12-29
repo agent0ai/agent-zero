@@ -1,13 +1,13 @@
 import os
 from pathlib import Path
-from typing import NotRequired, TypedDict, TYPE_CHECKING, cast
+from typing import Iterable, NotRequired, TypedDict, TYPE_CHECKING, cast
 
 from helpers import files, dirty_json, persist_chat, file_tree, extension
 from helpers.print_style import PrintStyle
 
 
 if TYPE_CHECKING:
-    from agent import AgentContext
+    from agent import Agent, AgentContext
 
 PROJECTS_PARENT_DIR = "usr/projects"
 PROJECT_META_DIR = ".a0proj"
@@ -26,6 +26,7 @@ PROJECT_AGENTS_MD_FILES = (
 DEFAULT_MCP_SERVERS_CONFIG = '{\n    "mcpServers": {}\n}'
 
 CONTEXT_DATA_KEY_PROJECT = "project"
+AGENTS_MD_TARGETS_KEY = "agents_md_targets"
 
 
 class FileStructureInjectionSettings(TypedDict):
@@ -95,6 +96,7 @@ def validate_project_name(name: str | None) -> str:
     return files.validate_dir_name(name, "project name")
 
 
+@extension.extensible
 def delete_project(name: str):
     abs_path = files.get_abs_path(PROJECTS_PARENT_DIR, name)
     files.delete_dir(abs_path)
@@ -102,7 +104,16 @@ def delete_project(name: str):
     return name
 
 
+def _validate_new_project_name(name: str | None) -> str:
+    name = validate_project_name(name)
+    # A sandbox binding cannot carry these, so the project could never get its own sandbox.
+    if any(char in name for char in ":!\n\r"):
+        raise ValueError("Project name cannot contain ':', '!' or line breaks")
+    return name
+
+
 def create_project(name: str, data: BasicProjectData):
+    name = _validate_new_project_name(name)
     extended_data = _project_extended_data_for_save(data)
     mcp_servers = data.get("mcp_servers") if isinstance(data, dict) else None
     abs_path = files.create_dir_safe(
@@ -118,6 +129,7 @@ def create_project(name: str, data: BasicProjectData):
 
 def clone_git_project(name: str, git_url: str, git_token: str, data: BasicProjectData):
     """Clone a git repository as a new A0 project. Token is used only for cloning via http header."""
+    name = _validate_new_project_name(name)
     from helpers import git
 
     extended_data = _project_extended_data_for_save(data)
@@ -600,22 +612,33 @@ def get_agents_md_chain(root: str, target: str) -> list[tuple[str, str]]:
     return chain
 
 
-def build_agents_md_protocol(name: str, target: str | None = None) -> str:
-    project_folder = get_project_folder(name)
+def remember_agents_md_target(agent: "Agent", path: object) -> None:
+    if not isinstance(path, str) or not path:
+        return
+    target = os.path.realpath(files.fix_dev_path(str(Path(path).expanduser().absolute())))
+    folder = os.path.dirname(target)
+    targets = agent.get_data(AGENTS_MD_TARGETS_KEY) or []
+    if folder not in targets:
+        agent.set_data(AGENTS_MD_TARGETS_KEY, [*targets, folder])
+
+
+def build_agents_md_protocol(name: str, targets: Iterable[str] = ()) -> str:
     project_agents_md = get_project_agents_md_instruction_file(name)
-    project_agents_md_path = (
+    seen = {
         os.path.realpath(files.fix_dev_path(project_agents_md[0]))
         if project_agents_md
         else ""
-    )
-    entries = [
-        (path, content)
-        for path, content in get_agents_md_chain(
-            files.get_abs_path(""),
-            target or project_folder,
-        )
-        if os.path.realpath(path) != project_agents_md_path
-    ]
+    }
+    entries = []
+    # User projects inherit workspace rules, not the framework's contributor manual.
+    workspace = os.path.realpath(files.get_abs_path("usr"))
+    for target in [get_project_folder(name), *targets]:
+        inside_workspace = files.is_in_dir(os.path.realpath(files.fix_dev_path(target)), workspace)
+        root = workspace if inside_workspace else files.get_abs_path("")
+        for path, content in get_agents_md_chain(root, target):
+            if (real := os.path.realpath(path)) not in seen:
+                seen.add(real)
+                entries.append((path, content))
     if not entries:
         return ""
 

@@ -111,6 +111,52 @@ for (const type of ["code_exe", "text_editor", "custom_plugin_step"]) {{
     subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)
 
 
+def test_message_window_keeps_following_after_paging_inside_the_last_group():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the message-window regression.")
+
+    source = MESSAGE_WINDOW_JS.read_bytes()
+    module_url = "data:text/javascript;base64," + base64.b64encode(source).decode("ascii")
+    script = f"""
+import {{ MessageWindow, classifyMessageRenderUnits }} from {module_url!r};
+
+function assert(condition, message) {{
+  if (!condition) throw new Error(message);
+}}
+
+const records = [];
+for (let index = 0; index < 220; index++) {{
+  records.push({{ no: index, id: "user-" + index, type: "user", content: "user row" }});
+}}
+for (let index = 220; index < 300; index++) {{
+  records.push({{ no: index, id: "step-" + index, type: "agent", content: "step row" }});
+}}
+
+const messageWindow = new MessageWindow({{
+  getUnitKeys: (messages) => classifyMessageRenderUnits(messages).map((unit) => unit.key),
+}});
+messageWindow.reset(records);
+messageWindow.shiftOlder();
+messageWindow.shiftOlder();
+assert(messageWindow.isAtTail(), "the paged window still displays the newest unit");
+assert(!messageWindow.hasNewer, "a fully visible tail shows no newer indicator");
+assert(messageWindow.end < messageWindow.size, "the raw window end sits inside the last unit");
+
+messageWindow.merge(
+  [{{ no: 300, id: "new-user", type: "user", content: "fresh message" }}],
+  {{ followTail: messageWindow.isAtTail() }},
+);
+const visible = messageWindow.visibleMessages().some((message) => message.id === "new-user");
+assert(visible, "a new record must join a window that follows the tail");
+assert(!messageWindow.hasNewer, "following the tail keeps the newer indicator hidden");
+"""
+    subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        check=True,
+        text=True,
+    )
+
+
 def test_message_window_keeps_tail_and_pages_bidirectionally():
     if not shutil.which("node"):
         pytest.skip("Node.js is required to execute the message-window regression.")
@@ -165,6 +211,27 @@ const utilityOnlyUnits = classifyMessageRenderUnits(utilityOnlyResponse);
 assert(
   utilityOnlyUnits.every((unit) => unit.group === null && !unit.isStep),
   "orphan utilities must not create or reopen a process group around a response",
+);
+
+const parallelUtilityUnits = classifyMessageRenderUnits([
+  {{ no: 40, type: "parallel" }},
+  {{ no: 41, type: "response", id: "response-after-parallel", agentno: 0 }},
+  {{ no: 42, type: "user", id: "next-user" }},
+], new Set([...PROCESS_STEP_TYPES, "parallel"]));
+assert(
+  parallelUtilityUnits.every((unit) => unit.group === null && !unit.isStep),
+  "parallel utility rows must not create or reopen a process group around a response",
+);
+
+const parallelStepUnits = classifyMessageRenderUnits([
+  {{ no: 50, type: "parallel" }},
+  {{ no: 51, type: "tool", id: "tool-after-parallel" }},
+], new Set([...PROCESS_STEP_TYPES, "parallel"]));
+assert(
+  parallelStepUnits.every(
+    (unit) => unit.group === parallelStepUnits[0].group && unit.isStep,
+  ),
+  "parallel utility rows must join the group when a substantive step follows",
 );
 
 const sharedIdGroup = new MessageWindow({{ initialLimit: 60 }});
@@ -435,7 +502,7 @@ def test_process_groups_are_atomic_and_page_steps_in_fifties():
     assert 'button.className = "process-group-show-more"' in messages
     assert "current + PROCESS_GROUP_STEP_PAGE_SIZE" in messages
     assert "group.dataset.fullStartTimestamp" in messages
-    assert 'else if (log.type === "util")' in messages
+    assert 'else if (UTILITY_LOG_TYPES.has(log.type))' in messages
     assert 'group?.classList.contains("utility-only")' in messages
     assert "allowCompletedGroup: false" in messages
     assert ".process-group.utility-only {" in group_css
@@ -886,3 +953,42 @@ assert.deepEqual(
 );
 """
     _run_node_script(tmp_path, script)
+
+
+def test_scrolling_away_during_a_smooth_follow_keeps_the_reader_in_place():
+    if not shutil.which("node"):
+        pytest.skip("Node.js is required to execute the scroller regression.")
+
+    module_url = "data:text/javascript;base64," + base64.b64encode(SCROLLER_JS.read_bytes()).decode("ascii")
+    script = f"""
+import assert from "node:assert/strict";
+import {{ Scroller }} from {module_url!r};
+
+globalThis.document = {{ documentElement: {{}} }};
+globalThis.getComputedStyle = () => ({{ fontSize: "16px" }});
+const listeners = new Set();
+const element = {{
+  dataset: {{}}, scrollHeight: 2000, clientHeight: 600, scrollTop: 1400,
+  addEventListener(type, fn) {{ if (type === "scroll") listeners.add(fn); }},
+  removeEventListener(type, fn) {{ if (type === "scroll") listeners.delete(fn); }},
+  scrollTo() {{}},
+}};
+const scrollTo = (top) => {{ element.scrollTop = top; for (const fn of [...listeners]) fn(); }};
+
+// a batch grows the chat and starts a smooth follow toward the new bottom
+const streaming = new Scroller(element, {{ smooth: true, reapplyDelayMs: 20 }});
+element.scrollHeight += 600;
+streaming.reApplyScroll();
+scrollTo(1500);
+// the reader scrolls up before the follow lands
+scrollTo(500);
+assert.equal(element.dataset.scrollingTo, undefined, "the abandoned target no longer stands for the position");
+
+// the next streamed chunk must leave the reader where they are
+const next = new Scroller(element, {{ smooth: true, reapplyDelayMs: 20 }});
+element.scrollHeight += 20;
+next.reApplyScroll();
+await new Promise((resolve) => setTimeout(resolve, 60));
+assert.equal(element.scrollTop, 500);
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, text=True)

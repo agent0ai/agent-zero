@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 ALIAS_PATTERN = r"§§secret\(([A-Za-z_][A-Za-z0-9_]*)\)"
 DEFAULT_SECRETS_FILE = "usr/secrets.env"
 _RUNTIME_CREDENTIAL_KEYS = {
-    dotenv.KEY_AUTH_LOGIN,
     dotenv.KEY_AUTH_PASSWORD,
     dotenv.KEY_RFC_PASSWORD,
     dotenv.KEY_ROOT_PASSWORD,

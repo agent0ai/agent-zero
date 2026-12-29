@@ -5,7 +5,7 @@ import shutil
 import base64
 import io
 import stat
-from helpers.file_transfers import write_stream_atomic, FileLimitExceeded, rename_no_replace
+from helpers.file_transfers import write_stream_atomic, FileLimitExceeded, keep_folder_access, rename_no_replace
 from typing import Dict, List, Tuple
 from helpers.security import safe_filename
 from datetime import datetime
@@ -346,6 +346,7 @@ class FileBrowser:
                         shutil.copytree(source, path, symlinks=True, copy_function=copy_regular)
                     else:
                         copy_regular(source, path)
+                    keep_folder_access(path)
                 moves = [(staged / str(index), target) for index, (_, target) in enumerate(moves)]
                 return self._publish_transfers(moves)
         return self._publish_transfers(moves)

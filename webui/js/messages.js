@@ -16,6 +16,7 @@ import { Scroller, cancelPendingScroll } from "./scroller.js";
 import {
   MessageWindow,
   PROCESS_STEP_TYPES,
+  UTILITY_LOG_TYPES,
   classifyMessageRenderUnits,
   getMessageCacheKey,
 } from "./message-window.js";
@@ -1368,7 +1369,7 @@ export function drawProcessStep({
     // A later process step can promote a previously standalone live utility
     // into a substantive unit when the full cache is reclassified.
     group.classList.remove("utility-only");
-  } else if (log.type === "util") {
+  } else if (UTILITY_LOG_TYPES.has(log.type)) {
     // Standalone utilities are not part of a substantive render unit. Mark
     // them directly from the full-log classifier instead of inferring group
     // visibility from whichever child steps happen to be mounted so far.
@@ -1853,6 +1854,12 @@ function renderStandaloneMessageContent({
     }
     contentDiv.className = `msg-content ${contentClasses.join(" ")}`;
 
+    // Re-rendering rebuilds the scroll boxes; carry each one's position over.
+    const scrollBoxes = ".message-markdown-table-wrap, .code-block-wrapper";
+    const scrollOffsets = [...contentDiv.querySelectorAll(scrollBoxes)].map(
+      (el) => [el.scrollLeft, el.scrollTop],
+    );
+
     let processedContent = content;
     if (latex) processedContent = convertLatexDelimiters(processedContent);
     processedContent = convertImageTags(processedContent);
@@ -1871,6 +1878,10 @@ function renderStandaloneMessageContent({
 
     if (latex) renderLatexElements(contentDiv);
     adjustMarkdownRender(contentDiv);
+    contentDiv.querySelectorAll(scrollBoxes).forEach((el, i) => {
+      const [left, top] = scrollOffsets[i] || [];
+      if (left || top) el.scrollTo(left, top);
+    });
     return;
   }
 
@@ -2296,6 +2307,13 @@ export async function drawMessageTool({
   return drawMessageToolSimple({ ...arguments[0] });
 }
 
+export function missingToolTitle(tool_name, content) {
+  if (!tool_name) return "";
+  const notice = /^Tool [^\r\n]+ not found(?: or could not be initialized|\. Available tools:)/;
+  if (!notice.test(String(content ?? "").trim())) return "";
+  return `Tool not found - '${tool_name}'`;
+}
+
 /**
  * @param {MessageHandlerArgs & Record<string, any>} param0
  * @param {string} [displayContent]
@@ -2311,9 +2329,10 @@ export function drawMessageToolSimple({
   agentno = 0,
   code,
   displayKvps,
+  classes,
   ...additional
 }, displayContent = content) {
-  const title = cleanStepTitle(heading);
+  const title = missingToolTitle(kvps?._tool_name, content) || cleanStepTitle(heading);
   displayKvps = displayKvps || { ...kvps };
   const headerLabels = [
     kvps?._tool_name && { label: kvps._tool_name, class: "tool-name-badge" },
@@ -2335,7 +2354,7 @@ export function drawMessageToolSimple({
     id,
     title,
     code: code || "USE",
-    classes: undefined,
+    classes,
     kvps: displayKvps,
     content: displayContent,
     // contentClasses: [],
@@ -2361,8 +2380,9 @@ export function drawMessageMcp({
   const { tool_name, ...fields } = kvps || {};
   const contentText = String(content ?? "");
   const text = contentText.trim();
-  const missingTool = tool_name && /^Tool [^\r\n]+ not found\. Available tools:/.test(text);
-  const title = missingTool ? `Tool not found - '${tool_name}'` : cleanStepTitle(heading);
+  const missingTitle = missingToolTitle(tool_name, text);
+  const missingTool = Boolean(missingTitle);
+  const title = missingTitle || cleanStepTitle(heading);
   const firstLines = text.split("\n", 4).join("\n");
   const excerpt = truncateText(
     firstLines.length < text.length ? firstLines.trimEnd() + "\n…" : firstLines,

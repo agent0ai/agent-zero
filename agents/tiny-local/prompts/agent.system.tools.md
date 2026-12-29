@@ -1,6 +1,6 @@
 ## Available Tools
 
-Use only the tools listed below. Match tool names exactly.
+Use only the tools listed below and tools provided by loaded skills. Match tool names exactly.
 
 Every tool request must be exactly one JSON object with only these top-level fields:
 - `tool_name`

@@ -195,6 +195,9 @@ async def test_project_prompt_moves_project_instructions_to_protocol(monkeypatch
     class FakeAgent:
         context = FakeContext()
 
+        def get_data(self, field: str):
+            return ["/a0/usr/projects/demo/api"] if field == "agents_md_targets" else None
+
         def read_prompt(self, prompt_file: str, **kwargs) -> str:
             if prompt_file == "agent.system.projects.main.md":
                 return "project context may be active"
@@ -212,7 +215,7 @@ async def test_project_prompt_moves_project_instructions_to_protocol(monkeypatch
     monkeypatch.setattr(
         project_prompt.projects,
         "build_agents_md_protocol",
-        lambda _name: "AGENTS path rule.",
+        lambda _name, targets: "AGENTS path rule." if targets == ["/a0/usr/projects/demo/api"] else "",
     )
 
     prompt = await project_prompt.build_prompt.__wrapped__(  # type: ignore[attr-defined]
@@ -243,10 +246,8 @@ async def test_project_prompt_does_not_load_agents_md_without_project(monkeypatc
         context = FakeContext()
 
         def read_prompt(self, prompt_file: str, **kwargs) -> str:
-            if prompt_file == "agent.system.projects.main.md":
-                return "project context may be active"
-            if prompt_file == "agent.system.projects.inactive.md":
-                return "no active project"
+            if prompt_file in ("agent.system.projects.main.md", "agent.system.projects.inactive.md"):
+                return ""
             raise AssertionError(f"Unexpected prompt file: {prompt_file}")
 
     monkeypatch.setattr(
@@ -255,11 +256,12 @@ async def test_project_prompt_does_not_load_agents_md_without_project(monkeypatc
         lambda _name: (_ for _ in ()).throw(AssertionError("unexpected AGENTS load")),
     )
 
-    await project_prompt.build_prompt.__wrapped__(  # type: ignore[attr-defined]
+    prompt = await project_prompt.build_prompt.__wrapped__(  # type: ignore[attr-defined]
         FakeAgent(),
         loop_data=loop_data,
     )
 
+    assert prompt == ""
     assert "agents_md_instructions" not in loop_data.protocol_persistent
     assert "project_instructions" not in loop_data.protocol_persistent
 

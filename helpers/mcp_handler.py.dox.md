@@ -87,6 +87,7 @@
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - `MCPTool` is a `Tool`.
 - `MCPTool` defines `execute(...)`.
+- `MCPTool` preserves `structuredContent` as JSON in the tool result and agent history, alongside any text summary. A matching JSON text block is kept once, even if its formatting or key order differs. The `{"result": value}` wrapper the Python MCP SDKs put around a plain return value is left out when text is present, because they send that value as text too. Added JSON uses the existing resource text limit.
 - The `mcp` log headline is `icon://extension Using MCP tool 'server.tool'` without an agent-name prefix; the tool name stays visible as a log row.
 - `MCPConfig.get_tool` builds `MCPTool` with empty args; `before_execution` adopts its call arguments so the log and console show them. They are a copy taken before `tool_execute_before` hooks, so log rows keep secret placeholders while `execute` receives the unmasked values.
 - Global MCP configuration remains backed by settings; project MCP configuration is loaded through `helpers.projects` and merged with global config when an active agent context has `context.project`.
@@ -113,6 +114,8 @@
   server descriptions) goes through `neutralize_prompt_template_syntax` first.
   Without it, a hostile tool description could read repository-relative files
   such as `usr/.env` into the system prompt or capture a later placeholder.
+- `update_tools` follows `nextCursor` through every `tools/list` page and stops
+  when the cursor is absent or repeats one already sent.
 - Server instructions (the MCP `initialize` result's optional `instructions`)
   are captured only on the `update_tools` (re)connect path through
   `_execute_with_session(..., on_initialized=...)` and normalized. The
@@ -154,6 +157,7 @@
 - Server-specific `init_timeout` and `tool_timeout` override global MCP client timeout settings for list-tools and call-tool operations.
 - Local stdio server configs accept either strict MCP JSON (`command: "uvx", args: [...]`) or manager-style command lines (`command: "uvx package"`) and normalize them before spawning the process.
 - MCP image and image-resource content is materialized to scoped artifact files and returned both as model-visible image attachments and as path metadata (`attachments`/`media_paths`) for downstream delivery.
+- The fallback summary for unrecognized MCP content uses JSON-mode model dumps so typed fields such as resource link URIs serialize without discarding the rest of the tool result.
 - MCP config locks must not be held across awaited server initialization or tool-call operations. Slow or wedged MCP servers must not block status reads, prompt construction, unrelated MCP servers, or later tool calls through the shared config lock.
 - MCP client session work runs inside disposable isolated `DeferredTask` workers with an outer timeout. Normal `AsyncExitStack` cleanup is also bounded; if cleanup or transport shutdown does not finish, the operation reports failure or warning while Agent Zero keeps control of the agent loop.
 - Server status marks initialized server objects with cached initialization errors as disconnected, even if the config object exists.

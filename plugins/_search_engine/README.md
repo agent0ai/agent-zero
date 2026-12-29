@@ -1,6 +1,6 @@
 # Web Search
 
-The `web-search` skill runs `python -m plugins._search_engine.search 'query'` from the Agent Zero repository root in the local terminal. Results are JSON with `query`, up to ten `results` (`title`, `url`, `content`), and `unresponsive_engines`.
+The `web-search` skill exposes the `search_engine` tool and the shared CLI: `python -m plugins._search_engine.search 'query'` from the Agent Zero repository root in the local terminal. Results are JSON with `query`, up to ten `results` (`title`, `url`, `content`), and `unresponsive_engines`.
 
 Choose a provider under **Settings → External Services → Search Engine → Config**.
 
@@ -13,4 +13,4 @@ The settings form stores keys in `usr/.env`. Leave the password field blank when
 
 `--status` checks readiness without sending a query. For SearXNG it reports sandbox progress; for hosted providers it checks that a key is configured. The former `plugins._searxng.search` command delegates to the same CLI.
 
-There is no `search_engine` agent tool. WebUI handlers remain for displaying saved search-tool messages.
+WebUI handlers render search-tool messages.

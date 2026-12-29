@@ -18,6 +18,8 @@ const STORAGE_KEY = "a0.rightCanvas";
 const SESSION_STORAGE_KEY = "a0.rightCanvas.session";
 const DEFAULT_WIDTH = 720;
 const MIN_WIDTH = 0;
+// a released drag at or below this width closes instead of leaving a cold sliver
+const SNAP_CLOSE_WIDTH = 5;
 const DESKTOP_BREAKPOINT = 1200;
 const MOBILE_BREAKPOINT = 768;
 
@@ -41,6 +43,10 @@ function isReloadNavigation() {
   if (!performance.navigation) return false;
   return performance.navigation?.type === performance.navigation?.TYPE_RELOAD;
 }
+
+let finishRegistration;
+let registration = new Promise((resolve) => { finishRegistration = resolve; })
+  .then(() => { registration = null; });
 
 const model = {
   surfaces: [],
@@ -98,6 +104,7 @@ const model = {
       await callJsExtensions("surfaces_register", this);
       await callJsExtensions("right_canvas_register_surfaces", this);
       this._registering = false;
+      finishRegistration();
       this.ensureActiveSurface();
       this.scheduleRestoreOpenSurface();
     }
@@ -149,6 +156,8 @@ const model = {
   },
 
   async open(surfaceId = "", payload = {}, mode = null) {
+    // Until plugins register, a surface is a placeholder without its open hook.
+    if (registration) await registration;
     const targetId = normalizeSurfaceId(surfaceId || this.activeSurfaceId || this.panelSurfaces[0]?.id || "");
     const surface = this.getSurface(targetId);
     if (!surface) {
@@ -192,6 +201,8 @@ const model = {
     this.isOpen = !detached;
     this.recordSurfaceMode(targetId, detached ? SURFACE_MODE_FLOATING : SURFACE_MODE_DOCKED, { persist: false });
     this._lastPayloadBySurface[targetId] = payload || {};
+    // a canvas dragged shut reopens at the default width
+    if (this.width <= SNAP_CLOSE_WIDTH) this.setWidth(this.defaultWidth(), { persist: false });
     this.persist();
     this.applyLayoutState();
 
@@ -580,6 +591,7 @@ const model = {
       if (!released) this._rootElement.style.setProperty("width", `${startWidth}px`);
       panels?.style.removeProperty("--right-canvas-resize-content-width");
       if (released && nextWidth !== this.width) this.setWidth(nextWidth);
+      if (released && nextWidth <= SNAP_CLOSE_WIDTH) void this.close();
       this.dispatchResizeEvent("right-canvas-resize-end");
     };
     const move = (e) => {

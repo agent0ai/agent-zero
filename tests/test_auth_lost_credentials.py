@@ -1,6 +1,7 @@
-"""A lost AUTH_LOGIN line must not turn sign-in off, and .env writes must not cut the file short."""
+"""Sign-in stays on when AUTH_LOGIN is lost, keeps the password out of the session cookie, and .env writes stay whole."""
 
 import hashlib
+import hmac
 import os
 
 import pytest
@@ -22,10 +23,33 @@ def test_login_required_survives_a_lost_login_line(monkeypatch, user, password, 
         else:
             monkeypatch.setenv(key, value)
 
+    monkeypatch.setattr(login.runtime, "get_persistent_id", lambda: "instance-secret")
+
     assert login.is_login_required() is required
     if user and password:
-        # Unchanged for complete credentials, so existing sessions stay signed in.
-        assert login.get_credentials_hash() == hashlib.sha256(f"{user}:{password}".encode()).hexdigest()
+        # The session cookie is readable, so its value is keyed by the private instance id.
+        expected = hmac.new(b"instance-secret", f"{user}:{password}".encode(), hashlib.sha256)
+        assert login.get_credentials_hash() == expected.hexdigest()
+
+
+@pytest.mark.parametrize(("username", "password", "ok"), [
+    ("admin", "pässword", True),
+    ("admin", "wrong", False),
+    ("other", "pässword", False),
+    ("", "", False),
+])
+def test_check_credentials(monkeypatch, username, password, ok):
+    monkeypatch.setenv(dotenv.KEY_AUTH_LOGIN, "admin")
+    monkeypatch.setenv(dotenv.KEY_AUTH_PASSWORD, "pässword")
+
+    assert login.check_credentials(username, password) is ok
+
+
+def test_check_credentials_rejects_a_lost_login_line(monkeypatch):
+    monkeypatch.delenv(dotenv.KEY_AUTH_LOGIN, raising=False)
+    monkeypatch.setenv(dotenv.KEY_AUTH_PASSWORD, "secret")
+
+    assert login.check_credentials("", "secret") is False
 
 
 @pytest.fixture

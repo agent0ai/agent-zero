@@ -25,7 +25,7 @@ async def get_code_execution_destinations(agent: Any) -> list[ExecutionDestinati
             id="local",
             kind="local",
             label="Agent Zero system",
-            description="The operating system running Agent Zero; use only for Agent Zero itself or its core files.",
+            description="The operating system running Agent Zero.",
         )
     ]
     await call_extensions_async(

@@ -196,9 +196,9 @@ class CodeExecution(Tool):
     def get_heading(self, text: str = ""):
         if not text:
             text = f"{self.name} - {self.args['runtime'] if 'runtime' in self.args else 'unknown'}"
-        session = self.args.get("session", None)
         destination = str(self.args.get("destination", "default") or "default")
-        session_text = f"[{destination}/{session}] " if session or session == 0 else ""
+        session = self.args.get("session", 0)
+        session_text = f"[{destination}/{0 if session is None else session}] "
         return f"icon://terminal {session_text}{truncate_text_string(text, 200)}"
 
     async def after_execution(self, response, **kwargs):
@@ -252,7 +252,7 @@ class CodeExecution(Tool):
             if self._destination().kind == "local" and not runtime.is_windows()
             else "ipython"
         )
-        command = f"{runner} -c {escaped_code}"
+        command = f"{runner} --no-term-title -c {escaped_code}"
         prefix = "python> " + self.format_command_for_output(code) + "\n\n"
         return await self.terminal_session(cfg, session, command, reset, prefix)
 
@@ -298,7 +298,8 @@ class CodeExecution(Tool):
                 wrapper = self._shell_wrap(session)
                 sent = command
                 if getattr(wrapper.session, "marker", None) and not self.allow_running:
-                    sent = bash_script(command)
+                    nested = wrapper.session.in_nested_shell()
+                    sent = _group_multiline_command(command) if nested else bash_script(command)
                 wrapper.running = True
                 await wrapper.session.send_command(sent)
 
@@ -342,6 +343,8 @@ class CodeExecution(Tool):
         prefix="",
         timeouts: dict | None = None,
     ):
+        if response := await self.unopened_session_response(session):
+            return response
         self.state = await self.prepare_state(session=session)
 
         # Override timeouts if a dict is provided
@@ -409,7 +412,7 @@ class CodeExecution(Tool):
                 self.mark_session_idle(session)
                 return response
 
-            if getattr(shell, "marker", None):
+            if getattr(shell, "marker", None) and not shell.in_nested_shell():
                 if shell.status is not None:
                     self.mark_session_idle(session)
                     response = self.fix_full_output(full_output)
@@ -538,7 +541,7 @@ class CodeExecution(Tool):
         heading = self.get_heading_from_output(truncated_output, 0)
 
         shell = self.state.shells[key].session
-        if getattr(shell, "marker", None):
+        if getattr(shell, "marker", None) and not shell.in_nested_shell():
             prompt_patterns = []
             if shell.status is not None:
                 self.mark_session_idle(session)
@@ -580,6 +583,26 @@ class CodeExecution(Tool):
             response = truncated_output + "\n\n" + response
         PrintStyle(font_color="#FFA500", bold=True).print(response)
         self.log.update(content=prefix + response, heading=heading)
+        return response
+
+    async def unopened_session_response(self, session: int) -> str | None:
+        """Answer a poll for a session this chat never opened, naming those with a running command."""
+        shells = (await self.prepare_state()).shells
+        if self._session_key(session) in shells:
+            return None
+        running = [
+            ("local", key) if isinstance(key, int) else key.rsplit(":", 1)
+            for key, wrap in shells.items()
+            if wrap.running
+        ]
+        sysinfo = self.agent.read_prompt(
+            "fw.code.not_running.md",
+            session=session,
+            destination=self._destination().id,
+            running=", ".join(f"destination={d} session={s}" for d, s in running) or "none",
+        )
+        response = self.agent.read_prompt("fw.code.info.md", info=sysinfo)
+        self.log.update(content=response)
         return response
 
     def mark_session_idle(self, session: int = 0):

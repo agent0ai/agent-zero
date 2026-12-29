@@ -1,6 +1,6 @@
 import { createStore } from "/js/AlpineStore.js";
 import { callJsonApi, fetchApi } from "/js/api.js";
-import { closeModal, openModal } from "/js/modals.js";
+import { closeModal, isModalOpen, openModal } from "/js/modals.js";
 import { showConfirmDialog } from "/js/confirmDialog.js";
 import { store as chatsStore } from "/components/sidebar/chats/chats-store.js";
 import { store as modelConfigStore } from "/plugins/_model_config/webui/model-config-store.js";
@@ -166,14 +166,23 @@ const model = {
     const currentProjectName = typeof contextProject === "object"
       ? String(contextProject?.name || "")
       : String(contextProject || "");
-    this.intent = {
+    return await this.openSurface({
       view: options.view || (options.profileId ? "edit" : "create"),
       profileId: String(options.profileId || ""),
       contextId: String(options.contextId || chatsStore.selected || ""),
       projectName: options.projectName === undefined
         ? currentProjectName
         : String(options.projectName || ""),
-    };
+    });
+  },
+
+  async openSurface(intent) {
+    // replace a stacked previous surface; a declined discard keeps it running
+    while (isModalOpen(MODAL)) {
+      const closed = await closeModal(MODAL);
+      if (closed === false) return false;
+    }
+    this.intent = intent;
     this.suppressClosePrompt = false;
     try {
       return await openModal(MODAL, () => this.beforeClose());
@@ -201,9 +210,11 @@ const model = {
     const modalTitle =
       this.view === "manage"
         ? "Manage agents"
-        : this.intent.view === "create"
-          ? "Create agent"
-          : "Edit agent";
+        : this.intent.view === "global"
+          ? "Global settings"
+          : this.intent.view === "create"
+            ? "Create agent"
+            : "Edit agent";
     this.setModalTitle(modalTitle);
     const modal = this.root.closest(".modal");
     const titleAfterLoad = (event) => {
@@ -225,6 +236,11 @@ const model = {
       await this.loadProfiles();
       this.loading = false;
       this.setModalTitle("Manage agents");
+      return;
+    }
+    if (this.intent.view === "global") {
+      this.projectName = "";
+      await this.loadGlobal();
       return;
     }
     await Promise.all([
@@ -249,6 +265,30 @@ const model = {
     }
   },
 
+  async openGlobal() {
+    return await this.openSurface({ view: "global", profileId: "", contextId: "", projectName: "" });
+  },
+
+  async loadGlobal() {
+    this.loading = true;
+    this.error = "";
+    try {
+      const data = await callJsonApi(API, { action: "global_editor", project_name: this.projectName });
+      this.state = data.state;
+      this.intent = { ...this.intent, projectName: this.projectName };
+      this.view = "editor";
+      this.makeDraft(false);
+      this.setModalTitle("Global settings");
+      if (this.section === "1") this.section = "2";
+      this.syncSurface();
+    } catch (error) {
+      this.projectName = this.intent.projectName || "";
+      this.error = error.message || String(error);
+    } finally {
+      this.loading = false;
+    }
+  },
+
   async loadProjects() {
     try {
       const data = await callJsonApi("/projects", { action: "list_options" });
@@ -266,6 +306,10 @@ const model = {
     if (!this.projectName) return "Global";
     return this.projects.find((project) => project.key === this.projectName)?.label
       || this.projectName;
+  },
+
+  get isGlobal() {
+    return this.intent?.view === "global";
   },
 
   get inheritedLabel() {
@@ -399,6 +443,11 @@ const model = {
       return;
     }
     const reviewActive = this.mode === "advanced" && this.section === "6";
+    if (this.isGlobal) {
+      await this.loadGlobal();
+      if (reviewActive) await this.previewPlan();
+      return;
+    }
     const creatingDraft = this.draft?.creating ? this.draft : null;
     const creatingInitial = creatingDraft ? this.initialDraft : null;
     const creatingState = creatingDraft ? this.state : null;
@@ -543,20 +592,11 @@ const model = {
     }
   },
 
-  makeDraft(creating) {
-    this.advancedLoaded = this.state.prompts_complete !== false;
-    this.advancedLoading = false;
-    this.expandedTools = {};
-    const metadata = this.state.profile.metadata;
+  draftPromptRows(creating = false) {
     const prompts = {};
     for (const item of this.state.prompts || []) {
       const value = creating && item.filename === SPECIFICS ? "" : String(item.effective || "");
-      prompts[item.filename] = {
-        ...item,
-        value,
-        initialValue: value,
-        reset: false,
-      };
+      prompts[item.filename] = { ...item, value, initialValue: value, reset: false };
     }
     if (!prompts[SPECIFICS]) {
       prompts[SPECIFICS] = {
@@ -571,7 +611,43 @@ const model = {
         reset: false,
       };
     }
+    return prompts;
+  },
 
+  draftPolicyState() {
+    return {
+      modelPreset: this.state.model_preset.has_override
+        ? String(this.state.model_preset.override || "")
+        : "",
+      toolPolicy: policyFromState(this.state.tools.policy, this.state.tools.has_override, true),
+      skillPolicy: policyFromState(this.state.skills.policy, this.state.skills.has_override),
+    };
+  },
+
+  setPromptEditBaselines(prompts) {
+    this.promptEditBaselines = Object.fromEntries(
+      Object.values(prompts).map((prompt) => [prompt.filename, {
+        value: prompt.value,
+        reset: prompt.reset,
+      }]),
+    );
+  },
+
+  // re-derive the saved draft rows in place so expanded lists and the selected file survive
+  applyGlobalState(state) {
+    this.state = state;
+    const prompts = this.draftPromptRows(false);
+    Object.assign(this.draft, this.draftPolicyState(), { prompts });
+    this.setPromptEditBaselines(prompts);
+    this.initialDraft = clone(this.draft);
+  },
+
+  makeDraft(creating) {
+    this.advancedLoaded = this.state.prompts_complete !== false;
+    this.advancedLoading = false;
+    this.expandedTools = {};
+    const metadata = this.state.profile.metadata;
+    const prompts = this.draftPromptRows(creating);
     const avatar = metadata.avatar?.effective || null;
     this.draft = {
       creating,
@@ -584,21 +660,12 @@ const model = {
       avatarToken: "",
       avatarPreview: this.state.profile.avatar_url || "",
       prompts,
-      modelPreset: this.state.model_preset.has_override
-        ? String(this.state.model_preset.override || "")
-        : "",
-      toolPolicy: policyFromState(this.state.tools.policy, this.state.tools.has_override, true),
-      skillPolicy: policyFromState(this.state.skills.policy, this.state.skills.has_override),
+      ...this.draftPolicyState(),
     };
     this.initialDraft = clone(this.draft);
     this.selectedPrompt = SPECIFICS;
     this.planStatus = "idle";
-    this.promptEditBaselines = Object.fromEntries(
-      Object.values(prompts).map((prompt) => [prompt.filename, {
-        value: prompt.value,
-        reset: prompt.reset,
-      }]),
-    );
+    this.setPromptEditBaselines(prompts);
     this.schedulePromptEditor();
   },
 
@@ -607,6 +674,7 @@ const model = {
   },
 
   get title() {
+    if (this.isGlobal) return "Global settings";
     return this.draft?.creating ? "Create agent" : "Edit agent";
   },
 
@@ -1047,6 +1115,11 @@ const model = {
   },
 
   promptCustomizationPath() {
+    if (this.isGlobal) {
+      return this.projectName
+        ? `usr/projects/${this.projectName}/.a0proj/prompts/${this.selectedPrompt}`
+        : `usr/prompts/${this.selectedPrompt}`;
+    }
     const root = this.projectName
       ? `usr/projects/${this.projectName}/.a0proj/agents`
       : "usr/agents";
@@ -1200,6 +1273,11 @@ const model = {
   async openPresetManager() {
     await modelConfigStore.openPresetEditor(this.draft.modelPreset || this.state.model_preset.effective);
     try {
+      if (this.isGlobal) {
+        const fresh = await callJsonApi(API, { action: "global_editor", project_name: this.projectName });
+        this.state.model_presets = fresh.state.model_presets;
+        return;
+      }
       const data = await callJsonApi(API, {
         action: "load",
         profile_id: this.draft.profileId || "new-agent",
@@ -1214,7 +1292,7 @@ const model = {
 
   validationIssues() {
     const issues = [];
-    if (!this.draft?.title.trim()) {
+    if (!this.isGlobal && !this.draft?.title.trim()) {
       issues.push({ key: "name", section: "1", field: "agent-editor-advanced-name", label: "Agent name", message: "Agent name is required." });
     }
     if (this.draft?.creating) {
@@ -1226,7 +1304,8 @@ const model = {
       }
     }
     const instructions = this.instructions;
-    if (!instructions?.reset && !instructions?.value.trim()
+    if (!(this.mode === "easy" && this.isGlobal)
+      && !instructions?.reset && !instructions?.value.trim()
       && (this.draft?.creating
         || (this.mode === "easy" && instructions?.value !== instructions?.initialValue))) {
       const fallback = this.projectName ? "inherited" : "default";
@@ -1238,7 +1317,7 @@ const model = {
         : "agent-editor-instructions";
       issues.push({ key: "instructions", section: "2", field, label: "Instructions", message });
     }
-    if (this.avatarUploading) {
+    if (!this.isGlobal && this.avatarUploading) {
       issues.push({ key: "avatar", section: "1", field: "agent-editor-advanced-name", label: "Avatar", message: "Wait for the avatar upload to finish." });
     }
     return issues;
@@ -1259,10 +1338,12 @@ const model = {
   showValidationIssue(issue) {
     if (!issue) return;
     if (issue.key === "instructions") this.selectPrompt(SPECIFICS);
+    if (this.isGlobal && this.mode !== "advanced") return;
     this.setMode("advanced", issue.section);
   },
 
   buildPatch() {
+    if (this.isGlobal) return this.buildGlobalPatch();
     const patch = {
       profile_id: this.draft.profileId,
       creating: this.draft.creating,
@@ -1295,6 +1376,10 @@ const model = {
     }
     if (Object.keys(prompts.set).length || prompts.reset.length) patch.prompts = prompts;
 
+    return this.addPolicyPatch(patch);
+  },
+
+  addPolicyPatch(patch) {
     if (this.draft.modelPreset !== this.initialDraft.modelPreset) {
       patch.model_preset = this.draft.modelPreset
         ? { mode: "preset", name: this.draft.modelPreset }
@@ -1313,6 +1398,38 @@ const model = {
     return patch;
   },
 
+  buildGlobalPatch() {
+    const patch = { project_name: this.projectName };
+    const prompts = { set: {}, reset: [] };
+    for (const prompt of Object.values(this.draft.prompts)) {
+      if (prompt.reset) prompts.reset.push(prompt.filename);
+      else if (prompt.value !== prompt.initialValue) prompts.set[prompt.filename] = prompt.value;
+    }
+    if (Object.keys(prompts.set).length || prompts.reset.length) patch.prompts = prompts;
+    return this.addPolicyPatch(patch);
+  },
+
+  async saveGlobal() {
+    this.saving = true;
+    this.error = "";
+    try {
+      const data = await callJsonApi(API, {
+        action: "save_global",
+        patch: this.buildGlobalPatch(),
+      });
+      this.plan = data;
+      this.applyGlobalState(data.state);
+      await modelConfigStore.loadAgentProfiles(true);
+      globalThis.justToast?.("Global settings saved.", "success", 2600, "agent-editor-saved");
+      return true;
+    } catch (error) {
+      this.error = error.message || String(error);
+      return false;
+    } finally {
+      this.saving = false;
+    }
+  },
+
   async previewPlan() {
     if (!this.draft) return false;
     const errors = this.validationErrors();
@@ -1327,11 +1444,13 @@ const model = {
     this.error = "";
     this.pendingMutation = null;
     try {
-      const data = await callJsonApi(API, {
-        action: "plan",
-        patch: this.buildPatch(),
-        ...this.scopeInput(),
-      });
+      const data = this.isGlobal
+        ? await callJsonApi(API, { action: "plan_global", patch: this.buildPatch() })
+        : await callJsonApi(API, {
+          action: "plan",
+          patch: this.buildPatch(),
+          ...this.scopeInput(),
+        });
       this.plan = data;
       this.planStatus = "ready";
       return true;
@@ -1345,12 +1464,14 @@ const model = {
   },
 
   async save(test = false) {
-    if (this.saving || !this.draft || this.pendingMutation) return false;
+    // a draft belongs to the loaded scope, so never write it while a scope load is in flight
+    if (this.saving || this.loading || !this.draft || this.pendingMutation) return false;
     const errors = this.validationErrors();
     if (errors.length) {
       this.error = "";
       return false;
     }
+    if (this.isGlobal) return await this.saveGlobal();
     this.saving = true;
     this.error = "";
     const profileId = this.draft.profileId;

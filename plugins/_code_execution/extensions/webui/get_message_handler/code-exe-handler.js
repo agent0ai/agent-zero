@@ -33,8 +33,8 @@ function drawMessageCodeExe({
     title = cleanStepTitle(kvps.title);
   } else if (commandText && /done_all|code_execution_tool/.test(heading || "")) {
     // show command at the start and end
-    const s = kvps.session;
-    title = `${s != null ? `[${s}] ` : ""}${kvps.runtime || "bash"}> ${commandText.trim()}`;
+    const destination = kvps.destination || "default";
+    title = `[${destination}/${kvps.session ?? 0}] ${kvps.runtime || "bash"}> ${commandText.trim()}`;
   } else {
     // during execution show the original heading (current step)
     title = cleanStepTitle(heading);

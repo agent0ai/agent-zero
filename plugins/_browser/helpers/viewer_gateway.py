@@ -156,7 +156,7 @@ class BrowserVncGateway(VirtualDesktopGateway):
                 try:
                     await asyncio.wait_for(process.wait(), 3)
                 except asyncio.TimeoutError:
-                    process.kill()
+                    process.terminate()  # Killed, the launcher would orphan a guest that still holds these pipes.
                     await process.wait()
             with contextlib.suppress(RuntimeError, OSError, WebSocketDisconnect):
                 await socket.close()

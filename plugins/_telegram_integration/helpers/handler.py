@@ -178,7 +178,6 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
         )
         return
     context.data[CTX_TG_CHAT_TYPE] = str(message.chat.type or "")
-    context.data[CTX_TG_REPLY_TO] = message.message_id
 
     text = _normalize_bot_command(text, instance)
     if text is None:
@@ -205,7 +204,12 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
     )
 
     if context.is_running():
-        item = mq.add(context, user_msg, attachments)
+        # The answer in flight keeps quoting its own message. This one is quoted
+        # once the queue sends it.
+        item = mq.add(
+            context, user_msg, attachments,
+            context_updates={CTX_TG_REPLY_TO: message.message_id},
+        )
         save_tmp_chat(context)
         await _send_with_temp_bot(
             instance.bot.token,
@@ -215,6 +219,8 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
             reply_to_message_id=message.message_id,
         )
         return
+
+    context.data[CTX_TG_REPLY_TO] = message.message_id
 
     # Start persistent typing indicator (thread-based, works across event loops)
     typing_stop = _start_typing(instance.bot.token, message.chat.id)
@@ -268,7 +274,6 @@ async def handle_callback_query(query: CallbackQuery, bot_name: str, bot_cfg: di
     )
     if not context:
         return
-    context.data[CTX_TG_REPLY_TO] = query.message.message_id
 
     instance = get_bot(bot_name)
     handled = False
@@ -323,12 +328,16 @@ async def handle_callback_query(query: CallbackQuery, bot_name: str, bot_cfg: di
 
     msg_id = str(uuid.uuid4())
     if context.is_running():
-        mq.add(context, user_msg, [])
+        mq.add(
+            context, user_msg, [],
+            context_updates={CTX_TG_REPLY_TO: query.message.message_id},
+        )
         save_tmp_chat(context)
         if instance:
             await slash_commands.reply(instance.bot.token, query.message.chat.id,
                 query.message.message_id, "Message queued. Use /send to flush it or /steer to intervene.")
         return
+    context.data[CTX_TG_REPLY_TO] = query.message.message_id
     mq.log_user_message(context, user_msg, [], message_id=msg_id, source=" (telegram)")
     context.communicate(UserMessage(message=user_msg, id=msg_id))
     save_tmp_chat(context)
@@ -568,15 +577,21 @@ async def send_telegram_reply(
                         await tc.send_file(reply_bot, chat_id, local_path, reply_to_message_id=reply_to)
 
             if response_text:
-                html_text = tc.md_to_telegram_html(response_text)
                 from plugins._telegram_integration.helpers import draft_stream
 
-                if await draft_stream.finalize_response(context, response_text, keyboard):
-                    pass
-                elif keyboard:
-                    await tc.send_text_with_keyboard(reply_bot, chat_id, html_text, keyboard, reply_to_message_id=reply_to)
-                else:
-                    await tc.send_text(reply_bot, chat_id, html_text, reply_to_message_id=reply_to)
+                parts = tc.split_markdown(response_text)
+                for index, part in enumerate(parts):
+                    buttons = keyboard if index == len(parts) - 1 else None
+                    # A streamed preview becomes the first message
+                    if index == 0 and await draft_stream.finalize_response(context, part, buttons):
+                        continue
+                    html_text = tc.md_to_telegram_html(part)
+                    if buttons:
+                        sent = await tc.send_text_with_keyboard(reply_bot, chat_id, html_text, buttons, reply_to_message_id=reply_to)
+                    else:
+                        sent = await tc.send_text(reply_bot, chat_id, html_text, reply_to_message_id=reply_to)
+                    if not sent:
+                        break  # Later parts would leave a gap in the answer
 
         return None
 

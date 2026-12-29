@@ -16,71 +16,154 @@ const MODAL_PATH = "components/plugins/list/plugin-list.html";
 // define the model object holding data and functions
 const model = {
   loading: false,
+  hasLoaded: false,
+  refreshing: false,
+  loadRequest: 0,
+  loadCount: 0,
+  refreshCount: 0,
+  pendingToggles: 0,
+  loadedTab: "",
+  pendingTab: "",
   plugins: [],
+  searchQuery: "",
   selectedPlugin: null,
   activeTab: "custom",
   readmeContent: "",
   readmeLoading: false,
   readmeError: "",
 
-  async open(tab = "custom") {
-    await this.setTab(tab);
+  open(tab = "custom") {
+    this.selectTab(tab === "pluginHub" ? "pluginHub" : tab === "builtin" ? "builtin" : "custom");
+    // The selected tab must not wait for a mount load, so load it here when the modal is already open.
+    const loading = window.isModalOpen?.(MODAL_PATH) ? this.loadActiveTab() : null;
     window.openModal?.(MODAL_PATH);
+    return loading;
   },
 
-  async init() {
-    this.loading = false;
-    // If a tab is already selected (e.g. via open()), use it. 
+  async loadActiveTab() {
+    // A load already in flight for this tab will render it, so do not start another.
+    if (this.loadCount > 0 && this.pendingTab === this.activeTab) return;
+    // If a tab is already selected (e.g. via open()), use it.
     // Otherwise default to custom -> builtin fallback.
     if (this.activeTab && this.activeTab !== "custom") {
       await this.setTab(this.activeTab);
     } else {
-      await this.setTab("custom");
-      if (this.plugins.length === 0) {
+      const loaded = await this.setTab("custom");
+      if (loaded && this.plugins.length === 0) {
         await this.setTab("builtin");
       }
     }
   },
 
-  async loadPluginList(filter) {
+  get busy() {
+    return this.loading || this.refreshing;
+  },
+
+  // single source for the rendered list so the cards and the empty state cannot disagree
+  get visiblePlugins() {
+    const query = String(this.searchQuery || "").trim().toLowerCase();
+    if (!query) return this.plugins || [];
+    return (this.plugins || []).filter((plugin) => {
+      const name = (plugin.display_name || plugin.name || "").toLowerCase();
+      const description = (plugin.description || "").toLowerCase();
+      return name.includes(query) || description.includes(query);
+    });
+  },
+
+  get emptyStateTitle() {
+    const query = String(this.searchQuery || "").trim();
+    return query ? "No plugins match your search" : "No plugins available";
+  },
+
+  get emptyStateText() {
+    const query = String(this.searchQuery || "").trim();
+    return query
+      ? "Try a different search term or clear the search field."
+      : "Nothing to show in this view yet.";
+  },
+
+  // the shown list survives a custom/builtin switch until the new list lands or the load fails; the hub keeps none
+  selectTab(tab) {
+    this.activeTab = tab;
+    if (this.loadedTab !== tab) {
+      this.selectedPlugin = null;
+      if (tab === "pluginHub") {
+        this.plugins = [];
+        this.hasLoaded = false;
+        this.loadedTab = "";
+      }
+    }
+    if (this.pendingTab !== tab) {
+      // drop the pending response for another tab so the mount loads the selected tab
+      this.loadRequest++;
+      this.pendingTab = "";
+    }
+  },
+
+  syncLoading() {
+    this.loading = this.loadCount + this.pendingToggles > 0;
+  },
+
+  async loadPluginList(filter, tab) {
+    const request = ++this.loadRequest;
+    this.pendingTab = tab;
+    this.loadCount++;
     this.loading = true;
     this.selectedPlugin = null;
     try {
       const response = await api.callJsonApi("plugins_list", { filter });
+      // A slower earlier request must not replace the list for the active tab.
+      if (request !== this.loadRequest) return false;
       this.plugins = Array.isArray(response.plugins) ? response.plugins : [];
+      this.loadedTab = tab;
+      this.hasLoaded = true;
       void callJsExtensions("plugins_list_after_load", {
         filter: filter ? { ...filter } : null,
         plugins: this.plugins,
         store: this,
       });
+      return true;
     } catch (e) {
-      this.plugins = [];
-      showErrorNotification(e, "Failed to load plugins list");
+      if (request === this.loadRequest) {
+        this.plugins = [];
+        this.loadedTab = "";
+        this.hasLoaded = false;
+        showErrorNotification(e, "Failed to load plugins list");
+      }
+      return false;
     } finally {
-      this.loading = false;
+      this.loadCount--;
+      this.syncLoading();
     }
   },
 
   async setTab(tab) {
     if (tab === "pluginHub") {
-      this.activeTab = "pluginHub";
-      this.loading = false;
-      return;
+      this.selectTab("pluginHub");
+      return false;
     }
 
-    this.activeTab = tab === "builtin" ? "builtin" : "custom";
+    const nextTab = tab === "builtin" ? "builtin" : "custom";
+    this.selectTab(nextTab);
     const filter =
       this.activeTab === "builtin"
         ? { builtin: true, custom: false, search: "" }
         : { builtin: false, custom: true, search: "" };
-    await this.loadPluginList(filter);
+    return await this.loadPluginList(filter, nextTab);
   },
 
   async refresh() {
     if (this.activeTab === "pluginHub") {
       return;
     }
-    await this.setTab(this.activeTab);
+    this.refreshCount++;
+    this.refreshing = true;
+    try {
+      await this.setTab(this.activeTab);
+    } finally {
+      this.refreshCount--;
+      this.refreshing = this.refreshCount > 0;
+    }
   },
 
   openPlugin(plugin) {
@@ -139,6 +222,7 @@ const model = {
     const previousState = plugin.toggle_state;
     plugin.toggle_state = nextEnabled ? "enabled" : "disabled";
 
+    this.pendingToggles++;
     this.loading = true;
     try {
         const response = await api.callJsonApi("plugins", {
@@ -154,7 +238,9 @@ const model = {
     } catch (e) {
         plugin.toggle_state = previousState;
         showErrorNotification(e, "Failed to toggle plugin");
-        this.loading = false;
+    } finally {
+        this.pendingToggles--;
+        this.syncLoading();
     }
   },
 

@@ -98,14 +98,22 @@ export async function sendMessage(options = {}) {
     let hasAttachments = attachmentsWithUrls.length > 0;
 
     const sendCtx = { message, attachments: attachmentsWithUrls, context: options.context || context, cancel: false };
+    const composerContext = context;
     if (!options.skipExtensions) await callJsExtensions("send_message_before", sendCtx);
     if (sendCtx.cancel) return;
     message = sendCtx.message;
     attachmentsWithUrls = sendCtx.attachments;
     hasAttachments = attachmentsWithUrls.length > 0;
-    const sendContext = options.context || context;
+    // the send belongs to the chat it started in, even when another chat was opened while the hook ran
+    const sendContext = options.context || composerContext;
     const messageId = options.messageId || generateGUID();
     const shouldResetInput = !hasProvidedMessage && !options.preserveInput;
+    // a chat opened while the hook runs keeps its own unsent text and files, so clear only the origin by id
+    const clearComposer = () => {
+      if (!shouldResetInput) return;
+      if (context === composerContext) inputStore.reset();
+      else inputStore.forgetDraftContext(composerContext);
+    };
 
     // If empty input but has queued messages, send all queued
     if (!message && !hasAttachments && messageQueueStore.hasQueue) {
@@ -117,26 +125,30 @@ export async function sendMessage(options = {}) {
       // Check if agent is busy - queue instead of sending
       if (sendContext === context && (chatsStore.selectedContext?.running || messageQueueStore.hasQueue)) {
         const success = messageQueueStore.addToQueue(message, attachmentsWithUrls);
-        if (shouldResetInput) inputStore.reset();
+        clearComposer();
         adjustTextareaHeight();
         return success;
       }
 
-      // Sending a message is an explicit user intent to go to the bottom
-      msgs.scrollOnNextProcessGroup();
-      forceScrollChatToBottom();
+      // a chat opened while the hook ran must not show or scroll for a message that is not its own
+      const inSendChat = context === sendContext;
+      if (inSendChat) {
+        // Sending a message is an explicit user intent to go to the bottom
+        msgs.scrollOnNextProcessGroup();
+        forceScrollChatToBottom();
+      }
 
       let response;
 
       // Clear input and attachments
       if (shouldResetInput) {
-        inputStore.reset();
+        clearComposer();
         adjustTextareaHeight();
       }
 
       // Render immediately; the backend log reuses messageId and merges into this row.
       const heading = hasAttachments ? "Uploading attachments..." : "";
-      await setMessages([{ id: messageId, type: "user", heading, content: message, kvps: {} }]);
+      if (inSendChat) await setMessages([{ id: messageId, type: "user", heading, content: message, kvps: {} }]);
 
       // Include attachments in the user message
       if (hasAttachments) {
@@ -185,10 +197,13 @@ export async function sendMessage(options = {}) {
           context: sendContext,
         });
 
-        await setMessages(modelGateStore.syntheticMessages(sendContext));
-        forceScrollChatToBottom();
+        if (inSendChat) {
+          await setMessages(modelGateStore.syntheticMessages(sendContext));
+          forceScrollChatToBottom();
+        }
       } else {
-        setContext(jsonResponse.context);
+        // never pull the user back to a chat they left while the send was running
+        if (context === composerContext) setContext(jsonResponse.context);
         return true;
       }
     }

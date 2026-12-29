@@ -97,10 +97,10 @@ BUNDLED_TOOL_PARAMETERS: dict[str, dict[str, Any]] = {
         "open_in_canvas": {"type": "boolean"},
     },
     "plugins/_memory/tools/memory.py": {
-        "action": {"type": "string", "enum": ["load", "save", "delete", "forget"]},
+        "action": {"type": "string", "enum": ["load", "save", "delete"]},
         "query": {"type": "string"},
         "text": {"type": "string"},
-        "ids": {"type": "string"},
+        "ids": {"type": "array", "items": {"type": "string"}},
         "area": {"type": "string"},
         "threshold": {"type": "number"},
         "limit": {"type": "integer"},

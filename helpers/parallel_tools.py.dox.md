@@ -47,13 +47,15 @@
 - Job IDs are stable handles for later await, collect, or cancel operations. Local code jobs keep their worker until the command completes; reject new-worker output/reset requests.
 - `get_parallel_worker_job(...)` resolves only a registered direct worker. A stateful tool may publish its own model-facing progress to that job while retaining its original resource/event-loop owner; do not substitute arbitrary UI logs for model output.
 - Prompt extras must stay bounded and expose only job IDs, tool names, status, and compact result/error summaries.
+- A parent waiting on jobs polls `agent.handle_intervention()` before each sleep, so queued interventions reach the parent while jobs run.
 
 ## Key Concepts
 
-- The parent context stores in-flight jobs under a private data key; collected terminal jobs are removed from that registry.
+- The parent context stores in-flight jobs under a private data key; collected terminal jobs are removed from that registry. Resetting or removing the chat stops the jobs still running and drops the registry, through `stop_parallel_jobs(...)` and the `AgentContext` reset/remove start hooks. Stopping or nudging an agent while it waits stops the jobs it waits for, as a direct `call_subordinate` does; jobs it is not waiting for, and those outliving a turn, keep running.
 - `wait=True` starts jobs and awaits them before returning until all requested jobs finish or the wait timeout is reached; the timeout stops waiting but does not cancel running jobs.
 - `collect` returns already-finished job results without waiting; `await` waits for requested job IDs.
-- Canceled jobs should be marked terminal and should stop their background `DeferredTask` when cancellation is possible. Direct-worker finally owns context cleanup on its event loop; collection/cancellation must not race it with a second context reset.
+- `QUICK_RESULT_GRACE_SECONDS` is how long a `wait=false` start lingers so quick jobs return inline instead of costing a second call.
+- Only a running job can be cancelled, which marks it terminal and kills its `DeferredTask`. Never kill the task of a finished job: a finished subordinate's chat reuses it for later messages. Cancelling a finished job returns its result, and an unknown job ID cancels nothing. Direct-worker finally owns context cleanup on its event loop; collection/cancellation must not race it with a second context reset.
 - `queue_parallel_parent_history(...)` accepts messages only from registered direct tool workers. `collect_parallel_jobs(...)` optionally promotes those messages while collecting terminal jobs; arbitrary worker history is never copied.
 
 ## Work Guidance

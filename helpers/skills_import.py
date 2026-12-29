@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Iterable, List, Literal, Optional, Tuple
 
 from helpers import files
+from helpers.file_transfers import keep_folder_access
 from helpers.skills import discover_skill_md_files
 
 
@@ -291,6 +292,7 @@ def import_skills(
         with tempfile.TemporaryDirectory(prefix=".a0-import-", dir=final_dest.parent) as tmp:
             staged = Path(tmp, final_dest.name)
             shutil.copytree(item.src_skill_dir, staged)
+            keep_folder_access(staged)
             if final_dest.exists():
                 shutil.rmtree(final_dest)
             staged.rename(final_dest)

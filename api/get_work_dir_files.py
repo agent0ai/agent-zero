@@ -2,7 +2,7 @@ import asyncio
 
 from helpers.api import ApiHandler, Request, Response
 from helpers.file_browser import FileBrowser
-from helpers import files
+from helpers import files, settings
 
 class GetWorkDirFiles(ApiHandler):
 
@@ -15,7 +15,8 @@ class GetWorkDirFiles(ApiHandler):
             return {"limits": FileBrowser.limits()}
         current_path = request.args.get("path", "") or "$WORK_DIR"
         if current_path == "$WORK_DIR":
-            current_path = "/a0"
+            workdir = settings.get_settings()["workdir_path"]
+            current_path = files.fix_dev_path(workdir) if workdir else files.get_abs_path("usr", "workdir")
 
         result = await get_files(current_path)
 

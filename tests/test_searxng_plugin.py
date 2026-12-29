@@ -165,12 +165,14 @@ def test_searxng_assets_are_plugin_owned() -> None:
         "plugins/_searxng/README.md",
         "plugins/_searxng/search.py",
         "plugins/_search_engine/skills/web-search/SKILL.md",
+        "plugins/_search_engine/helpers/search_handler.py",
+        "plugins/_search_engine/extensions/python/skill_tools/_10_search_engine.py",
     ]
     removed_core = [
-        "plugins/_search_engine/tools/search_engine.py",
         "plugins/_searxng/tools/search_engine.py",
-        "plugins/_search_engine/prompts/agent.system.tool.search_engine.md",
         "plugins/_searxng/prompts/agent.system.tool.search_engine.md",
+        "plugins/_search_engine/tools/search_engine.py",
+        "plugins/_search_engine/prompts/agent.system.tool.search_engine.md",
         "helpers/searxng.py",
         "helpers/searxng.py.dox.md",
         "tools/search_engine.py",

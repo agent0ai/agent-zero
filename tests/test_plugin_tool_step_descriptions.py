@@ -108,7 +108,7 @@ async def test_subordinate_step_names_the_profile(tool_args, expected):
 @pytest.mark.asyncio
 async def test_parallel_step_labels_first_call_and_remaining_count():
     args = {"tool_calls": [{"tool_name": "browser", "action": "click"}, {"tool_name": "text_editor", "action": "write", "path": "/tmp/a.md"}]}
-    assert await _step("parallel", args) == "Using in parallel browser and 1 more tools... (121)"
+    assert await _step("parallel", args) == "Using in parallel browser and 1 more tool... (121)"
 
 
 @pytest.mark.asyncio

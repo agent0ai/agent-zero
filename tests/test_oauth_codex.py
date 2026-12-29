@@ -1430,3 +1430,59 @@ def test_codex_chat_stream_closes_upstream_when_consumer_stops():
         next(iterator)
         iterator.close()
     upstream.close.assert_called_once()
+
+
+def test_codex_version_follows_npm_latest_with_cache_and_fallback(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        def json(self):
+            return {"version": "9.8.7"}
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        if len(calls) > 1:
+            raise OSError("offline")
+        return FakeResponse()
+
+    monkeypatch.setattr(codex, "codex_config", lambda: {"codex_version": ""})
+    monkeypatch.setattr(codex.requests, "get", fake_get)
+    monkeypatch.setattr(codex, "_latest_codex_version", ("", float("-inf")))
+
+    assert codex.resolve_codex_version() == "9.8.7"
+    assert codex.resolve_codex_version() == "9.8.7"
+    assert calls == [codex.CODEX_LATEST_URL]
+
+    monkeypatch.setattr(codex, "_latest_codex_version", ("9.8.7", float("-inf")))
+    assert codex.resolve_codex_version() == "9.8.7"
+
+    monkeypatch.setattr(codex, "_latest_codex_version", ("", float("-inf")))
+    assert codex.resolve_codex_version() == codex.CODEX_FALLBACK_VERSION
+
+    monkeypatch.setattr(codex, "codex_config", lambda: {"codex_version": "1.2.3"})
+    assert codex.resolve_codex_version() == "1.2.3"
+
+
+@pytest.mark.parametrize(("saved", "expected"), [("0.177.3", ""), ("0.177.9", "0.177.9")])
+def test_codex_version_migration_resets_only_shipped_pins(tmp_path, monkeypatch, saved, expected):
+    from helpers import plugins
+    from plugins._oauth.extensions.python.startup_migration._10_codex_version_auto import (
+        CodexVersionAuto,
+    )
+
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"codex": {"codex_version": saved, "models": ["m"]}}))
+    saved_configs = []
+    monkeypatch.setattr(plugins, "find_plugin_asset", lambda *args, **kwargs: {"path": str(path)})
+    monkeypatch.setattr(
+        plugins,
+        "save_plugin_config",
+        lambda name, project, profile, config: saved_configs.append(config),
+    )
+
+    CodexVersionAuto(agent=None).execute()
+
+    if expected == saved:
+        assert saved_configs == []
+    else:
+        assert saved_configs == [{"codex": {"codex_version": "", "models": ["m"]}}]

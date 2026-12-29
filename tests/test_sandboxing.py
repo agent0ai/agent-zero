@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import dataclasses
+import errno
 import json
 import io
 import os
 import subprocess
 import sys
+import time
+import threading
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock
@@ -92,6 +97,7 @@ def manager(tmp_path: Path, monkeypatch) -> SandboxManager:
     monkeypatch.setattr(storage, 'ensure_base', lambda *a: None)
     prepare_binding = storage.prepare_workspace
     monkeypatch.setattr(storage, 'prepare_workspace', lambda path, seed=None, **kw: prepare_binding(path, seed))
+    monkeypatch.setattr(storage, 'adopt_binding', lambda *a, **kw: False)
     monkeypatch.setattr(storage, 'grant_worker_input', lambda *a, **kw: None)
     monkeypatch.setattr(storage, 'traverse', lambda *a, **kw: None)
     monkeypatch.setattr(module, 'set_owner', lambda *a: None)
@@ -577,7 +583,8 @@ def test_inspect_classifies_running_stopped_recoverable_stale_and_broken(
     assert manager.inspect("alpha").status == "stopped"
     metadata["last_known_status"] = "running"
     manager._atomic_write_json(snapshot.parent / "metadata.json", metadata)
-    assert manager.inspect("alpha").status == "recoverable"
+    info = manager.inspect("alpha")
+    assert (info.status, info.runtime_error) == ("recoverable", None)
     snapshot.unlink()
     assert manager.inspect("alpha").status == "stale"
     monkeypatch.setattr(manager, "_runtime_state", lambda *args: (None, "permission denied"))
@@ -627,7 +634,7 @@ def test_ensure_running_creates_missing_and_wakes_stopped(
     monkeypatch.setattr(manager, "create", created)
     assert manager.ensure_running("new").name == "new"
     created.assert_called_once_with(
-        "new", network="host", sandbox_type=None, image=""
+        "new", network="host", sandbox_type=None, image="", mounts=(), ownership=None
     )
 
     _metadata(manager, "sleeping", status="stopped")
@@ -636,6 +643,23 @@ def test_ensure_running_creates_missing_and_wakes_stopped(
     monkeypatch.setattr(manager, "start", started)
     assert manager.ensure_running("sleeping").status == "running"
     started.assert_called_once_with("sleeping")
+
+
+def test_simultaneous_first_uses_share_one_sandbox(
+    manager: SandboxManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def create(name, **kwargs):
+        time.sleep(0.2)
+        _metadata(manager, name)
+        return _info(name)
+
+    created = Mock(side_effect=create)
+    monkeypatch.setattr(manager, "create", created)
+    monkeypatch.setattr(manager, "inspect", _info)
+    with ThreadPoolExecutor() as pool:
+        infos = list(pool.map(manager.ensure_running, ["new"] * 3))
+    created.assert_called_once()
+    assert [info.status for info in infos] == ["running"] * 3
 
 
 def test_stop_saves_before_termination_and_cleanup(
@@ -787,7 +811,7 @@ def test_doctor_never_requests_a_host_shell(
 
     def fake_run(*args, **kwargs):
         calls.append(kwargs)
-        return subprocess.CompletedProcess(args[0], 0, "A0-COW-3", "")
+        return subprocess.CompletedProcess(args[0], 0, "A0-COW-4", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(manager, "_require_runtime_artifacts", lambda: __import__("plugins._sandboxing.helpers.bootstrap", fromlist=["ready"]).ready(manager.config.proot))
@@ -812,7 +836,11 @@ def test_runtime_bootstrap_requires_access_probe_fix(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-1',''))
     assert not bootstrap.ready(executable)
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-3',''))
-    assert bootstrap.ready(executable)
+    bootstrap.ensure(executable)  # it works, so sandboxes start without the network a rebuild needs
+    with pytest.raises(RuntimeError):
+        bootstrap.ensure(executable, bootstrap.LATEST)
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-4',''))
+    bootstrap.ensure(executable, bootstrap.LATEST)
 
 
 def test_exchange_cannot_adopt_private_storage(manager, tmp_path):
@@ -821,3 +849,380 @@ def test_exchange_cannot_adopt_private_storage(manager, tmp_path):
         config = dataclasses.replace(manager.config, user_dir=usr, shared_dir=shared)
         with pytest.raises(SandboxError, match="private sandbox state"):
             SandboxManager(config, manager.images)
+
+
+def test_sandbox_stays_manageable_after_its_bind_source_is_deleted(manager, monkeypatch, tmp_path):
+    from tests.test_sandbox_services import create_disk
+    project = tmp_path / "project"
+    project.mkdir()
+    metadata = create_disk(manager, monkeypatch, mounts=[SandboxMount(project, "/project", False)])
+    project.rmdir()
+    info = manager.inspect("service")
+    assert info.status == "broken" and str(project) in info.runtime_error
+    with pytest.raises(SandboxError, match="existing"):
+        manager.process_command("service", ["true"])
+    with pytest.raises(SandboxError, match="existing"):
+        manager._refresh_bundle("service", metadata)
+    monkeypatch.setattr(manager, "_stop_runtime", lambda *args: None)
+    assert manager.delete("service") is True
+    assert not (manager.config.instances_dir / "service").exists()
+
+
+def test_writable_user_folder_mount_is_granted_and_plugins_are_shared(manager, tmp_path, monkeypatch):
+    from plugins._sandboxing.helpers import storage
+
+    usr, plugins, outside = tmp_path / "usr", tmp_path / "plugins", tmp_path / "outside"
+    project = usr / "projects/demo"
+    for folder in (project, usr / "reference", plugins, outside):
+        folder.mkdir(parents=True)
+    manager.config = dataclasses.replace(manager.config, user_dir=usr, plugins_dir=plugins, instance_id="instance")
+    granted = []
+    monkeypatch.setattr(storage, "grant_binding_apart", lambda path, gid, *, root, skip: granted.append((path, gid, skip)))
+    monkeypatch.setattr(manager, "_launch", lambda *args: None)
+    monkeypatch.setattr(manager, "_save_locked", lambda *args: None)
+    manager.create("project-demo", mounts=[
+        SandboxMount(project, "/a0/usr/projects/demo", False),
+        SandboxMount(usr / "reference", "/mnt/reference", True),
+        SandboxMount(outside, "/mnt/outside", False),
+    ])
+    config = json.loads((manager.config.instances_dir / "project-demo/bundle/config.json").read_text())
+    # Agent Zero's user data and the writable folder inside it, for the group all guests share:
+    # not the workspace, a read-only mount or a host folder. Managed trees keep their own ownership.
+    assert {(path, gid) for path, gid, _ in granted} == {(project, config["shared_gid"]), (usr, config["shared_gid"])}
+    assert all({usr / "sandbox_data", manager.config.shared_dir} <= set(skip) for *_, skip in granted)
+    assert [str(plugins), "/a0/plugins"] in config["bindings"]
+    assert str(plugins) in config["readonly"]
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")
+def test_granted_folder_stays_writable_by_every_guest_and_its_owner(tmp_path, monkeypatch):
+    from plugins._sandboxing.helpers import storage
+
+    guest, owner, exchange = 20999, 20998, 20996
+    project = tmp_path / "usr/projects/demo"
+    (project / "src").mkdir(parents=True)
+    (project / "kept").mkdir()
+    (project / "src/app.py").write_text("old")
+    for path in (project, project / "src", project / "src/app.py"):
+        path.chmod(path.stat().st_mode & ~0o022)
+        os.chown(path, owner, owner)
+    (project / "src/root.py").write_text("created by Agent Zero before the grant")
+    # An earlier launch left this guest a narrower rule of its own, which Linux consults before any group.
+    fd = os.open(project, os.O_RDONLY)
+    try:
+        storage._acl(fd, guest, "--x")
+    except OSError as exc:
+        if exc.errno == errno.ENOTSUP:
+            pytest.skip("filesystem has no POSIX ACLs")
+        raise
+    finally:
+        os.close(fd)
+    storage.grant_binding(project, exchange, root=Path(tmp_path.anchor), skip=[project / "kept"])
+
+    def run(user, code, group=exchange):
+        return subprocess.run(
+            [sys.executable, "-I", "-c", code], user=user, group=group, extra_groups=[], cwd=project,
+        ).returncode
+
+    assert run(guest, "open('src/app.py', 'a').write('x'); open('src/new.py', 'w').write('guest')") == 0
+    assert run(guest, "open('top.py', 'w').write('guest')") == 0
+    (project / "src/later.py").write_text("written by Agent Zero after the grant")
+    assert run(guest, "open('src/later.py', 'a').write('x')") == 0
+    # Another guest shares the group, so it edits what the first one and Agent Zero created.
+    assert run(20995, "[open(f'src/{name}.py', 'a').write('x') for name in ('app', 'new', 'later')]") == 0
+    assert not storage._has_acl(project / "kept")
+    # The folder's owner can edit what the guest and Agent Zero created there.
+    assert run(owner, "[open(f'src/{name}.py', 'a').write('x') for name in ('new', 'later', 'root')]") == 0
+    assert (project / "src/app.py").stat().st_uid == owner
+    assert not (project / "src/app.py").stat().st_mode & 0o002
+    assert run(20997, "open('src/app.py', 'a')", 20997) != 0
+
+    # A relaunch finds every entry granted and writes nothing.
+    monkeypatch.setattr(storage, "_mode_acl", lambda *a: pytest.fail("entry was granted again"))
+    monkeypatch.setattr(storage, "_acl", lambda *a, **kw: pytest.fail("entry was granted again"))
+    storage.grant_binding(project, exchange, root=Path(tmp_path.anchor), skip=[project / "kept"])
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")
+def test_running_guest_edits_what_agent_zero_adds_after_it_started(tmp_path, monkeypatch):
+    import tarfile
+    import zipfile
+    from helpers import file_archives, file_browser_actions, files, settings, skills_import
+    from helpers.file_browser import FileBrowser
+    from helpers.file_transfers import write_stream_atomic
+    from plugins._editor.helpers import document_store
+    from plugins._plugin_installer.helpers import install
+    from plugins._sandboxing.helpers import storage
+
+    usr, outside = tmp_path / "usr", tmp_path / "outside"
+    (usr / "plugins").mkdir(parents=True)
+    (outside / "folder/scripts").mkdir(parents=True)
+    monkeypatch.setattr(files, "_base_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "get_settings", lambda: {
+        "file_browser_max_transfer_size_mb": 1, "file_browser_max_extract_size_mb": 1, "file_browser_max_archive_entries": 100})
+    monkeypatch.setattr(file_browser_actions, "local_entry", Path)
+    monkeypatch.setattr(install, "run_install_hook", lambda name: None)
+    monkeypatch.setattr(install, "after_plugin_change", lambda *args, **kwargs: None)
+    storage.grant_binding(usr, 20996, root=Path(tmp_path.anchor))
+    if not storage._has_acl(usr):
+        pytest.skip("filesystem has no POSIX ACLs")
+
+    # Every source is private or read-only for others, as downloads, keys and umask 022 leave them.
+    skill = outside / "folder/SKILL.md"
+    skill.write_text("---\nname: folder\n---\n")
+    script = outside / "folder/scripts/run.sh"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o700)
+    skill.chmod(0o600)
+    skill.parent.chmod(0o700)
+
+    write_stream_atomic(io.BytesIO(b"x"), usr / "uploaded.txt")
+    document_store._write_atomic(usr / "document.md", b"x")
+    file_browser_actions.compress([str(usr / "uploaded.txt")], str(usr), "packed")
+    browser = FileBrowser()
+    browser.base_dir = tmp_path
+    browser.transfer_items(["outside/folder"], "usr", copy=True)
+    skills_import.import_skills(str(outside), namespace="pack")
+    with tarfile.open(usr / "archive.tar", "w") as archive:
+        archive.add(outside / "folder", "folder")
+    file_archives.extract_archive(str(usr / "archive.tar"))
+    with zipfile.ZipFile(outside / "zipped.zip", "w") as archive:
+        archive.writestr("pack/plugin.yaml", "name: zipped\n")
+    install.install_from_zip(str(outside / "zipped.zip"))
+    for args in (["init", "-q"], ["add", "plugin.yaml"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]):
+        (outside / "plugin.yaml").write_text("name: cloned\n")
+        subprocess.run(["git", *args], cwd=outside, check=True)
+    install.install_from_git(f"file://{outside}")
+
+    added = ["uploaded.txt", "document.md", "packed.zip", "plugins/zipped/plugin.yaml", "plugins/cloned/plugin.yaml"]
+    for folder in ("folder", "skills/pack/folder", "archive/folder"):
+        added += [f"{folder}/SKILL.md", f"{folder}/scripts/run.sh"]
+    code = ("import os, subprocess, sys\n"
+            "for name in sys.argv[1:]:\n"
+            "    open(name, 'a').write('\\n'); open(name + '.new', 'w').close()\n"
+            "    if name.endswith('.sh'): subprocess.run(['./' + name], check=True)")
+
+    def run(user, group):
+        return subprocess.run([sys.executable, "-I", "-c", code, *added], user=user, group=group, extra_groups=[],
+                              cwd=usr, capture_output=True, text=True)
+
+    result = run(20999, 20996)
+    assert result.returncode == 0, result.stderr
+    # The rule opens them to sandboxes alone: what was private stays private to everyone else.
+    assert not any((usr / name).stat().st_mode & 0o007 for name in added if "folder" in name)
+    assert not list((usr / ".plugin_installs").iterdir())
+
+
+@pytest.mark.parametrize("left", ["", "\0" * 40, '{"pid": 12'], ids=["empty", "zeros", "cut"])
+def test_state_file_damaged_by_a_power_cut_does_not_strand_the_sandbox(manager, monkeypatch, left):
+    from plugins._sandboxing.helpers import storage
+
+    for name in ("alpha", "beta"):
+        metadata = _metadata(manager, name)
+        path = manager.config.instances_dir / name
+        manager._atomic_write_json(path / "metadata.json", {
+            **metadata, "schema_version": 3, "filesystem": "cow", "last_known_status": "running",
+            "uid": storage.lease_uid(manager.config.uid_registry, path)})
+        (path / "fs").mkdir()
+        (path / "bundle/state.json").write_text(left)
+    monkeypatch.setattr(manager, "_stop_runtime", lambda *args: None)
+    monkeypatch.setattr(manager, "_refresh_bundle", lambda *args, **kwargs: None)
+    launched = []
+    monkeypatch.setattr(manager, "_launch", lambda name, metadata: launched.append(name))
+
+    info = manager.inspect("alpha")
+    assert (info.status, info.runtime_error) == ("recoverable", None)
+    manager.start("alpha")
+    assert launched == ["alpha"]
+    assert manager.delete("beta")
+
+
+def test_opening_a_folder_to_sandboxes_stays_fast_while_the_framework_is_busy(tmp_path):
+    from plugins._sandboxing.helpers import storage
+
+    usr = tmp_path / "usr"
+    (usr / "kept").mkdir(parents=True)
+    for index in range(1200):
+        (usr / f"private{index}").touch(mode=0o600)
+    done = threading.Event()
+
+    def busy():
+        while not done.is_set():
+            pass
+
+    threading.Thread(target=busy, daemon=True).start()
+    try:
+        started = time.monotonic()
+        storage.grant_binding_apart(usr, os.getegid(), root=usr, skip=[usr / "kept"])
+        elapsed = time.monotonic() - started
+    finally:
+        done.set()
+    if not storage._has_acl(usr):
+        pytest.skip("filesystem has no POSIX ACLs")
+    # Inside this process the same walk takes over ten seconds.
+    assert elapsed < 5
+    assert storage._has_acl(usr / "private0") and not storage._has_acl(usr / "kept")
+    with pytest.raises(OSError, match="missing"):
+        storage.grant_binding_apart(usr / "missing", os.getegid(), root=usr)
+
+
+def test_folder_that_refuses_access_rules_keeps_its_permissions(tmp_path, monkeypatch):
+    from plugins._sandboxing.helpers import storage
+
+    usr = tmp_path / "usr"
+    for folder in ("mounted/inner", "plain", "saving"):
+        (usr / folder).mkdir(parents=True)
+    seen = []
+
+    def grant(target, info, grants, kind):
+        name = Path(target).name
+        seen.append(name)
+        if name == "mounted":
+            raise OSError(errno.EROFS, "Read-only file system")
+        if name == "saving":
+            # Agent Zero replaced or deleted the entry after the walk listed it.
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+
+    monkeypatch.setattr(storage, "_grant", grant)
+    storage.grant_binding(usr, 20996, root=usr)
+    # The launch goes on, and nothing below the refusing folder is touched.
+    assert {"mounted", "plain", "saving"} <= set(seen) and "inner" not in seen
+    monkeypatch.setattr(storage, "_grant", lambda *a: (_ for _ in ()).throw(OSError(errno.EIO, "Input/output error")))
+    with pytest.raises(OSError):
+        storage.grant_binding(usr, 20996, root=usr)
+
+
+def test_granted_folder_leaves_private_keys_as_ssh_needs_them(tmp_path):
+    from plugins._sandboxing.helpers import storage
+
+    usr = tmp_path / "usr"
+    (usr / ".ssh").mkdir(parents=True)
+    (usr / ".ssh/config").write_text("Host box")
+    (usr / ".ssh/config").chmod(0o644)
+    (usr / "key").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\n")
+    (usr / "note").write_text("private by accident, as atomic saves leave files")
+    for name in ("key", "note"):
+        (usr / name).chmod(0o600)
+    os.mkfifo(usr / "pipe", 0o600)
+    storage.grant_binding(usr, 20996, root=usr)
+    if not storage._has_acl(usr):
+        pytest.skip("filesystem has no POSIX ACLs")
+    assert not any(storage._has_acl(usr / name) for name in (".ssh", ".ssh/config", "key"))
+    assert storage._has_acl(usr / "note")
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")
+def test_recreated_guest_adopts_the_workspace_its_earlier_user_left(tmp_path):
+    from plugins._sandboxing.helpers import storage
+
+    earlier, guest, exchange = 20997, 20999, 20998
+    workspace = tmp_path / "sandbox_data/demo/workspace"
+    (workspace / "src").mkdir(parents=True)
+    (workspace / "src/app.py").write_text("kept")
+    (tmp_path / "outside").write_text("linked from elsewhere")
+    os.link(tmp_path / "outside", workspace / "alias")
+    for path in (workspace / "src", workspace / "src/app.py"):
+        os.chown(path, earlier, earlier)
+    os.chown(workspace, 0, earlier)
+    workspace.chmod(0o770)
+    os.chown(workspace.parent, 0, earlier)
+    workspace.parent.chmod(0o710)
+    for path in (tmp_path, workspace.parent.parent):
+        path.chmod(0o755)
+    # pytest keeps its temporary root private; the guest still has to reach the test folder.
+    storage.traverse(tmp_path, guest, root=Path(tmp_path.anchor))
+
+    def write():
+        return subprocess.run(
+            [sys.executable, "-I", "-c", "import os, sys; os.chdir(sys.argv[1]); "
+             "open('src/app.py', 'a').write('x'); open('src/new.py', 'w')", str(workspace)],
+            user=guest, group=exchange, extra_groups=[guest], cwd="/", stderr=subprocess.DEVNULL,
+        ).returncode
+
+    assert write() != 0
+    assert storage.adopt_binding(workspace.parent, guest, 0o710)
+    assert storage.adopt_binding(workspace, guest, 0o770, uid=guest, child_gid=exchange)
+    assert write() == 0
+    assert (workspace.stat().st_uid, workspace.stat().st_gid) == (0, guest)
+    assert (tmp_path / "outside").stat().st_uid == 0
+    # A folder in a user's own group is never taken from a plugin worker's owner.
+    os.chown(workspace, 0, 1000)
+    assert not storage.adopt_binding(workspace, guest, 0o770, uid=guest, child_gid=guest, leased_only=True)
+    os.chown(workspace, 0, guest)
+    # A workspace that already belongs to its guest is left alone without walking it.
+    os.chown(workspace / "src/app.py", earlier, earlier)
+    assert not storage.adopt_binding(workspace, guest, 0o770, uid=guest, child_gid=exchange)
+    assert (workspace / "src/app.py").stat().st_uid == earlier
+
+
+def test_deleting_a_project_removes_its_sandbox_and_data(manager, tmp_path, monkeypatch):
+    from plugins._sandboxing.extensions.python._functions.helpers.projects.delete_project.end import (
+        _10_delete_project_sandbox as extension,
+    )
+
+    usr = tmp_path / "usr"
+    manager.config = dataclasses.replace(manager.config, user_dir=usr, instance_id="instance")
+    monkeypatch.setattr(manager, "_launch", lambda *args: None)
+    monkeypatch.setattr(manager, "_save_locked", lambda *args: None)
+    monkeypatch.setattr(manager, "_force_runtime_delete", lambda *args: True)
+    monkeypatch.setattr(extension, "get_manager", lambda: manager)
+    for name in ("project-demo", "project-other"):
+        manager.create(name)
+        (usr / "sandbox_data" / name / "workspace/kept").write_text("data")
+
+    extension.DeleteProjectSandbox(agent=None).execute({"result": "demo", "exception": None})
+    assert not (manager.config.instances_dir / "project-demo").exists()
+    assert not (usr / "sandbox_data/project-demo").exists()
+    assert (usr / "sandbox_data/project-other/workspace/kept").exists()
+    # A project without a sandbox, or a failed deletion, changes nothing.
+    extension.DeleteProjectSandbox(agent=None).execute({"result": "never-used", "exception": None})
+    extension.DeleteProjectSandbox(agent=None).execute({"result": None, "exception": OSError()})
+    assert (manager.config.instances_dir / "project-other").exists()
+
+
+def test_sandbox_tool_lists_summaries_and_inspects_details(monkeypatch):
+    from plugins._sandboxing.tools import sandbox
+
+    info = SandboxInfo(
+        name="demo", status="broken", sandbox_type="temporary", network="none",
+        created_at="", last_used_at="", snapshot_at=None, expires_at=None,
+        runtime_error="missing mount", image_digest=IMAGE_DIGEST,
+        mounts=(SandboxMount(Path("/a0/usr"), "/a0/usr", False),),
+    )
+    manager = Mock()
+    manager.list.return_value = [info, dataclasses.replace(info, name="svc", service=True)]
+    manager.inspect.return_value = info
+    monkeypatch.setattr(sandbox, "get_manager", lambda **kwargs: manager)
+    tool = object.__new__(sandbox.Sandbox)
+    tool.agent = None
+    tool.args = {}
+    result = asyncio.run(tool.execute(action="list"))
+    (summary,) = json.loads(result.message)["sandboxes"]
+    assert summary["name"] == "demo"
+    assert summary["runtime_error"] == "missing mount"
+    assert "image_digest" not in summary
+    detail = asyncio.run(tool.execute(action="inspect", name="demo"))
+    metadata = json.loads(detail.message)
+    assert metadata["image_digest"] == IMAGE_DIGEST
+    assert "omit /a0/usr" in metadata["mounts_note"]
+
+
+@pytest.mark.parametrize("action", ["delete", "delete_image"])
+@pytest.mark.parametrize("confirm", [False, "false", "no", "unknown", True, "true"])
+def test_sandbox_tool_deletion_confirmation(monkeypatch, action, confirm):
+    from plugins._sandboxing.tools import sandbox
+
+    manager = Mock()
+    manager.inspect.return_value.service = False
+    delete = getattr(manager, action)
+    delete.return_value = True
+    monkeypatch.setattr(sandbox, "get_manager", lambda **kwargs: manager)
+    tool = object.__new__(sandbox.Sandbox)
+    tool.agent = None
+    tool.args = {}
+    result = asyncio.run(tool.execute(action=action, name="demo", confirm=confirm))
+    if confirm in (True, "true"):
+        delete.assert_called_once_with("demo")
+    else:
+        delete.assert_not_called()
+        assert "confirm=true" in result.message
