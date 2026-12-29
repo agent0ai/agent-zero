@@ -54,6 +54,9 @@ async def _heartbeat_loop(
                 await asyncio.wait_for(stop_event.wait(), timeout=HEARTBEAT_INTERVAL_SECONDS)
                 return
             except asyncio.TimeoutError:
+                # A run that is stopped or replaced never reaches the hooks that call stop().
+                if not context.is_running():
+                    return
                 await _send_heartbeat(context, time.monotonic() - started_at)
     except asyncio.CancelledError:
         raise
