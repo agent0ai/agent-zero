@@ -568,15 +568,21 @@ async def send_telegram_reply(
                         await tc.send_file(reply_bot, chat_id, local_path, reply_to_message_id=reply_to)
 
             if response_text:
-                html_text = tc.md_to_telegram_html(response_text)
                 from plugins._telegram_integration.helpers import draft_stream
 
-                if await draft_stream.finalize_response(context, response_text, keyboard):
-                    pass
-                elif keyboard:
-                    await tc.send_text_with_keyboard(reply_bot, chat_id, html_text, keyboard, reply_to_message_id=reply_to)
-                else:
-                    await tc.send_text(reply_bot, chat_id, html_text, reply_to_message_id=reply_to)
+                parts = tc.split_markdown(response_text)
+                for index, part in enumerate(parts):
+                    buttons = keyboard if index == len(parts) - 1 else None
+                    # A streamed preview becomes the first message
+                    if index == 0 and await draft_stream.finalize_response(context, part, buttons):
+                        continue
+                    html_text = tc.md_to_telegram_html(part)
+                    if buttons:
+                        sent = await tc.send_text_with_keyboard(reply_bot, chat_id, html_text, buttons, reply_to_message_id=reply_to)
+                    else:
+                        sent = await tc.send_text(reply_bot, chat_id, html_text, reply_to_message_id=reply_to)
+                    if not sent:
+                        break  # Later parts would leave a gap in the answer
 
         return None
 
