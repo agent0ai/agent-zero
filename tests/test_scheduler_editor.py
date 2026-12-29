@@ -104,7 +104,7 @@ def test_scheduler_due_tasks_and_execution_guards_in_both_formats():
 
     async def check(engine):
         due = await engine._tasks.get_due_tasks()
-        assert {task.uuid for task in due} == {"scheduled-idle", "planned-idle"}
+        assert {task.uuid for task in due} == {"scheduled-idle", "scheduled-error", "planned-idle"}
         for task in list(engine.get_tasks()):
             if task.state in (scheduler.TaskState.DISABLED, scheduler.TaskState.RUNNING):
                 try:
