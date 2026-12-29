@@ -87,7 +87,7 @@
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - `MCPTool` is a `Tool`.
 - `MCPTool` defines `execute(...)`.
-- `MCPTool` preserves `structuredContent` as JSON in the tool result and agent history, alongside any text summary. A matching JSON text block is kept once, even if its formatting or key order differs. The `{"result": value}` wrapper the Python MCP SDKs put around a plain return value is left out when text is present, because they send that value as text too. Added JSON uses the existing resource text limit.
+- `MCPTool` preserves `structuredContent` as JSON in the tool result and agent history, alongside any text summary. A matching JSON text block is kept once, even if its formatting or key order differs. The `{"result": value}` wrapper the Python MCP SDKs put around a plain return value is left out only when a text block matches the value or the text blocks match the list items in order. A summary alone does not replace the result. Added JSON uses the existing resource text limit.
 - The `mcp` log headline is `icon://extension Using MCP tool 'server.tool'` without an agent-name prefix; the tool name stays visible as a log row.
 - `MCPConfig.get_tool` builds `MCPTool` with empty args; `before_execution` adopts its call arguments so the log and console show them. They are a copy taken before `tool_execute_before` hooks, so log rows keep secret placeholders while `execute` receives the unmasked values.
 - Global MCP configuration remains backed by settings; project MCP configuration is loaded through `helpers.projects` and merged with global config when an active agent context has `context.project`.
