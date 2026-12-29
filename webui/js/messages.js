@@ -14,8 +14,10 @@ import { store as preferencesStore } from "/components/sidebar/bottom/preference
 import {
   formatDateTime,
   formatDuration,
+  getCurrentUserDateString,
   getUserHour12,
   getUserTimezone,
+  toUserISOString,
 } from "./time-utils.js";
 import { Scroller, cancelPendingScroll } from "./scroller.js";
 import {
@@ -3314,14 +3316,19 @@ function updateProcessGroupHeader(group) {
   if (timeMetricEl && startTimestamp) {
     const date = new Date(parseFloat(startTimestamp) * 1000);
     const hour12 = getUserHour12();
-    timeMetricEl.textContent = new Intl.DateTimeFormat(undefined, {
-      hour: hour12 ? "numeric" : "2-digit",
-      minute: "2-digit",
-      hour12,
-      timeZone: getUserTimezone(),
-    }).format(date);
+    const fullDateTime = formatDateTime(date.toISOString(), "short");
+    // Steps from an earlier day carry their date, so runs at the same hour can be told apart.
+    const today =
+      toUserISOString(date).slice(0, 10) === getCurrentUserDateString();
+    timeMetricEl.textContent = today
+      ? new Intl.DateTimeFormat(undefined, {
+          hour: hour12 ? "numeric" : "2-digit",
+          minute: "2-digit",
+          hour12,
+          timeZone: getUserTimezone(),
+        }).format(date)
+      : fullDateTime;
     if (timeMetricContainerEl) {
-      const fullDateTime = formatDateTime(date.toISOString(), "short");
       timeMetricContainerEl.title =
         timeMetricContainerEl.dataset.bsOriginalTitle = fullDateTime;
     }
