@@ -1,4 +1,5 @@
 import asyncio
+import email
 import smtplib
 import pytest
 pytest.importorskip("imapclient")
@@ -63,3 +64,28 @@ def test_imap_sender_validation_and_reply_recipient():
                         ))
                     assert error is None
                     assert server.sendmail.call_args.args[1] == [address]
+
+
+def test_smtp_reply_keeps_attachment_filenames():
+    send_message = smtplib.SMTP.send_message
+    names = ["résumé.pdf", "отчёт.txt", "a;b.txt"]
+    # A non-UTF-8 name on disk reaches Python with surrogate escapes.
+    sent_names = names + ["bad\udce9.txt"]
+    expected_names = names + ["bad?.txt"]
+
+    with patch.object(smtp_client.smtplib, "SMTP") as smtp:
+        server = smtp.return_value.__enter__.return_value
+        server.send_message.side_effect = lambda msg: send_message(server, msg)
+        error = asyncio.run(smtp_client.send_reply(
+            smtp_client.SmtpConfig("unused", username="agent@example.org"),
+            to="boss@company.com",
+            subject="Re: attachment test",
+            body="Harmless reply.",
+            attachments=[(name, b"data") for name in sent_names],
+        ))
+
+    assert error is None
+    message = email.message_from_bytes(server.sendmail.call_args.args[2])
+    parts = message.get_payload()[1:]
+    assert [part.get_content_disposition() for part in parts] == ["attachment"] * len(expected_names)
+    assert [part.get_filename() for part in parts] == expected_names

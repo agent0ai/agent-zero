@@ -33,7 +33,7 @@
 ## Verification
 
 - Smoke-test connection checks, polling, attachment handling, dispatch routing, and SMTP replies when practical.
-- Run `PYTHONPATH=. pytest -q tests/test_email_integration_sender.py` for inbound sender validation and SMTP recipient regression coverage.
+- Run `PYTHONPATH=. pytest -q tests/test_email_integration_sender.py` for inbound sender validation, SMTP recipient and attachment filename regression coverage.
 
 ## Child DOX Index
 
