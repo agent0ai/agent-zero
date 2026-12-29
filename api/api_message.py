@@ -108,9 +108,9 @@ class ApiMessage(ApiHandler):
                     # Handle project or context errors more gracefully
                     error_msg = str(e)
                     PrintStyle.error(f"Failed to activate project '{project_name}' for context '{context_id}': {error_msg}")
-                    # The context never ran a chat and has no lifetime_hours, so the
-                    # expired-chat cleanup job would never reclaim it.
-                    _discard_new_context(context)
+                    # Without lifetime_hours the cleanup job would never remove it.
+                    AgentContext.remove(context_id)
+                    persist_chat.remove_chat(context_id)
                     return Response(
                         f'{{"error": "Failed to activate project \\"{project_name}\\""}}',
                         status=500,
@@ -157,10 +157,3 @@ class ApiMessage(ApiHandler):
         except Exception as e:
             PrintStyle.error(f"External API error: {e}")
             return Response(f'{{"error": "{str(e)}"}}', status=500, mimetype="application/json")
-
-
-def _discard_new_context(context) -> None:
-    """Drop a freshly created chat context that will never run a chat."""
-    context.reset()
-    AgentContext.remove(context.id)
-    persist_chat.remove_chat(context.id)
