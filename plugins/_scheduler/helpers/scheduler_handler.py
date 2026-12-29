@@ -162,7 +162,7 @@ class SchedulerTool(Tool):
         return project_slug, color
 
     def _agent_profile(self) -> str | None:
-        return str(getattr(getattr(self.agent, "config", None), "profile", "") or "") or None
+        return self.agent.config.profile or None
 
     async def list_tasks(self, **kwargs) -> Response:
         state_filter: list[str] | None = kwargs.get("state", None)
