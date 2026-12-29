@@ -1,9 +1,11 @@
 import json
 import yaml
 
+_SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 def loads(text: str):
-    return yaml.safe_load(text)
+    return yaml.load(text, Loader=_SafeLoader)
 
 
 def dumps(obj, **kwargs) -> str:

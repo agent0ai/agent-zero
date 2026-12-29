@@ -8,7 +8,7 @@
 ## Ownership
 
 - `main/about/` contains built-in Agent Zero self-knowledge.
-- `fragments/`, `instruments/`, and `solutions/` are reserved knowledge roots.
+- `fragments/` is the other imported knowledge root. Subfolders other than `main/` and `fragments/` are not imported.
 - User-local knowledge belongs under `usr/knowledge/`.
 
 ## Local Contracts

@@ -105,6 +105,7 @@ async def test_api_returns_only_counts_and_display_flags(monkeypatch, display):
             "text": "private prompt",
             "tokens": 120,
             "usage": {"messages": 42},
+            "images": 2,
         },
     )
     handler = object.__new__(ContextWindow)
@@ -137,8 +138,10 @@ async def test_api_returns_only_counts_and_display_flags(monkeypatch, display):
             "skills": 0,
             "mcp_tools": 0,
             "system_prompt": 0,
+            "protocol": 0,
             "extras": 0,
         },
+        "images": 2,
         "provider_usage": {},
         "price_currency": {"code": "USD", "rate": 1, "date": ""},
         "display": {
@@ -261,7 +264,8 @@ for (let mask = 0; mask < 16; mask++) {{
   payload.display = Object.fromEntries(keys.map((key, i) => [key, Boolean(mask & (1 << i))]));
   const value = await store.refresh("chat-1");
   assert.equal(value.hasBreakdown, Boolean(mask & 1));
-  assert.equal(value.rows.length, mask & 1 ? 7 : 0);
+  assert.equal(value.rows.length, mask & 1 ? 2 : 0);
+  assert.deepEqual(value.rows.map(row => row.key), mask & 1 ? ["messages", "free_space"] : []);
   assert.equal(value.missingBreakdown, false);
   assert.equal(value.provider.price.hasData, Boolean(mask & 2));
   assert.equal(value.provider.cache.hasData, Boolean(mask & 4));
@@ -272,10 +276,35 @@ for (let mask = 0; mask < 16; mask++) {{
 }}
 delete payload.display;
 let value = await store.refresh("chat-1");
-assert.equal(value.rows.length, 7);
+assert.equal(value.rows.length, 2);
+payload.usage = {{ messages: 42, skills: 7, mcp_tools: 0 }};
+payload.tokens = 1000;
+value = await store.refresh("chat-1");
+assert.deepEqual(value.rows.map(row => row.key), ["messages", "skills", "free_space"]);
+payload.tokens = 120;
+value = await store.refresh("chat-1");
+assert.deepEqual(value.rows.map(row => row.key), ["messages", "skills", "free_space"]);
+payload.usage = {{ messages: 42 }};
+value = await store.refresh("chat-1");
+assert.deepEqual(value.rows.map(row => row.key), ["messages", "free_space"]);
+payload.images = 3;
+value = await store.refresh("chat-1");
+assert.deepEqual(value.rows.map(row => row.key), ["messages", "free_space", "images"]);
+assert.equal(value.rows.at(-1).percentLabel, "3");
+assert.equal(value.rows.at(-1).tokensLabel, "");
+payload.images = 0;
+value = await store.refresh("chat-1");
+assert.deepEqual(value.rows.map(row => row.key), ["messages", "free_space"]);
+delete payload.images;
 assert.equal(value.provider.price.label, "$0.0275");
 assert.equal(value.provider.cache.label, "98%");
 assert.equal(value.provider.tokens, "100 → 10");
+assert.equal(value.provider.speed, "");
+payload.provider_usage.output_tokens_per_second = 174.4;
+assert.equal((await store.refresh("chat-1")).provider.speed, "174 tok/s");
+payload.provider_usage.output_tokens_per_second = 27.8;
+assert.equal((await store.refresh("chat-1")).provider.speed, "27.8 tok/s");
+delete payload.provider_usage.output_tokens_per_second;
 payload.price_currency = {{ code: "EUR", rate: 0.9, date: "2026-10-07" }};
 value = await store.refresh("chat-1");
 assert.equal(value.provider.price.label, "€0.0248");
@@ -366,7 +395,8 @@ def test_webui_and_accounting_are_plugin_owned():
     assert "font-family: var(--font-family-main)" in component
     assert "<details" not in component
     assert "Reasoning" not in component
-    assert "Images sent" not in component
+    assert 'label: "Images"' in context_store
+    assert 'percentLabel: String(images)' in context_store
     assert "provider did not split out their token cost" not in context_store
     assert "cached / input" in context_store
     assert "Math.round(cachePercent)" in context_store
@@ -601,7 +631,7 @@ def test_history_ledger_changes_without_invalidating_fragment_cache(monkeypatch)
     assert first["messages"] == 1_000 - first["skills"]
     assert second["messages"] == 400 - second["skills"]
     assert calls.count("stable tools") == 1
-    assert len(agent.data[usage.CACHE_KEY]) == 3
+    assert len(agent.data[usage.CACHE_KEY]) == 4
 
 
 def test_rendered_history_fallback_preserves_system_prompt_bucket(monkeypatch):
@@ -640,6 +670,56 @@ def test_rendered_history_fallback_preserves_system_prompt_bucket(monkeypatch):
     assert sum(breakdown.values()) == 100
 
 
+def test_image_count_covers_raw_and_plain_history_content():
+    data = {}
+    agent = SimpleNamespace(
+        DATA_NAME_CTX_WINDOW="ctx_window",
+        data=data,
+        loop_data=LoopData(),
+        history=SimpleNamespace(get_tokens=lambda: 100),
+        _build_context_message=lambda *args, **kwargs: [],
+        get_data=lambda key: data.get(key),
+        set_data=lambda key, value: data.__setitem__(key, value),
+    )
+    loop_data = SimpleNamespace(
+        history_output=[
+            {"ai": False, "content": "text only"},
+            {"ai": False, "content": {
+                "raw_content": [
+                    {"type": "text", "text": "look"},
+                    {"type": "image_url", "image_url": {"url": "/a0/tmp/one.webp"}},
+                    {"type": "image_url", "image_url": {"url": "/a0/tmp/two.webp"}},
+                ],
+                "preview": "<Image attachments>",
+            }},
+        ],
+        protocol_persistent={},
+        protocol_temporary={},
+        extras_persistent={},
+        extras_temporary={},
+    )
+
+    usage.reset(agent)
+    usage.capture_context(agent, loop_data)
+    data[agent.DATA_NAME_CTX_WINDOW] = {"tokens": 100}
+    usage.finalize(agent)
+
+    window = data[agent.DATA_NAME_CTX_WINDOW]
+    assert window["images"] == 2
+    assert usage.image_count(window) == 2
+    assert usage.image_count({}) == 0
+    assert sum(window["usage"].values()) == 100
+
+
+def test_deepseek_prompt_cache_hits():
+    assert usage.provider_usage_snapshot({"prompt_tokens": 2000, "prompt_cache_hit_tokens": 1536}) == {
+        "input_tokens": 2000, "cached_tokens": 1536,
+    }
+    assert usage.provider_usage_snapshot({
+        "prompt_tokens_details": {"cached_tokens": 0}, "prompt_cache_hit_tokens": 500,
+    }) == {"cached_tokens": 0}
+
+
 def test_provider_usage_is_optional():
     data = {}
     agent = SimpleNamespace(
@@ -671,3 +751,46 @@ def test_provider_usage_is_optional():
     assert usage.provider_usage_snapshot(
         {"input_tokens": 100, "cached_tokens": None, "cost": None}
     ) == {"input_tokens": 100}
+
+
+@pytest.mark.asyncio
+async def test_output_speed_times_the_stream_and_skips_guesses(monkeypatch):
+    async def stream(callbacks, chunks):
+        kwargs = {"response_callback": callbacks[0], "reasoning_callback": callbacks[1]}
+        timing = usage.time_output_stream(agent, kwargs)
+        for at, key, full in chunks:
+            monkeypatch.setattr(usage.time, "monotonic", lambda at=at: at)
+            await kwargs[key](full, full)
+        return timing
+
+    async def noop(chunk, full):
+        return "kept"
+
+    data = {}
+    agent = SimpleNamespace(
+        context=SimpleNamespace(paused=False),
+        data=data,
+        set_data=lambda key, value: data.__setitem__(key, value),
+    )
+    answer = [(10.0, "response_callback", "a"), (12.0, "response_callback", "ab")]
+
+    timing = await stream((noop, noop), answer)
+    usage.capture_provider_usage(
+        agent, LLMResult.from_chat(response="ab", usage={"completion_tokens": 201}), timing
+    )
+    assert usage.latest_provider_usage(agent)["output_tokens_per_second"] == 100.0
+
+    # hidden reasoning ran before the answer: only the answer's tokens count
+    hidden = {"completion_tokens": 1_201, "completion_tokens_details": {"reasoning_tokens": 1_000}}
+    timing = await stream((noop, noop), [(5.0, "reasoning_callback", "…")] + answer)
+    assert usage.output_speed(hidden, timing) == 100.0
+
+    # streamed reasoning shares the window with the answer
+    streamed = {"completion_tokens": 301, "completion_tokens_details": {"reasoning_tokens": 100}}
+    timing = await stream((noop, noop), [(9.0, "reasoning_callback", "x" * 400)] + answer)
+    assert usage.output_speed(streamed, timing) == 100.0
+
+    assert usage.output_speed({"completion_tokens": 201}, await stream((noop, noop), answer[:1])) is None
+    assert usage.output_speed({}, timing) is None
+    agent.context.paused = True
+    assert usage.output_speed({"completion_tokens": 201}, await stream((noop, noop), answer)) is None

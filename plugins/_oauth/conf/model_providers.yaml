@@ -28,7 +28,7 @@ chat:
       a0_api_mode: chat
       api_base: "http://127.0.0.1/oauth/gemini-api/v1"
   xai_grok_oauth:
-    name: xAI Grok Account
+    name: Grok Account
     litellm_provider: openai
     api_key_mode: oauth
     models_list:

@@ -3,11 +3,17 @@ Run terminal, Python, or Node.js commands.
 
 Arguments in `tool_args`:
 - `runtime`: `terminal`, `python`, `nodejs`, or `output`
+- `destination`: target from EXTRAS; default `default`
 - `code`: command or script code
 - `session`: terminal session id; default `0`
 - `reset`: kill a session before running; `true` or `false`
 
 Rules:
+- With an active project, work in `default`: the project's own sandbox, where the project folder is writable.
+- Honor assigned destinations. Otherwise use `default` for routine work, a fresh name for heavy or conflicting dependencies, `local` only for the running framework or its OS.
+- In a sandbox `root` is simulated: `chmod` and `chown` on files it does not own report success and change nothing. To change such a file's mode, first replace it with your own copy: `cp f f.new && mv f.new f`.
+- Save needed results outside the sandbox before deleting it, or let it expire.
+- Use the same destination and session for commands, input, polling, and reset.
 - Put the command or script in `code`.
 - Use `runtime=output` to poll running work.
 - Use `input` for interactive terminal prompts.

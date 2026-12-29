@@ -1,6 +1,4 @@
 # AGENTS.md instructions
-- these path-owned instructions are binding for the current project/workdir chain
-- active project root AGENTS.md is loaded separately in project instructions
-- before editing a deeper target, read AGENTS.md files on the direct path to that target; ignore siblings
+Apply each file only to its subtree. The nearest rule wins, including over project-root rules in project instructions. Local text editor targets appear next turn; check deeper rules yourself before editing.
 
 {{agents_md_instructions}}

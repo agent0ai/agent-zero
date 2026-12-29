@@ -1,6 +1,6 @@
 # Memory Guide
 
-Agent Zero can remember useful facts, solutions, preferences, and imported
+Agent Zero can remember useful facts, preferences, and imported
 knowledge so future chats do not always start from zero.
 
 That power needs curation. Long-term AI memory is not a solved problem, even for
@@ -31,7 +31,7 @@ Use the controls at the top to narrow what you are looking at.
 The most useful controls are:
 
 - **Memory Directory:** choose the memory store you want to inspect.
-- **Area:** filter between `main`, `fragments`, `solutions`, and `skills`.
+- **Area:** filter between `main`, `fragments`, `episodes`, and `skills`.
 - **Search:** find memories related to a phrase, behavior, project, tool, error, or preference.
 - **Threshold:** adjust how strict the similarity match should be.
 - **Limit:** control how many results are returned.
@@ -67,7 +67,7 @@ Good memories are durable and useful:
 - project-specific conventions;
 - commands that were verified and still apply;
 - decisions that should persist across chats;
-- known solutions to recurring problems;
+- verified fixes for recurring problems;
 - important constraints that are not obvious from files alone.
 
 Good memory reads like a note you would happily give a future teammate.
@@ -128,11 +128,61 @@ Before deleting many memories:
 - export or back up important entries;
 - search narrowly instead of deleting by broad category;
 - delete obvious junk first;
-- keep useful solutions even if they are old;
+- keep useful memories even if they are old;
 - avoid wiping imported knowledge unless you know how to rebuild it.
 
 Memory curation is not about making the database empty. It is about keeping the
 right signal and removing the noise that makes the agent less trustworthy.
+
+## Episodes: What Happened, And When
+
+Facts tell Agent Zero what is true. Episodes tell it what happened. Each time
+the agent responds, it saves a short dated note about that piece of work in the
+`episodes` area. During long work it also saves one every 12 messages, so a
+task that is stopped halfway still leaves a trace.
+
+You can simply ask:
+
+- "What did we do earlier today?"
+- "When did we fix the login page?"
+- "What happened in this project last week?"
+
+Agent Zero is also reminded on its own: when past work relates to the current
+task, up to three related episodes appear in its context with their dates.
+
+A turn where you only ask about earlier work leaves no episode of its own:
+the work it asks about already has one.
+
+Each project keeps its own timeline. Chats outside projects share one. Deleting
+a chat does not delete its episodes, the same way facts learned in a deleted
+chat stay.
+
+Episodes fade with age, like your own memory of last spring. For ten days
+every episode is kept in full. After that, the five oldest episodes are replaced
+by one summary of them, and much later five summaries by one again. Recent work
+stays detailed and old work stays as the outline. The setting **Episodes detail
+days** controls how long full detail lasts.
+
+Merged episodes are deleted for good. Raising the setting later does not bring
+them back, so if you want a longer detailed period, set it before the episodes
+get old.
+
+Episodes show up in the Memory dashboard under the **Episodes** area, where you
+can read, edit, or delete them like any other entry. To turn recording off, or
+to change how often long work is recorded, open the Memory plugin settings.
+Work done while recording is off stays unrecorded after you turn it back on.
+
+## Solutions Became Ordinary Memories
+
+Earlier versions kept a separate `solutions` area, filled after every turn.
+It is gone: reusable procedures belong to skills. Nothing was deleted. Solutions
+you already had are now ordinary `main` memories, so you can search, edit, and
+delete them like any other entry.
+
+If you keep knowledge files in a `solutions` folder, move them to `main`.
+Files left in a `solutions` folder are no longer imported, and the entries that
+came from them are removed from Memory the next time the store loads. The files
+themselves stay on disk.
 
 ## Related
 

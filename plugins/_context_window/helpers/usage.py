@@ -1,5 +1,6 @@
 import hashlib
 import math
+import time
 from typing import Any
 
 from helpers import files, history, skills, tokens
@@ -9,12 +10,16 @@ from helpers.llm_result import result_from_metadata
 PARTS_KEY = "context_window_usage"
 CACHE_KEY = "_context_window_usage_cache"
 PROVIDER_USAGE_KEY = "context_window_provider_usage"
+OUTPUT_TIMING_KEY = "_context_window_output_timing"
+# shorter streams are dominated by the chunks a callback sees late or early
+MIN_OUTPUT_SECONDS = 1.0
 USAGE_KEYS = (
     "messages",
     "system_tools",
     "skills",
     "mcp_tools",
     "system_prompt",
+    "protocol",
     "extras",
 )
 MEASURED_KEYS = tuple(key for key in USAGE_KEYS if key != "system_prompt")
@@ -47,6 +52,11 @@ def capture_context(agent: Any, loop_data: Any) -> None:
 
     output = list(getattr(loop_data, "history_output", None) or [])
     parts["_history_output"] = output
+    parts["images"] = sum(
+        _count_images(message.get("content"))
+        for message in output
+        if isinstance(message, dict)
+    )
     skill_output = [message for message in output if skills.skill_instruction_name(message)]
     skill_tokens = _output_tokens(agent, "history_skills", skill_output)
     parts["messages"] = max(_history_tokens(agent, output) - skill_tokens, 0)
@@ -72,7 +82,8 @@ def capture_context(agent: Any, loop_data: Any) -> None:
         extras_values,
         include_empty=True,
     )
-    parts["extras"] = _output_tokens(agent, "extras", protocol + extras)
+    parts["protocol"] = _output_tokens(agent, "protocol", protocol)
+    parts["extras"] = _output_tokens(agent, "extras", extras)
 
 
 def finalize(agent: Any) -> None:
@@ -104,6 +115,7 @@ def finalize(agent: Any) -> None:
 
     updated = dict(window)
     updated["usage"] = usage
+    updated["images"] = _non_negative_int(parts.get("images"))
     agent.set_data(agent.DATA_NAME_CTX_WINDOW, updated)
 
 
@@ -113,11 +125,78 @@ def usage_snapshot(value: Any) -> dict[str, int]:
     return {key: _non_negative_int(value.get(key)) for key in USAGE_KEYS}
 
 
-def capture_provider_usage(agent: Any, result: Any) -> None:
+def image_count(value: Any) -> int:
+    if not isinstance(value, dict):
+        return 0
+    return _non_negative_int(value.get("images"))
+
+
+def time_output_stream(agent: Any, call_kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Wrap the stream callbacks to note when the first and last chunks arrive."""
+    timing: dict[str, Any] = {
+        "first": None,
+        "answer": None,
+        "last": None,
+        "reasoning_chars": 0,
+        "paused": False,
+    }
+    context = getattr(agent, "context", None)
+
+    def timed(callback: Any, reasoning: bool) -> Any:
+        async def timed_callback(chunk: str, full: str):
+            now = time.monotonic()
+            if timing["first"] is None:
+                timing["first"] = now
+            timing["last"] = now
+            # a pause stalls the stream while the provider keeps generating
+            timing["paused"] = timing["paused"] or bool(getattr(context, "paused", False))
+            if reasoning:
+                timing["reasoning_chars"] = len(full or "")
+            elif timing["answer"] is None:
+                timing["answer"] = now
+            return await callback(chunk, full)
+
+        return timed_callback
+
+    for key, reasoning in (("response_callback", False), ("reasoning_callback", True)):
+        if call_kwargs.get(key) is not None:
+            call_kwargs[key] = timed(call_kwargs[key], reasoning)
+    return timing
+
+
+def output_speed(usage: Any, timing: Any) -> float | None:
+    """Output tokens per second between the first and last streamed chunk.
+
+    Reasoning the provider ran without streaming it happened before the answer,
+    so only the answer's tokens and chunks count. Returns None rather than a guess.
+    """
+    output = provider_usage_snapshot(usage).get("output_tokens")
+    if not isinstance(timing, dict) or timing["paused"] or output is None:
+        return None
+    details = {
+        **_mapping(usage.get("completion_tokens_details")),
+        **_mapping(usage.get("output_tokens_details")),
+    }
+    reasoning = _optional_non_negative_int(details.get("reasoning_tokens")) or 0
+    start = timing["first"]
+    # streamed reasoning text runs several characters per token
+    if timing["reasoning_chars"] < reasoning / 2:
+        output, start = output - reasoning, timing["answer"]
+    if start is None or output < 2:
+        return None
+    seconds = timing["last"] - start
+    return round((output - 1) / seconds, 1) if seconds >= MIN_OUTPUT_SECONDS else None
+
+
+def capture_provider_usage(agent: Any, result: Any, timing: Any = None) -> None:
     if agent is None or result is None or not hasattr(result, "usage"):
         return
 
-    snapshot = provider_usage_snapshot(getattr(result, "usage", None))
+    usage = getattr(result, "usage", None)
+    snapshot = provider_usage_snapshot(usage)
+    speed = output_speed(usage, timing) if snapshot else None
+    if speed:
+        snapshot["output_tokens_per_second"] = speed
     agent.set_data(
         PROVIDER_USAGE_KEY,
         snapshot if snapshot else {"available": False},
@@ -160,6 +239,7 @@ def provider_usage_snapshot(value: Any) -> dict[str, int | float]:
             input_details.get("cache_read_tokens"),
             value.get("cache_read_input_tokens"),
             value.get("cached_tokens"),
+            value.get("prompt_cache_hit_tokens"),
         ),
         "output_tokens": (
             value.get("output_tokens"),
@@ -176,6 +256,9 @@ def provider_usage_snapshot(value: Any) -> dict[str, int | float]:
     )
     if cost is not None:
         result["cost"] = cost
+    speed = _optional_non_negative_float(value.get("output_tokens_per_second"))
+    if speed:
+        result["output_tokens_per_second"] = speed
     return result
 
 
@@ -232,6 +315,16 @@ def _cache(agent: Any) -> dict[str, tuple[str, int]] | None:
         cache = {}
         data[CACHE_KEY] = cache
     return cache
+
+
+def _count_images(content: Any) -> int:
+    if isinstance(content, dict):
+        if content.get("type") == "image_url":
+            return 1
+        return sum(_count_images(value) for value in content.values())
+    if isinstance(content, (list, tuple)):
+        return sum(_count_images(item) for item in content)
+    return 0
 
 
 def _non_negative_int(value: Any) -> int:

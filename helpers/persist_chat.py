@@ -141,7 +141,7 @@ def _convert_v080_chats():
     json_files = files.list_files(CHATS_FOLDER, "*.json")
     for file in json_files:
         path = files.get_abs_path(CHATS_FOLDER, file)
-        name = file.rstrip(".json")
+        name = file.removesuffix(".json")
         new = _get_chat_file_path(name)
         files.move_file(path, new)
 
@@ -166,9 +166,13 @@ def export_json_chat(context: AgentContext):
 
 
 def remove_chat(ctxid):
-    """Remove a chat or task context"""
+    """Remove a chat or task context together with its subordinate chats"""
     if not isinstance(ctxid, str) or not ctxid.strip():
         raise ValueError("remove_chat: context id must not be empty")
+    for child in AgentContext.all():
+        if child.get_output_data("parent_context_id") == ctxid:
+            AgentContext.remove(child.id)
+            remove_chat(child.id)
     _delete_provider_responses_for_chat(ctxid)
     path = get_chat_folder_path(ctxid)
     files.delete_dir(path)

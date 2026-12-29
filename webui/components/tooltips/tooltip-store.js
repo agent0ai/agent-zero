@@ -6,6 +6,16 @@ function preventTouchTooltip(event) {
   if (window.matchMedia("(hover: none)").matches) event.preventDefault();
 }
 
+// Bootstrap's focus trigger also fires on mouse-click focus and keeps the tip open after the
+// pointer leaves; only keyboard focus (:focus-visible) shows surface toolbar tips.
+function toggleKeyboardTooltip(event) {
+  const element = event.target;
+  if (!(element instanceof Element) || !element.closest(".surface-toolbar")) return;
+  const tooltip = globalThis.bootstrap?.Tooltip?.getInstance(element);
+  if (event.type === "focusout") tooltip?.hide();
+  else if (element.matches(":focus-visible")) tooltip?.show();
+}
+
 function ensureBootstrapTooltip(element) {
   if (!element || !(element instanceof Element)) return;
   
@@ -31,7 +41,8 @@ function ensureBootstrapTooltip(element) {
       element.setAttribute("data-bs-original-title", title);
       element.removeAttribute("title");
     }
-    existing.setContent({ ".tooltip-inner": title });
+    const visibleLabel = existing.tip?.querySelector(".tooltip-inner");
+    if (visibleLabel && visibleLabel.textContent !== title) visibleLabel.textContent = title;
     return;
   }
 
@@ -46,6 +57,7 @@ function ensureBootstrapTooltip(element) {
   new bs.Tooltip(element, {
     delay: { show: 0, hide: 0 },
     trigger: "hover",
+    container: element.closest("dialog, [popover]") || document.body,
   });
 }
 
@@ -60,7 +72,7 @@ function initBootstrapTooltips(root = document) {
   tooltipTargets.forEach((element) => ensureBootstrapTooltip(element));
 }
 
-function disposeBootstrapTooltip(element) {
+export function disposeBootstrapTooltip(element) {
   const instance = globalThis.bootstrap?.Tooltip?.getInstance(element);
   if (!instance) return;
   try {
@@ -125,8 +137,16 @@ function observeBootstrapTooltips() {
   });
 }
 
+function startTooltipObserver() {
+  initBootstrapTooltips();
+  observeBootstrapTooltips();
+}
+
 function cleanupTooltipObserver() {
+  document.removeEventListener("DOMContentLoaded", startTooltipObserver);
   document.removeEventListener("show.bs.tooltip", preventTouchTooltip);
+  document.removeEventListener("focusin", toggleKeyboardTooltip);
+  document.removeEventListener("focusout", toggleKeyboardTooltip);
   if (bootstrapTooltipObserver) {
     bootstrapTooltipObserver.disconnect();
     bootstrapTooltipObserver = null;
@@ -136,8 +156,10 @@ function cleanupTooltipObserver() {
 export const store = createStore("tooltips", {
   init() {
     document.addEventListener("show.bs.tooltip", preventTouchTooltip);
-    initBootstrapTooltips();
-    observeBootstrapTooltips();
+    document.addEventListener("focusin", toggleKeyboardTooltip);
+    document.addEventListener("focusout", toggleKeyboardTooltip);
+    if (globalThis.bootstrap?.Tooltip) startTooltipObserver();
+    else document.addEventListener("DOMContentLoaded", startTooltipObserver, { once: true });
   },
   
   cleanup: cleanupTooltipObserver,

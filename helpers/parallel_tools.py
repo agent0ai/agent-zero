@@ -7,8 +7,9 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, TYPE_CHECKING
 
-from helpers import extract_tools
+from helpers import extract_tools, skill_tools, skills
 from helpers.tool import coerce_bool
+from helpers.tool_actions import requested_actions
 from helpers.defer import DeferredTask, THREAD_BACKGROUND
 from helpers.extension import call_extensions_async
 from helpers.print_style import PrintStyle
@@ -23,20 +24,17 @@ PARALLEL_WORKER_PARENT_CONTEXT_KEY = "_parallel_parent_context_id"
 PARALLEL_WORKER_JOB_KEY = "_parallel_job_id"
 PARALLEL_WORKER_KIND_KEY = "_parallel_worker_kind"
 
-CHILD_PARENT_CONTEXT_ID_KEY = "parent_context_id"
-CHILD_PARENT_AGENT_NUMBER_KEY = "parent_agent_number"
-CHILD_PARENT_CONTEXT_KIND_KEY = "parent_context_kind"
-CHILD_PARENT_CONTEXT_LABEL_KEY = "parent_context_label"
 CHILD_PARALLEL_JOB_ID_KEY = "parallel_job_id"
 CHILD_PARALLEL_TOOL_NAME_KEY = "parallel_tool_name"
 
 DEFAULT_MAX_CALLS = 8
 DEFAULT_TIMEOUT_SECONDS = 300
+QUICK_RESULT_GRACE_SECONDS = 3
 POLL_INTERVAL_SECONDS = 0.5
 DISALLOWED_PARALLEL_TOOLS = {"document_query", "response", "goal", "input", "input_remote"}
 
-TERMINAL_STATES = {"success", "error", "cancelled", "timeout"}
-JobState = Literal["pending", "running", "success", "error", "cancelled", "timeout"]
+TERMINAL_STATES = {"success", "error", "cancelled"}
+JobState = Literal["pending", "running", "success", "error", "cancelled"]
 JobKind = Literal["tool", "subordinate"]
 
 
@@ -115,7 +113,9 @@ def normalize_parallel_tool_calls(raw_calls: Any) -> list[NormalizedToolCall]:
     return calls
 
 
-def _ensure_parallel_tool_allowed(tool_name: str, tool_args: dict[str, Any]) -> None:
+def _ensure_parallel_tool_allowed(
+    tool_name: str, tool_args: dict[str, Any], agent: "Agent | None" = None
+) -> None:
     if tool_name == "parallel":
         raise ValueError("`parallel` cannot be nested inside another `parallel` call.")
     if (
@@ -129,6 +129,17 @@ def _ensure_parallel_tool_allowed(tool_name: str, tool_args: dict[str, Any]) -> 
     if tool_name in DISALLOWED_PARALLEL_TOOLS:
         raise ValueError(
             f"`{tool_name}` cannot be used inside `parallel`; call it sequentially."
+        )
+    # A skill loads into the calling chat; a worker only inherits what is loaded there.
+    if tool_name == "skills_tool" and "load" in requested_actions("local:skills_tool", tool_args):
+        raise ValueError(
+            "`skills_tool` cannot load a skill inside `parallel`; call it sequentially."
+        )
+    binding = skill_tools.registered(agent).get(tool_name)
+    if binding and binding.skill_name not in skills.get_loaded_skill_names(agent):
+        raise ValueError(
+            f'`{tool_name}` comes from skill "{binding.skill_name}", which is not loaded; '
+            "load the skill sequentially first."
         )
 
 
@@ -211,6 +222,14 @@ def _get_job(parent_context_id: str, job_id: str) -> ParallelJob | None:
     return job if isinstance(job, ParallelJob) else None
 
 
+def _require_jobs(context: "AgentContext", job_ids: list[str]) -> list[ParallelJob]:
+    jobs = _jobs_for_context(context)
+    missing = [job_id for job_id in job_ids if job_id not in jobs]
+    if missing:
+        raise ValueError(f"Unknown parallel job id(s): {', '.join(missing)}")
+    return [jobs[job_id] for job_id in job_ids]
+
+
 def _new_job_id(tool_name: str) -> str:
     prefix = "".join(ch for ch in tool_name if ch.isalnum())[:12] or "job"
     return f"{prefix}-{uuid.uuid4().hex[:8]}"
@@ -221,7 +240,7 @@ async def start_parallel_jobs(
     calls: list[NormalizedToolCall],
 ) -> list[ParallelJob]:
     for call in calls:
-        _ensure_parallel_tool_allowed(call.tool_name, call.tool_args)
+        _ensure_parallel_tool_allowed(call.tool_name, call.tool_args, agent)
     jobs: list[ParallelJob] = []
     context = agent.context
     job_store = _jobs_for_context(context)
@@ -270,12 +289,8 @@ async def await_parallel_jobs(
     wait_timed_out_job_ids: set[str] = set()
     while True:
         await refresh_parallel_jobs(agent)
-        jobs = [_jobs_for_context(agent.context).get(job_id) for job_id in job_ids]
-        missing = [job_id for job_id, job in zip(job_ids, jobs) if job is None]
-        if missing:
-            raise ValueError(f"Unknown parallel job id(s): {', '.join(missing)}")
-
-        active = [job for job in jobs if job and job.state not in TERMINAL_STATES]
+        jobs = _require_jobs(agent.context, job_ids)
+        active = [job for job in jobs if job.state not in TERMINAL_STATES]
         if not wait or not active:
             break
 
@@ -283,7 +298,14 @@ async def await_parallel_jobs(
             wait_timed_out_job_ids = {job.id for job in active}
             break
 
-        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+        try:
+            await agent.handle_intervention()
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
+        except asyncio.CancelledError:
+            # Stopping an agent stops the jobs it is waiting for, like a direct subordinate.
+            for job in active:
+                _cancel_job(job)
+            raise
 
     snapshots = []
     for job_id in job_ids:
@@ -306,15 +328,17 @@ async def cancel_parallel_jobs(agent: "Agent", job_ids: list[str]) -> list[dict[
 
     await refresh_parallel_jobs(agent)
     snapshots = []
-    for job_id in job_ids:
-        job = _jobs_for_context(agent.context).get(job_id)
-        if not job:
-            raise ValueError(f"Unknown parallel job id: {job_id}")
-        await _cancel_job(job)
+    for job in _require_jobs(agent.context, job_ids):
+        _cancel_job(job)
         snapshots.append(_job_snapshot(job, include_result=True))
-        await cleanup_parallel_job(agent, job)
-        _jobs_for_context(agent.context).pop(job_id, None)
+        _jobs_for_context(agent.context).pop(job.id, None)
     return snapshots
+
+
+def stop_parallel_jobs(context: "AgentContext") -> None:
+    """Stop and forget the jobs of a chat that is being reset or removed."""
+    for job in (context.data.pop(PARALLEL_JOBS_KEY, None) or {}).values():
+        _cancel_job(job)
 
 
 async def refresh_parallel_jobs(agent: "Agent") -> list[ParallelJob]:
@@ -339,12 +363,6 @@ async def refresh_parallel_jobs(agent: "Agent") -> list[ParallelJob]:
     return jobs
 
 
-async def cleanup_parallel_job(agent: "Agent", job: ParallelJob) -> None:
-    if job.deferred_task and job.deferred_task.is_alive():
-        job.deferred_task.kill()
-    # Direct workers remove their context in finally on their own event loop.
-
-
 async def collect_parallel_jobs(
     agent: "Agent",
     job_ids: list[str],
@@ -360,7 +378,6 @@ async def collect_parallel_jobs(
             for content, tokens in job.parent_history:
                 agent.hist_add_message(False, content=content, tokens=tokens)
             job.parent_history.clear()
-        await cleanup_parallel_job(agent, job)
         jobs.pop(job_id, None)
 
 
@@ -369,7 +386,7 @@ async def build_parallel_jobs_extras(agent: "Agent") -> str:
     jobs = [
         job
         for job in _jobs_for_context(agent.context).values()
-        if isinstance(job, ParallelJob) and job.state not in {"cancelled", "timeout"}
+        if isinstance(job, ParallelJob) and job.state != "cancelled"
     ]
     if not jobs:
         return ""
@@ -394,15 +411,6 @@ async def build_parallel_jobs_extras(agent: "Agent") -> str:
             )
     lines.append("call the `parallel` tool with `job_ids` to await/collect results or `action: \"cancel\"` to cancel.")
     return "\n".join(lines)
-
-
-def format_started_jobs(jobs: list[ParallelJob]) -> str:
-    payload = {
-        "status": "started",
-        "jobs": [_job_snapshot(job, include_result=False) for job in jobs],
-        "instruction": "Use the parallel tool with job_ids to await or cancel these background jobs.",
-    }
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 def format_parallel_results(results: list[dict[str, Any]]) -> str:
@@ -448,8 +456,9 @@ async def _run_parallel_job(parent_context_id: str, job_id: str) -> None:
         _finish_job(job, "cancelled", error="Parallel job was cancelled.")
         raise
     except Exception as exc:
-        _finish_job(job, "error", error=str(exc))
-        PrintStyle.error(f"Parallel job {job.id} failed: {exc}")
+        error = str(exc) or type(exc).__name__  # timeouts often carry no text
+        _finish_job(job, "error", error=error)
+        PrintStyle.error(f"Parallel job {job.id} failed: {error}")
 
 
 async def _run_subordinate_context_job(parent_context_id: str, job: ParallelJob) -> str:
@@ -524,6 +533,9 @@ async def _run_direct_tool_job(parent_context_id: str, job: ParallelJob) -> str:
 
         worker_agent = worker_context.agent0
         worker_agent.last_user_message = parent_context.agent0.last_user_message
+        skills.set_loaded_skill_names(
+            worker_agent, skills.get_loaded_skill_names(parent_context.agent0)
+        )
         worker_agent.loop_data = LoopData()
         return await execute_tool_call(
             worker_agent,
@@ -543,7 +555,7 @@ async def execute_tool_call(
     *,
     log_item: "LogItem | None" = None,
 ) -> str:
-    _ensure_parallel_tool_allowed(tool_name, tool_args)
+    _ensure_parallel_tool_allowed(tool_name, tool_args, agent)
 
     tool = _resolve_parallel_tool(agent, tool_name, tool_args, strict=True)
     if not tool:
@@ -574,12 +586,27 @@ async def execute_tool_call(
             tool_name=tool_name,
         )
         await tool.after_execution(response)
+        _queue_result_media(agent, response)
         await agent.handle_intervention()
         return response.message
     finally:
         if original_get_log_object is not None:
             tool.get_log_object = original_get_log_object
         agent.loop_data.current_tool = None
+
+
+def _queue_result_media(agent: "Agent", response: Any) -> None:
+    """Hand the parent the images a sequential result adds to history after its text."""
+    extras = getattr(response, "additional", None) or {}
+    if extras.get("raw_content"):
+        queue_parallel_parent_history(
+            agent,
+            content={
+                "raw_content": extras["raw_content"],
+                "preview": extras.get("preview") or response.message,
+            },
+            tokens=extras.get("_tokens") or 0,
+        )
 
 
 def _resolve_parallel_tool(
@@ -634,15 +661,13 @@ def _resolve_parallel_tool(
     return tool
 
 
-async def _cancel_job(
-    job: ParallelJob,
-    *,
-    state: JobState = "cancelled",
-    message: str = "Parallel job was cancelled.",
-) -> None:
-    if job.deferred_task and job.deferred_task.is_alive():
+def _cancel_job(job: ParallelJob) -> None:
+    # The task of a finished subordinate may be running a new conversation in its chat.
+    if job.state in TERMINAL_STATES:
+        return
+    if job.deferred_task:
         job.deferred_task.kill()
-    _finish_job(job, state, error=message)
+    _finish_job(job, "cancelled", error="Parallel job was cancelled.")
 
 
 def _finish_job(

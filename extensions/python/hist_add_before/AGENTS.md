@@ -11,6 +11,7 @@
 ## Local Contracts
 
 - Preserve secret and sensitive-content masking before history storage.
+- Leave local `image_url` refs unmasked: they name files on disk and reach models only as image data, so masking a secret fragment in a filename would break the path.
 - Do not remove fields required by downstream history organization or replay.
 
 ## Work Guidance

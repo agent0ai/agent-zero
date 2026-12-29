@@ -34,6 +34,15 @@ CODEX_FALLBACK_CONFIG = {
 class CodexOAuthProvider:
     provider_id = CODEX_PROVIDER_ID
 
+    def is_connected(self) -> bool:
+        from plugins._oauth.helpers import codex
+
+        try:
+            codex.load_auth(ensure_fresh=False)
+        except (OSError, RuntimeError):
+            return False
+        return True
+
     def metadata(self) -> OAuthProviderMetadata:
         cfg = _codex_config()
         models = list(cfg["models"])
@@ -43,6 +52,7 @@ class CodexOAuthProvider:
             short_name="Codex",
             model_provider_id=CODEX_PROVIDER_ID,
             icon="openai",
+            logo="/plugins/_oauth/webui/assets/codex.svg",
             auth_flow="device_code",
             default_model=models[0] if models else CODEX_DEFAULT_MODEL,
             default_models=models or [CODEX_DEFAULT_MODEL, CODEX_DEFAULT_UTILITY_MODEL],

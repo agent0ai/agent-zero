@@ -86,7 +86,7 @@
           </template>
         </ul>
         <div class="empty-list-message" x-show="!sections.length">
-          <p role="status" x-text="$store.sidebarFolders.searchPending ? 'Searching…' : (kind === 'chat' ? 'No matching chats.' : 'No matching tasks.')"></p>
+          <p role="status" x-text="$store.sidebarFolders.emptyMessage(kind)"></p>
         </div>
       </div>
     </template>

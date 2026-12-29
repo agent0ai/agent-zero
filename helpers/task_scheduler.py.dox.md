@@ -15,6 +15,7 @@
 - `TaskType` (`str`, `Enum`)
 - `TaskSchedule` (`BaseModel`)
   - `to_crontab(self) -> str`
+  - `parse_cron(self) -> CronTab` raises `InvalidCronSchedule` for invalid fields.
 - `TaskPlan` (`BaseModel`)
   - `create(cls, todo: list[datetime] | None=..., in_progress: datetime | None=..., done: list[datetime] | None=...)`
   - `add_todo(self, launch_time: datetime)`
@@ -70,6 +71,7 @@
 - `normalize_schedule_timezone(timezone_name: str | None) -> str`
 - `_now() -> datetime`
 - `_localize_task_datetime(dt: datetime) -> datetime`
+- `_set_context_task(context: AgentContext, deferred_task: DeferredTask) -> None`: Use a scheduler run as its chat's `context.task` until the run ends.
 - `serialize_datetime(dt: Optional[datetime]) -> Optional[str]`: Serialize a datetime object to ISO format string in the user's timezone.
 - `parse_datetime(dt_str: Optional[str]) -> Optional[datetime]`: Parse ISO format datetime string with timezone awareness.
 - `serialize_task_schedule(schedule: TaskSchedule) -> Dict[str, str]`: Convert TaskSchedule to a standardized dictionary format.
@@ -85,6 +87,7 @@
 
 - Recurring tasks persist `schedule_anchor`, the timestamp after which to find the next cron occurrence. Idle overdue tasks run once on the next tick, coalescing all missed occurrences. No startup-specific runner or one-minute lookback is used. The displayed `next_run` retains the overdue occurrence until it is claimed.
 - Legacy tasks without an anchor use the latest of creation, update and last-run timestamps. JSON/YAML persistence and public serializers preserve the anchor. Cron arithmetic uses the task timezone and a UTC duration so crossing a daylight-saving offset does not shift the scheduled local hour.
+- Creating a recurring task or saving schedule edits validates cron before persistence. A saved task with invalid cron stays editable, reports `schedule_error` and a null `next_run`, and is skipped by automatic dispatch. Reading it preserves its stored state and last result. Valid recurring tasks serialize `schedule_error` as null.
 - A changed cron/timezone or task-state transition resets the anchor; unchanged editor fields and name/prompt edits preserve it. Claim, completion and cancellation consume intervening occurrences. Re-enabling a disabled task starts from re-enablement, and long-running tasks do not replay slots missed during execution. Errors and tasks left running after interruption require explicit recovery, not automatic replay of potentially completed effects.
 - Automatic dispatch rechecks idle/due status against saved state when claiming a task, so deletion, disablement, rescheduling or a completed manual run invalidate a stale selection. A task UUID has at most one registered worker in the scheduler process. Existing single-runtime ownership applies; this is not a distributed scheduler lock.
 - `BaseTask.plugin_name` optionally routes a task to that enabled plugin's `run_scheduled_task(task, cancel_event)` hook, in a worker thread, instead of creating a chat or calling a model. The hook returns its result as a string and cooperatively checks `cancel_event`; cancellation waits for the worker before releasing task ownership and remains cancellation if the hook raises while stopping. Missing/disabled plugins and missing handlers fail closed, without agent fallback. Standard scheduling, state, results and persistence remain owned by this engine; serializers preserve the plugin owner and legacy tasks default to agent execution.
@@ -92,6 +95,8 @@
 - `SchedulerTaskList` keeps `usr/scheduler/tasks.json` as its default and prefers it when both formats exist. An existing `tasks.yaml` is supported when no JSON file exists; saves use the same selection and format. Loading never migrates, renames, or creates a second file.
 - JSON retains its existing Pydantic parser and `helpers.files` persistence path. Optional YAML uses `helpers.yaml` with the same task models. Invalid data raises before replacing the in-memory task list; YAML comments and formatting are regenerated on save.
 - Scheduler runs persist their owning task UUID in chat context data as `scheduler_task_uuid`. The `Agent.monologue/end` extension uses this association to atomically change an errored task to idle and persist its recovered result after a successful main-agent chat continuation. Legacy dedicated chats use their context ID as the task UUID; shared chats need the explicit association to avoid updating unrelated tasks. Failed continuations, subordinate results, and tasks no longer in error are ignored. Normal scheduler runs retain their existing callbacks and plan progression.
+- A scheduler run is its chat's `context.task` until it ends, unless that chat already has a live task, which stays in place. Running state, Stop, nudges, message interventions and the `message_loop_end`/`monologue_end` hooks therefore cover scheduled runs; a message sent to the chat during a run becomes an intervention instead of a second monologue. When the run ends, a done callback restores the previous task if `context.task` is still the run, so later chat turns do not reuse the scheduler's task and event loop. The same callback calls `mark_dirty_all`, like the `AgentContext.run_task` end hook does for chat turns: unless the run is cancelled, its own last dirty mark (from `on_finish()`) comes while it is still alive, so without this the WebUI's last push could still show the chat as running. On success the run's task resolves to the monologue result; after a handled failure it resolves to `None`; Stop and nudges cancel it.
+- Scheduler runs call `agent.monologue()` directly, so `process_chain_end` hooks, including queued-message auto-send, do not run after them.
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem reads, filesystem writes, filesystem deletion, network calls, settings/state persistence, secret handling, scheduler state.
@@ -115,6 +120,7 @@
   - `tests/test_task_scheduler_timezone.py`
   - `tests/test_task_scheduler_catchup.py`
   - `tests/test_task_scheduler_recovery.py`
+  - `tests/test_task_scheduler_context_task.py`
   - `tests/test_scheduler_editor.py`
   - `tests/test_timezone_regressions.py`
   - `tests/test_tool_action_contracts.py`

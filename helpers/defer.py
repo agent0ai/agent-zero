@@ -152,19 +152,21 @@ class DeferredTask:
         if not self._future:
             raise RuntimeError("Task hasn't been started")
 
-        loop = asyncio.get_running_loop()
-
-        def _get_result():
-            try:
-                result = self._future.result(timeout)  # type: ignore
-                # self.kill()
-                return result
-            except TimeoutError:
-                raise TimeoutError(
-                    "The task did not complete within the specified timeout."
-                )
-
-        return await loop.run_in_executor(None, _get_result)
+        # Wait on the caller's loop: a pool thread blocked here holds interpreter
+        # exit until the task ends. The shield keeps a waiter's timeout or
+        # cancellation from cancelling the task itself; a waiter that has left
+        # still reads a later failure, so asyncio does not log it as unretrieved.
+        # A finished task arrives on the next loop turn and has no timeout to miss.
+        future = asyncio.wrap_future(self._future)
+        future.add_done_callback(lambda f: f.cancelled() or f.exception())
+        try:
+            return await asyncio.wait_for(
+                asyncio.shield(future), None if self._future.done() else timeout
+            )
+        except TimeoutError:
+            raise TimeoutError(
+                "The task did not complete within the specified timeout."
+            )
 
     def kill(self, terminate_thread: bool = False) -> None:
         """Kill the task and optionally terminate its thread."""

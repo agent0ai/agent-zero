@@ -6,7 +6,6 @@ import { store as attachmentsStore } from "/components/chat/attachments/attachme
 import {
   toastFrontendError,
   toastFrontendInfo,
-  toastFrontendSuccess,
 } from "/components/notifications/notification-store.js";
 import { store as commandsManagerStore } from "/plugins/_commands/webui/commands-store.js";
 
@@ -101,10 +100,6 @@ function getMcpReferences(state) {
 
 function notifyError(message) {
   void toastFrontendError(message, "Commands");
-}
-
-function notifySuccess(message) {
-  void toastFrontendSuccess(message, "Commands");
 }
 
 const HTML_ESCAPE = {
@@ -336,7 +331,6 @@ const model = {
     const input = this.getInputElement();
     const selection = document.getSelection?.();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-    if (range && chatInputStore?._isInCodeBlock?.(range.startContainer?.parentElement)) return null;
     const offsets = chatInputStore?._selectionOffsets?.(input);
     return offsets && offsets.start === offsets.end ? offsets.end : null;
   },
@@ -683,10 +677,7 @@ const model = {
         context_id: contextId,
       });
 
-      const applied = await this.applyResolution(response?.resolution, input);
-      if (!applied?.hadToast && !applied?.hadError) {
-        notifySuccess(`Applied /${command.name}`);
-      }
+      await this.applyResolution(response?.resolution, input);
     } catch (error) {
       console.error("Failed to apply slash command:", error);
       notifyError(error?.message || "Failed to apply slash command.");
@@ -700,8 +691,6 @@ const model = {
     const hasText = typeof result.text === "string";
     let nextText = hasText ? result.text : this.getInputMessage();
     const effects = Array.isArray(result.effects) ? result.effects : [];
-    let hadToast = false;
-    let hadError = false;
     let shouldSend = false;
 
     for (const effect of effects) {
@@ -722,15 +711,13 @@ const model = {
         continue;
       }
       if (type === "toast") {
-        hadToast = true;
         const level = String(effect.level || "info").toLowerCase();
         const message = String(effect.message || "");
         if (!message) continue;
         if (level === "error") {
-          hadError = true;
           notifyError(message);
-        } else {
-          notifySuccess(message);
+        } else if (level === "info") {
+          notifyInfo("Commands", message);
         }
         continue;
       }
@@ -778,7 +765,6 @@ const model = {
         continue;
       }
       if (type === "show_markdown") {
-        hadToast = true;
         notifyInfo(
           String(effect.title || "Slash Command"),
           String(effect.content || ""),
@@ -786,7 +772,6 @@ const model = {
         continue;
       }
       if (type === "computer_use") {
-        hadToast = true;
         notifyInfo(
           "Computer Use",
           String(effect.fallback || "Use Host access in A0 Launcher, or run this command in A0 CLI."),
@@ -820,7 +805,6 @@ const model = {
       }
       if (type === "copy_transcript") {
         await this.copyTranscript();
-        hadToast = true;
         continue;
       }
       if (type === "clear_transcript") {
@@ -850,7 +834,6 @@ const model = {
     if (shouldSend && nextText.trim()) {
       await chatInputStore?.sendMessage?.();
     }
-    return { hadToast, hadError };
   },
 
   openAttachmentPicker(effect = {}) {
@@ -884,7 +867,6 @@ const model = {
       return;
     }
     await navigator.clipboard.writeText(text);
-    notifySuccess("Transcript copied.");
   },
 
   openCreateCommand() {

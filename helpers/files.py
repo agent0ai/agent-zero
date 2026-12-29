@@ -10,6 +10,7 @@ from typing import Any, Literal
 import zipfile
 import glob
 import mimetypes
+import unicodedata
 from simpleeval import simple_eval
 from helpers import yaml
 
@@ -180,7 +181,7 @@ def evaluate_text_conditions(_content: str, **kwargs):
                 # Unterminated if-block, do not modify text
                 return text
             token = m.group(1)
-            depth += 1 if token.startswith("if ") else -1
+            depth += -1 if token == "endif" else 1
             if depth == 0:
                 break
             pos = m.end()
@@ -346,7 +347,7 @@ def process_includes(
         if not remaining_dirs:
             return ""
         try:
-            return read_prompt_file(_source_file, remaining_dirs, **kwargs)
+            return read_prompt_file(_source_file, remaining_dirs, **kwargs).rstrip("\n")
         except FileNotFoundError:
             return ""
 
@@ -360,7 +361,7 @@ def process_includes(
         if os.path.isabs(include_path):
             return match.group(0)
         try:
-            return read_prompt_file(include_path, _directories, **kwargs)
+            return read_prompt_file(include_path, _directories, **kwargs).rstrip("\n")
         except FileNotFoundError:
             return match.group(0)
 
@@ -439,7 +440,17 @@ def remove_code_fences(text, language: str | None = None):
             rf"(?ims)^[ \t]*(```|~~~)[ \t]*{re.escape(language)}[ \t]*\r?\n"
             r"(.*?)^[ \t]*\1[ \t]*\r?$"
         )
-        return re.sub(pattern, lambda match: match.group(2), text)
+
+        def unfence(match):
+            body = match.group(2).rstrip("\r\n")
+            if language.lower() != "json":
+                return body
+            try:  # examples cost tokens; whitespace carries no meaning in JSON
+                return json.dumps(json.loads(body), ensure_ascii=False, separators=(",", ":"))
+            except ValueError:
+                return body
+
+        return re.sub(pattern, unfence, text)
 
     # Pattern to match code fences with optional language specifier
     pattern = r"(```|~~~)(.*?\n)(.*?)(\1)"
@@ -609,8 +620,11 @@ def fix_dev_path(path: str):
     "On dev environment, convert /a0/... paths to local absolute paths"
     from helpers.runtime import is_development
 
-    if is_development() and path.startswith("/a0/") and not is_in_base_dir(path):
-        path = path.removeprefix("/a0/")
+    if is_development() and not is_in_base_dir(path):
+        if path == "/a0":
+            return get_base_dir()
+        if path.startswith("/a0/"):
+            path = path.removeprefix("/a0/")
     return get_abs_path(path)
 
 
@@ -687,7 +701,8 @@ def zip_dir(dir_path: str):
     full_path = get_abs_path(dir_path)
     zip_file_path = tempfile.NamedTemporaryFile(suffix=".zip", delete=False).name
     base_name = os.path.basename(full_path)
-    with zipfile.ZipFile(zip_file_path, "w", compression=zipfile.ZIP_DEFLATED) as zip:
+    with zipfile.ZipFile(zip_file_path, "w", compression=zipfile.ZIP_DEFLATED,
+                         strict_timestamps=False) as zip:
         for root, _, files in os.walk(full_path):
             for file in files:
                 file_path = os.path.join(root, file)
@@ -713,9 +728,18 @@ def move_file(relative_path: str, new_path: str):
             pass
 
 
+def validate_dir_name(name: str | None, label: str = "name") -> str:
+    """Return the stripped name if it is one folder name, never a path such as `..` or `a/b`."""
+    candidate = str(name or "").strip()
+    if not candidate or candidate in {".", ".."} or os.path.basename(candidate) != candidate:
+        raise ValueError(f"Invalid {label}")
+    return candidate
+
+
 def safe_file_name(filename: str) -> str:
-    # Replace any character that's not alphanumeric, dash, underscore, or dot with underscore
-    return re.sub(r"[^a-zA-Z0-9-._]", "_", filename)
+    # Replace unsafe characters with underscore, but keep unicode letters and digits
+    # so that distinct names (e.g. non-latin prompt names) stay distinct.
+    return re.sub(r"[^\w\-.]", "_", unicodedata.normalize("NFC", filename))
 
 
 def read_text_files_in_dir(

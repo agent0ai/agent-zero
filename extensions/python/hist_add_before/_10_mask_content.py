@@ -1,3 +1,4 @@
+from helpers import images
 from helpers.extension import Extension
 from helpers.secrets import get_secrets_manager
 
@@ -29,6 +30,9 @@ class MaskHistoryContent(Extension):
         elif isinstance(content, list):
             return [self._mask_content(item, secrets_mgr) for item in content]
         elif isinstance(content, dict):
+            # A local image ref names a file and reaches models only as image data; masking it breaks the path.
+            if content.get("type") == "image_url" and images.is_local_ref(images.get_image_url(content)):
+                return content
             return {k: self._mask_content(v, secrets_mgr) for k, v in content.items()}
         else:
             # For other types, return as-is

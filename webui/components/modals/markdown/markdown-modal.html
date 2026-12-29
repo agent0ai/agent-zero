@@ -48,6 +48,14 @@
             max-height: 72vh;
         }
 
+        /* Wide tables scroll in their own box; the body clips sideways overflow. */
+        .md-modal-body.msg-content table {
+            display: block;
+            width: max-content;
+            max-width: 100%;
+            overflow-x: auto;
+        }
+
         .md-modal-ace {
             width: 100%;
             height: 72vh;

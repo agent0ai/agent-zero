@@ -4,8 +4,10 @@ from typing import Annotated, Literal, Union
 from urllib.parse import urlparse
 from openai import BaseModel
 from pydantic import Field
+import hmac
+import re
 import fastmcp
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
 import contextvars
 
 from agent import AgentContext, AgentContextType, UserMessage
@@ -14,18 +16,30 @@ from initialize import initialize_agent
 from helpers.print_style import PrintStyle
 from helpers import settings, projects
 from starlette.middleware import Middleware
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import PlainTextResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 from fastmcp.server.http import create_sse_app, create_base_app, build_resource_metadata_url # type: ignore
 from starlette.routing import Mount  # type: ignore
-from starlette.requests import Request
 import threading
 
 _PRINTER = PrintStyle(italic=True, font_color="green", padding=False)
 
 # Context variable to store project name from URL (per-request)
 _mcp_project_name: contextvars.ContextVar[str | None] = contextvars.ContextVar('mcp_project_name', default=None)
+
+# [/t-{token}][/p-{project}]/{sse|messages|http}[/...]
+_MCP_ROUTE = re.compile(
+    r"(?:/t-(?P<token>[^/]+))?(?:/p-(?P<project>[^/]+))?(?P<endpoint>/(?:sse|messages|http)(?:/.*)?)"
+)
+
+
+def _bearer_token(scope: Scope) -> str:
+    for name, value in scope.get("headers", []):
+        if name == b"authorization":
+            scheme, _, token = value.decode("latin-1").partition(" ")
+            return token.strip() if scheme.lower() == "bearer" else ""
+    return ""
 
 mcp_server: FastMCP = FastMCP(
     name="Agent Zero integrated MCP Server",
@@ -127,6 +141,7 @@ async def send_message(
         ]
         | None
     ) = None,
+    ctx: Context | None = None,
 ) -> Annotated[
     Union[ToolResponse, ToolError],
     Field(
@@ -172,7 +187,7 @@ async def send_message(
         )
 
     try:
-        response = await _run_chat(context, message, attachments)
+        response = await _run_chat(context, message, attachments, ctx)
         if not persistent_chat:
             context.reset()
             AgentContext.remove(context.id)
@@ -243,8 +258,29 @@ async def finish_chat(
         return ToolResponse(response="Chat finished", chat_id=chat_id)
 
 
+_ICON = re.compile(r"icon://\w+(?:\[[^\]]*\])?\s*")
+
+
+async def _relay_progress(context: AgentContext, task, ctx: Context, heartbeat: int = 15):
+    """Send the agent's status line as MCP progress, repeating it while a step runs long."""
+    step, last, quiet = 0, None, 0
+    while not task.is_ready():
+        status = _ICON.sub("", context.log.progress) if context.log.progress_active else None
+        if status and (status != last or quiet >= heartbeat):
+            step, last, quiet = step + 1, status, 0
+            try:
+                await ctx.report_progress(step, message=status)
+            except Exception:
+                return  # The client went away; the agent run continues.
+        await asyncio.sleep(1)
+        quiet += 1
+
+
 async def _run_chat(
-    context: AgentContext, message: str, attachments: list[str] | None = None
+    context: AgentContext,
+    message: str,
+    attachments: list[str] | None = None,
+    ctx: Context | None = None,
 ):
     try:
         _PRINTER.print("MCP Chat message received")
@@ -277,7 +313,12 @@ async def _run_chat(
                 message=message, system_message=[], attachments=attachment_filenames
             )
         )
-        result = await task.result()
+        relay = asyncio.create_task(_relay_progress(context, task, ctx)) if ctx else None
+        try:
+            result = await task.result()
+        finally:
+            if relay:
+                relay.cancel()
 
         # Success
         _PRINTER.print(f"MCP Chat message completed: {result}")
@@ -330,7 +371,7 @@ class DynamicMcpProxy:
 
         # Create new MCP apps with updated settings
         with self._lock:
-            middleware = [Middleware(BaseHTTPMiddleware, dispatch=mcp_middleware)]
+            middleware = [Middleware(PureAsgiMcpMiddleware)]
 
             self.sse_app = create_sse_app(
                 server=mcp_server,
@@ -365,7 +406,7 @@ class DynamicMcpProxy:
         self.http_session_manager = StreamableHTTPSessionManager(
             app=mcp_server._mcp_server,
             event_store=None,
-            json_response=True,
+            json_response=False,  # Streamed replies carry progress notifications
             stateless=False,
         )
 
@@ -425,65 +466,60 @@ class DynamicMcpProxy:
         with self._lock:
             sse_app = self.sse_app
             http_app = self.http_app
+            token = self.token
 
         if not sse_app or not http_app:
             raise RuntimeError("MCP apps not initialized")
 
-        # Route based on path
-        path = scope.get("path", "")
+        # Anchored below the /mcp mount. Streamable HTTP may send the token as
+        # "Authorization: Bearer"; SSE tells clients where to post messages, so it
+        # keeps the token in the URL.
+        root_path = scope.get("root_path", "")
+        route = _MCP_ROUTE.fullmatch(scope.get("path", "").removeprefix(root_path))
+        if route and route["token"] is not None:
+            given = route["token"]
+        elif route and route["endpoint"].startswith("/http"):
+            given = _bearer_token(scope)
+        else:
+            given = ""
+        if not given or not hmac.compare_digest(given.encode(), token.encode()):
+            raise StarletteHTTPException(status_code=403, detail="MCP forbidden")
 
-        # Check for token in path (with or without project segment)
-        # Patterns: /t-{token}/sse, /t-{token}/p-{project}/sse, etc.
-        has_token = f"/t-{self.token}/" in path or f"t-{self.token}/" in path
-
-        # Extract project from path BEFORE cleaning and set in context variable
-        project_name = None
-        if "/p-" in path:
-            try:
-                parts = path.split("/p-")
-                if len(parts) > 1:
-                    project_part = parts[1].split("/")[0]
-                    if project_part:
-                        project_name = project_part
-                        _PRINTER.print(f"[MCP] Proxy extracted project from URL: {project_name}")
-            except Exception as e:
-                _PRINTER.print(f"[MCP] Failed to extract project in proxy: {e}")
+        project_name = route["project"]
+        if project_name:
+            _PRINTER.print(f"[MCP] Proxy extracted project from URL: {project_name}")
 
         # Store project in context variable (will be available in send_message)
         _mcp_project_name.set(project_name)
 
-        # Strip project segment from path if present (e.g., /p-project_name/)
-        # This is needed because the underlying MCP apps were configured without project paths
-        cleaned_path = path
-        if "/p-" in path:
-            # Remove /p-{project}/ segment: /t-TOKEN/p-PROJECT/sse -> /t-TOKEN/sse
-            import re
-            cleaned_path = re.sub(r'/p-[^/]+/', '/', path)
-
-        # Update scope with cleaned path for the underlying app
+        # The underlying MCP apps were configured without project paths. The HTTP
+        # mount would redirect "/http" to "/http/" built from this rewritten path,
+        # dropping the project and putting the token in the URL.
+        endpoint = "/http/" if route["endpoint"] == "/http" else route["endpoint"]
         modified_scope = dict(scope)
-        modified_scope['path'] = cleaned_path
-
-        if has_token and ("/sse" in path or "/messages" in path):
-            # Route to SSE app with cleaned path
-            await sse_app(modified_scope, receive, send)
-        elif has_token and "/http" in path:
-            # Route to HTTP app with cleaned path
-            await http_app(modified_scope, receive, send)
-        else:
-            raise StarletteHTTPException(
-                status_code=403, detail="MCP forbidden"
-            )
+        modified_scope["path"] = f"{root_path}/t-{token}{endpoint}"
+        app = http_app if route["endpoint"].startswith("/http") else sse_app
+        await app(modified_scope, receive, send)
 
 
-async def mcp_middleware(request: Request, call_next):
-    """Middleware to check if MCP server is enabled."""
-    # check if MCP server is enabled
-    cfg = settings.get_settings()
-    if not cfg["mcp_server_enabled"]:
-        PrintStyle.error("[MCP] Access denied: MCP server is disabled in settings.")
-        raise StarletteHTTPException(
-            status_code=403, detail="MCP server is disabled in settings."
-        )
+class PureAsgiMcpMiddleware:
+    """Pure ASGI middleware to check if MCP server is enabled.
 
-    return await call_next(request)
+    Avoids BaseHTTPMiddleware which buffers or iterates response streams,
+    breaking Server-Sent Events (SSE) and HTTP streaming in Starlette/Uvicorn.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            cfg = settings.get_settings()
+            if not cfg.get("mcp_server_enabled", False):
+                PrintStyle.error("[MCP] Access denied: MCP server is disabled in settings.")
+                response = PlainTextResponse(
+                    "MCP server is disabled in settings.", status_code=403
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)

@@ -2,6 +2,7 @@
 import asyncio
 import gc
 import hashlib
+import io
 import os
 from pathlib import Path
 import signal
@@ -11,7 +12,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from plugins._code_execution.helpers.tty_session import TTYSession
+from plugins._code_execution.helpers.tty_session import TTYSession, _reconfigure_stream_errors
+
+
+def test_stream_already_read_remains_usable():
+    with io.TextIOWrapper(io.BytesIO(b"one\ntwo\n"), encoding="utf-8") as stream:
+        assert stream.readline() == "one\n"
+        _reconfigure_stream_errors(stream)
+        assert stream.readline() == "two\n"
 
 
 async def _start(command):

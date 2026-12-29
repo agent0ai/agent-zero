@@ -37,6 +37,7 @@
 - Child context IDs are accepted only when their persisted parent context, parent agent number, and child depth match the caller.
 - Supplying a different profile for an existing child without creating a fresh child raises `RepairableException` instead of silently changing its profile.
 - Active children cannot be continued concurrently; wait for completion or stop them first.
+- A child chat is saved after its run only while its context is still registered, so a run cancelled by chat removal does not write the deleted chat back to disk.
 - Child contexts inherit the caller's project. After project activation, copy the caller's chat-model override only when the child's resolved scoped preset is `Default` (including missing/invalid selections); non-default scoped presets keep their configured models. Continuing an existing child preserves its chat override.
 - Child contexts are saved before execution and again on exit, and remain reusable after model/API failures.
 - The direct tool result includes `context_id`; parallel job snapshots expose the same stable child ID separately from their per-invocation job ID.

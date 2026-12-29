@@ -98,7 +98,7 @@ def test_composer_stop_button_preserves_queue_keyboard_behavior() -> None:
     assert "#send-button.stop" in chat_bar
 
     # Enter keeps using sendMessage(), whose empty-input path sends the queue.
-    assert "$event.preventDefault();\n        this.sendMessage();" in input_store
+    assert "$event.preventDefault(); this.sendMessage();" in " ".join(input_store.split())
     assert 'return "Press Enter to send queued messages";' in input_store
 
 

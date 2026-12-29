@@ -82,7 +82,7 @@ class MemoryConsolidator:
 
         Args:
             new_memory: The new memory content to process
-            area: Memory area (MAIN, FRAGMENTS, SOLUTIONS)
+            area: Memory area (MAIN, FRAGMENTS)
             metadata: Initial metadata for the memory
             log_item: Optional log item for progress tracking
 
@@ -103,7 +103,9 @@ class MemoryConsolidator:
 
         except asyncio.TimeoutError:
             PrintStyle().error(f"Memory consolidation timeout for area {area}")
-            return {"success": False, "memory_ids": []}
+            # A slow utility model must not cost the memory: it is stored as it came, unconsolidated.
+            db = await Memory.get(self.agent)
+            return {"success": False, "memory_ids": [await db.insert_text(new_memory, metadata)]}
 
         except Exception as e:
             PrintStyle().error(f"Memory consolidation error for area {area}: {str(e)}")
@@ -292,7 +294,7 @@ class MemoryConsolidator:
 
             # Retrieve original memories to extract their metadata
             if memory_ids:
-                original_memories = await db.db.aget_by_ids(memory_ids)
+                original_memories = db.db.get_by_ids(memory_ids)
 
                 # Merge ALL metadata fields from original memories
                 for memory in original_memories:
@@ -621,7 +623,7 @@ class MemoryConsolidator:
         # Step 1: Validate similarity scores for replacement safety
         if result.memories_to_remove:
             # Get the memories to be removed and check their similarity scores
-            memories_to_check = await db.db.aget_by_ids(result.memories_to_remove)
+            memories_to_check = db.db.get_by_ids(result.memories_to_remove)
 
             unsafe_replacements = []
             for memory in memories_to_check:
@@ -706,7 +708,7 @@ class MemoryConsolidator:
 
             if memory_id and new_content:
                 # Validate that the memory exists before attempting to delete it
-                existing_docs = await db.db.aget_by_ids([memory_id])
+                existing_docs = db.db.get_by_ids([memory_id])
                 if not existing_docs:
                     PrintStyle().warning(f"Memory ID {memory_id} not found during update, skipping")
                     continue

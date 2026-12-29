@@ -16,7 +16,7 @@
 - Do not retry controlled flow exceptions such as `HandledException` and `RepairableException`.
 - Do not retry LiteLLM `ContentPolicyViolationError`; leave it for the core critical-error handler to log and stop, without injecting repair instructions or clearing media.
 - Keep retry counts scoped per monologue.
-- Preserve clear agent-facing history injection when retrying a critical exception.
+- For `MidStreamFallbackError` retries, keep the full diagnostic in the warning log but send only a short resume and side-effect check to model history. Other critical retries retain their diagnostics.
 
 ## Work Guidance
 

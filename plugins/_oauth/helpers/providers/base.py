@@ -65,6 +65,8 @@ class OAuthProviderMetadata:
     supports_quota_project: bool = False
     note: str = ""
     warning: str = ""
+    logo: str = ""
+    logo_mono: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

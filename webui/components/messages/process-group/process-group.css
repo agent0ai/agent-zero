@@ -245,6 +245,14 @@
   --step-accent: #334155;
 }
 
+/* PRL - parallel type (gray-blue) */
+.process-group .PRL {
+  --step-accent: #64748b;
+}
+.light-mode .process-group .PRL {
+  --step-accent: #334155;
+}
+
 
 .process-group .step-badge{
   color: var(--step-accent);

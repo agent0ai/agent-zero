@@ -39,7 +39,7 @@ def test_scoped_prompt_rendering_preserves_templates_and_native_projection(
         original = files.read_prompt_file(name, _directories=[str(root)]).rstrip("\n")
         data = {"args": (agent,), "kwargs": {"file": name}, "result": original}
         hook.execute(data)
-        assert (data["result"] != original) == (adapted and name != "agent.system.main.communication.native.md")
+        assert data["result"] == original
         return data["result"]
 
     agent.read_prompt = read_prompt
@@ -47,7 +47,17 @@ def test_scoped_prompt_rendering_preserves_templates_and_native_projection(
     assert read_prompt("agent.system.main.communication.md") in main
     assert read_prompt("agent.system.main.solving.md") in main
     assert '"thoughts": [' in main
-    assert ("explain each step in thoughts" not in main) == adapted
+    assert "brief public action summaries" in main
+    assert "explain each step in thoughts" not in main
+
+    # Older profile overrides still get the provider-specific compatibility rewrite.
+    for name, old in (
+        ("agent.system.main.solving.md", "explain each step in thoughts"),
+        ("agent.system.main.communication.md", "- thoughts: array thoughts before execution in natural language"),
+    ):
+        data = {"args": (agent, name), "kwargs": {}, "result": old}
+        hook.execute(data)
+        assert (data["result"] != old) == adapted
     loop = SimpleNamespace(params_temporary={})
     responses_tools.register_prompt(agent, loop, "main", main)
     native = responses_tools.project_system_prompt(

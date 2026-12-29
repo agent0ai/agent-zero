@@ -334,8 +334,8 @@ def _load_computer_use_remote_tool(monkeypatch):
         ws_runtime_stub,
     )
 
-    sys.modules.pop("plugins._a0_connector.tools.computer_use_remote", None)
-    return importlib.import_module("plugins._a0_connector.tools.computer_use_remote")
+    sys.modules.pop("plugins._a0_connector.helpers.host_computer_use", None)
+    return importlib.import_module("plugins._a0_connector.helpers.host_computer_use")
 
 
 def test_skills_tool_accepts_action_alias_for_search(monkeypatch, tmp_path: Path):
@@ -554,7 +554,14 @@ def test_loaded_skills_extension_keeps_reattachments_under_budget(
 def test_relevant_skill_recall_uses_raw_user_message(monkeypatch):
     queries: list[str] = []
     module = _load_relevant_skills_extension(monkeypatch, queries)
-    agent = types.SimpleNamespace()
+    skill = types.SimpleNamespace(name="browser-automation", description="Already in catalog")
+
+    def search(query, **kwargs):
+        queries.append(query)
+        return [skill]
+
+    monkeypatch.setattr(module.skills_helper, "search_skills", search)
+    agent = types.SimpleNamespace(read_prompt=lambda name, **kwargs: kwargs["skills"])
     loop_data = types.SimpleNamespace(
         iteration=0,
         user_message=types.SimpleNamespace(
@@ -571,6 +578,7 @@ def test_relevant_skill_recall_uses_raw_user_message(monkeypatch):
     asyncio.run(module.RecallRelevantSkills(agent).execute(loop_data=loop_data))
 
     assert queries == ["Open a browser and take a screenshot."]
+    assert loop_data.extras_temporary["relevant_skills"] == "browser-automation"
 
 
 def test_relevant_skill_recall_skips_blocked_skills_tool(monkeypatch):
@@ -622,7 +630,7 @@ def test_skills_tool_read_file_action_reads_inside_skill_dir(
     assert "Use labels before typing." in response.message
 
 
-def test_memory_forget_action_deletes_matching_memories(monkeypatch):
+def test_memory_delete_takes_a_list_or_string_of_ids_and_forget_is_gone(monkeypatch):
     _install_tool_stub(monkeypatch)
     monkeypatch.syspath_prepend(str(Path.cwd()))
 
@@ -630,9 +638,9 @@ def test_memory_forget_action_deletes_matching_memories(monkeypatch):
         def __init__(self) -> None:
             self.calls = []
 
-        async def delete_documents_by_query(self, **kwargs):
+        async def delete_documents_by_ids(self, **kwargs):
             self.calls.append(kwargs)
-            return ["memory-1"]
+            return kwargs["ids"]
 
     fake_db = FakeDb()
 
@@ -645,32 +653,21 @@ def test_memory_forget_action_deletes_matching_memories(monkeypatch):
 
     sys.modules.pop("plugins._memory.tools.memory", None)
     module = importlib.import_module("plugins._memory.tools.memory")
-    tool = module.MemoryTool(
-        _FakeAgent(),
-        "memory",
-        None,
-        {
-            "action": "forget",
-            "query": "codex memory forget token",
-            "threshold": 0.99,
-            "filter": "area=='codex_sweep'",
-        },
-        "",
-        None,
-    )
 
-    response = asyncio.run(tool.execute(**tool.args))
+    def run(**args):
+        tool = module.MemoryTool(_FakeAgent(), "memory", None, args, "", None)
+        return asyncio.run(tool.execute(**tool.args)).message
 
-    assert response.message == "deleted 1"
+    assert run(action="delete", ids=["a1", " b2 ", ""]) == "deleted 2"
+    assert run(action="delete", ids="c3, d4,") == "deleted 2"
     assert fake_db.calls == [
-        {
-            "query": "codex memory forget token",
-            "threshold": 0.99,
-            "filter": "area=='codex_sweep'",
-            "include_exact": True,
-            "cascade": True,
-        }
+        {"ids": ["a1", "b2"], "cascade": True},
+        {"ids": ["c3", "d4"], "cascade": True},
     ]
+
+    # the removed action reaches no store method
+    run(action="forget", query="everything", threshold=0)
+    assert len(fake_db.calls) == 2
 
 
 def test_memory_load_action_coerces_numeric_string_args(monkeypatch):
@@ -791,8 +788,8 @@ def test_behavior_prompts_preserve_exact_rules_and_avoid_promptinclude():
 
 def _load_a2a_chat_tool(monkeypatch):
     _install_tool_stub(monkeypatch)
-    sys.modules.pop("plugins._a2a_chat.tools.a2a_chat", None)
-    return importlib.import_module("plugins._a2a_chat.tools.a2a_chat")
+    sys.modules.pop("plugins._a2a_chat.helpers.chat_handler", None)
+    return importlib.import_module("plugins._a2a_chat.helpers.chat_handler")
 
 
 def test_a2a_extracts_latest_assistant_text_from_history(monkeypatch):
@@ -884,16 +881,16 @@ def test_tool_prompts_prevent_top_level_multi_tool():
     communication_prompt = Path("prompts/agent.system.main.communication.md").read_text(
         encoding="utf-8"
     )
-    browser_prompt = Path("plugins/_browser/prompts/agent.system.tool.browser.md").read_text(
+    browser_reference = Path("plugins/_browser/skills/browser-automation/references/browser-controls.md").read_text(
         encoding="utf-8"
     )
 
     assert "Do not invent top-level `multi` or generic batch tools" in tools_prompt
     assert "`parallel`" not in tools_prompt
-    assert "run independent tool calls concurrently" in parallel_prompt
+    assert "independent tool calls concurrently" in parallel_prompt
     assert "never an action name such as `read`, `write`, `terminal`, or `multi`" in communication_prompt
     assert "independent operations concurrently" not in communication_prompt
-    assert 'Never use `tool_name: "multi"`' in browser_prompt
+    assert '"tool_name":"browser","tool_args":{"action":"multi"' in browser_reference
 
 
 def test_local_model_tool_use_guide_stays_prompt_profile_plugin_only():
@@ -917,6 +914,7 @@ def _load_scheduler_tool(monkeypatch):
     scheduler_stub = types.ModuleType("helpers.task_scheduler")
     scheduler_stub.TaskScheduler = object
     scheduler_stub.ScheduledTask = type("ScheduledTask", (), {})
+    scheduler_stub.InvalidCronSchedule = type("InvalidCronSchedule", (ValueError,), {})
     scheduler_stub.AdHocTask = type("AdHocTask", (), {})
     scheduler_stub.PlannedTask = type("PlannedTask", (), {})
     scheduler_stub.serialize_task = lambda task: {}
@@ -947,8 +945,11 @@ def _load_scheduler_tool(monkeypatch):
     projects_stub.load_basic_project_data = lambda project: {}
     monkeypatch.setitem(sys.modules, "helpers.projects", projects_stub)
 
-    sys.modules.pop("plugins._scheduler.tools.scheduler", None)
-    return importlib.import_module("plugins._scheduler.tools.scheduler")
+    path = Path(__file__).resolve().parents[1] / "plugins/_scheduler/helpers/scheduler_handler.py"
+    spec = importlib.util.spec_from_file_location("scheduler_contract_fixture", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_scheduler_accepts_action_alias(monkeypatch):
@@ -1130,10 +1131,10 @@ def test_scheduler_invalid_state_returns_repairable_message(monkeypatch):
     assert "Use one of: idle, running, disabled, error." in response.message
 
 
-def test_scheduler_prompt_includes_update_timezone_and_dedicated_context():
+def test_scheduler_skill_includes_update_timezone_and_dedicated_context():
     project_root = Path(__file__).resolve().parents[1]
     text = (
-        project_root / "plugins/_scheduler/prompts/agent.system.tool.scheduler.md"
+        project_root / "skills/scheduled-tasks/SKILL.md"
     ).read_text(encoding="utf-8")
 
     assert "update_task" in text
@@ -1156,14 +1157,7 @@ def test_corrected_tool_prompts_only_teach_action_contract():
     prompt_paths = [
         project_root / "plugins/_text_editor/prompts/agent.system.tool.text_editor.md",
         project_root / "prompts/agent.system.tool.skills.md",
-        project_root / "plugins/_scheduler/prompts/agent.system.tool.scheduler.md",
-        project_root / "plugins/_a0_connector/prompts/agent.system.tool.text_editor_remote.md",
-        project_root / "plugins/_office/prompts/agent.system.tool.office_artifact.md",
-        project_root / "plugins/_office/skills/office-artifacts/SKILL.md",
-        project_root / "plugins/_office/skills/markdown-documents/SKILL.md",
-        project_root / "plugins/_office/skills/writer-documents/SKILL.md",
-        project_root / "plugins/_office/skills/calc-spreadsheets/SKILL.md",
-        project_root / "plugins/_office/skills/impress-presentations/SKILL.md",
+        project_root / "skills/scheduled-tasks/SKILL.md",
     ]
     forbidden = (
         "text_editor:",
@@ -1187,59 +1181,6 @@ def test_corrected_tool_prompts_only_teach_action_contract():
             assert "Download file" in text
             assert "Canvas was not opened automatically" not in text
             assert "Open Document, or Desktop edit actions" not in text
-
-
-def test_computer_use_remote_is_runtime_checked_standard_tool():
-    project_root = Path(__file__).resolve().parents[1]
-    standard_prompt_path = (
-        project_root
-        / "plugins/_a0_connector/prompts/agent.system.tool.computer_use_remote.md"
-    )
-    standard_prompt_text = standard_prompt_path.read_text(encoding="utf-8")
-    skill_text = (
-        project_root
-        / "plugins/_a0_connector/skills/host-computer-use/SKILL.md"
-    ).read_text(encoding="utf-8")
-    macos_skill_text = (
-        project_root
-        / "plugins/_a0_connector/skills/host-computer-use-macos/SKILL.md"
-    ).read_text(encoding="utf-8")
-    windows_skill_text = (
-        project_root
-        / "plugins/_a0_connector/skills/host-computer-use-windows/SKILL.md"
-    ).read_text(encoding="utf-8")
-
-    assert standard_prompt_path.exists()
-    assert not (
-        project_root
-        / "plugins/_a0_connector/prompts/agent.system.runtime_tool.computer_use_remote.md"
-    ).exists()
-    assert '"tool_name": "computer_use_remote"' in standard_prompt_text
-    assert "not scoped to a single chat context" in standard_prompt_text
-    assert "checked when the tool runs" in standard_prompt_text
-    assert "visual verification is unavailable" in standard_prompt_text
-    assert "host-computer-use-macos" in standard_prompt_text
-    assert "host-computer-use-windows" in standard_prompt_text
-    assert "ax_snapshot" not in standard_prompt_text
-    assert "ax_action" not in standard_prompt_text
-    assert "uia_snapshot" not in standard_prompt_text
-    assert "uia_action" not in standard_prompt_text
-    assert '"tool_name": "computer_use_remote"' in skill_text
-    assert "ax_snapshot" not in skill_text
-    assert "ax_action" not in skill_text
-    assert "uia_snapshot" not in skill_text
-    assert "uia_action" not in skill_text
-    assert '"tool_name": "computer_use_remote"' in macos_skill_text
-    assert "ax_snapshot" in macos_skill_text
-    assert "ax_action" in macos_skill_text
-    assert '"tool_name": "computer_use_remote"' in windows_skill_text
-    assert "uia_snapshot" in windows_skill_text
-    assert "uia_action" in windows_skill_text
-    assert "focus_window" in windows_skill_text
-    assert "If a node offers `invoke`, use `invoke`, not `click`" in windows_skill_text
-    assert "Backend-specific macOS guidance" in macos_skill_text
-    assert "Backend-specific Windows guidance" in windows_skill_text
-    assert "Beta desktop control" in skill_text
 
 
 def test_computer_use_remote_start_session_reports_backend_features_and_macos_skill(monkeypatch):

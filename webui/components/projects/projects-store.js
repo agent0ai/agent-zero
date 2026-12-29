@@ -206,6 +206,30 @@ const model = {
     await modals.closeModal(editModal);
   },
 
+  async connectGitRemote(gitUrl, gitToken = "") {
+    const project = this.selectedProject;
+    const response = await api.callJsonApi("projects", {
+      action: "connect_git",
+      name: project.name,
+      git_url: gitUrl.trim(),
+      git_token: gitToken,
+    });
+    if (!response.ok) throw new Error(response.error || "Could not clone repository.");
+    project.git_status = response.data;
+    project.git_url = response.data.remote_url;
+  },
+
+  async switchGitBranch(branch) {
+    const project = this.selectedProject;
+    const response = await api.callJsonApi("projects", {
+      action: "switch_git_branch",
+      name: project.name,
+      branch,
+    });
+    if (!response.ok) throw new Error(response.error || "Could not switch branch.");
+    project.git_status = response.data;
+  },
+
   async activateProject(name) {
     try {
       const response = await api.callJsonApi("projects", {
@@ -420,20 +444,44 @@ const model = {
   },
 
   async _createEditProjectData(name) {
-    const projectData = (
-      await api.callJsonApi("projects", {
-        action: "load",
-        name: name,
-      })
-    ).data;
+    const [projectData, profiles] = await Promise.all([
+      api.callJsonApi("projects", { action: "load", name }).then((response) => response.data),
+      this._listProjectAgents(name),
+    ]);
     return {
       _meta: {
         creating: false,
       },
+      _agents: this._projectAgentOptions(profiles, projectData.agent_profile),
       ...projectData,
       include_agents_md: projectData.include_agents_md !== false,
       llm: this._normalizeProjectLlmData(projectData.llm, name),
     };
+  },
+
+  _listProjectAgents(name) {
+    return api.callJsonApi("/plugins/_agent_editor/agent_editor", { action: "list", project_name: name })
+      .then((response) => response.profiles || [], () => []);
+  },
+
+  async editSelectedProjectAgents() {
+    const project = this.selectedProject;
+    if (!project) return;
+    await globalThis.openAgentEditor?.({ view: "manage", projectName: project.name });
+    project._agents = this._projectAgentOptions(
+      await this._listProjectAgents(project.name),
+      project.agent_profile
+    );
+  },
+
+  _projectAgentOptions(profiles, selected) {
+    const agents = (profiles || [])
+      .filter((profile) => profile.enabled && !["_example", "default"].includes(profile.id))
+      .map((profile) => ({ id: profile.id, title: profile.title || profile.id }));
+    if (selected && !agents.some((agent) => agent.id === selected)) {
+      agents.unshift({ id: selected, title: `${selected} (unavailable)` });
+    }
+    return agents;
   },
 
   async _createProjectLlmData(projectName) {
@@ -597,6 +645,7 @@ const model = {
         displayTime: 5,
         group: "knowledge_load",
         frontendOnly: true,
+        copyable: false,
       });
     }
   },
@@ -630,6 +679,7 @@ const model = {
         priority: shortcuts.NotificationPriority.NORMAL,
         displayTime: 3,
         frontendOnly: true,
+        copyable: false,
       });
     }
   },
