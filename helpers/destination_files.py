@@ -101,12 +101,15 @@ def _sandbox_command(agent, sandbox, operation, path, limit, expected, payload):
         source.write(payload)
         source.seek(0)
         with subprocess.Popen(argv, stdin=source, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+            # poll, not select: this process can hold descriptors above select's limit of 1024.
+            ready = select.poll()
+            ready.register(process.stdout, select.POLLIN)
             output = bytearray()
             ceiling = max(limit, 4096) if operation == "read" else 4096
             try:
                 while True:
                     remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+                    if remaining <= 0 or not ready.poll(remaining * 1000):
                         raise TimeoutError("Sandbox file operation timed out")
                     chunk = os.read(process.stdout.fileno(), min(65536, ceiling + 1 - len(output)))
                     if not chunk:

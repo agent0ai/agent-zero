@@ -646,3 +646,38 @@ def test_unreachable_binding_fails_before_running_command(manager, tmp_path):
     assert str(source) in str(failure.value)
     assert not (manager.config.shared_dir / 'unbound-command-ran').exists()
     assert private.stat().st_mode & 0o777 == 0o700
+
+
+def test_sandbox_files_work_while_the_server_holds_many_open_files(manager, monkeypatch):
+    """select() cannot watch descriptors from 1024 up, and a busy server holds more."""
+    import asyncio
+    import resource
+    from types import SimpleNamespace
+
+    from helpers import destination_files
+    from plugins._code_execution.helpers.destinations import ExecutionDestination
+    from plugins._sandboxing.helpers import runtime
+
+    monkeypatch.setattr(runtime, "get_manager", lambda **kwargs: manager)
+    monkeypatch.setattr(runtime, "defaults", lambda **kwargs: ("busy", "temporary", "host"))
+
+    async def resolve(_agent, name):
+        return ExecutionDestination(name, "sandbox", name, "", target=name)
+
+    monkeypatch.setattr(destination_files, "resolve", resolve)
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (4096 if hard == resource.RLIM_INFINITY else min(4096, hard), hard))
+    held = [os.open(os.devnull, os.O_RDONLY) for _ in range(1100)]
+    try:
+        manager.create("busy")
+        agent = SimpleNamespace(data={})
+
+        async def check():
+            await destination_files.write(agent, "busy", "/workspace/private/note", b"kept", limit=64)
+            assert await destination_files.read(agent, "busy", "/workspace/private/note", limit=64) == b"kept"
+
+        asyncio.run(check())
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))

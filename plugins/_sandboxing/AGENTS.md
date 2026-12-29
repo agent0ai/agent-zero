@@ -23,6 +23,7 @@
 - The Sandboxes panel opens persistent non-service roots in Files via the managed read-only Sandbox provider. Browse and download without starting a guest or following guest symlinks, including when names are concurrently replaced. The managed workspace is visible. Explicit bind mounts and transient runtime trees are outside this view. Pin connection IDs to the instance and sandbox creation time. The provider uses the same base, upper and whiteouts as the runtime.
 
 - Agent file transfers run the bounded standard Python file helper inside the selected guest. Exclude plugin service sandboxes and preserve guest mount permissions. Custom images need `python3` for this feature.
+- Waits on a descriptor of the server process, or on one a child inherits from it by number, use `select.poll`. `select.select` fails for descriptor numbers from 1024 up, and a busy server holds more. Waits on descriptors a guest opens itself may keep `select.select`.
 
 - Invoke PRoot via the stdlib process supervisor with argument arrays and shell=False. Guest shell text is never evaluated by the host.
 - Trusted callers of the Python manager can supply an open binary file as `exec` standard input. It stays outside argv and execution metadata. The caller owns the file and capture and timeout limits still apply.
