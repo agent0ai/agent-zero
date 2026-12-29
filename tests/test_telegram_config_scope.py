@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugins._telegram_integration.helpers.sandbox import TelegramEvent
+from plugins._telegram_integration.helpers.sandbox import TelegramEvent, worker
 
 from api.plugins import Plugins
 from helpers import cache, files, plugins, integration_commands
@@ -422,6 +422,23 @@ async def test_group_policy_tightens_before_the_guest_restarts(telegram_config, 
     payload["text"] = "Hi @Scope_Test_Bot"
     await wrapped(TelegramEvent(payload, None), "scope_test", captured)
     dispatch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_commands_use_the_saved_quote_mode_without_restarting_the_bot(telegram_config, monkeypatch):
+    captured = dict(telegram_config["bots"][0])
+    telegram_config["bots"][0]["reply_to_mode"] = "off"
+    plugins.save_plugin_config(PLUGIN, "", "", telegram_config)
+    monkeypatch.setattr(handler, "get_bot", lambda name: SimpleNamespace(bot=SimpleNamespace(token=captured["token"])))
+    monkeypatch.setattr(handler, "_get_or_create_context", AsyncMock())
+    send = AsyncMock(return_value={"message_id": 9})
+    monkeypatch.setattr(worker, "acall", send)
+    payload = dict(message_payload(chat_type="supergroup"), text="/start", is_topic_message=True, message_thread_id=17)
+    await manager._make_handler(handler.handle_start)(TelegramEvent(payload, None), "scope_test", captured)
+
+    params = send.await_args.args[0]["kwargs"]
+    assert params["message_thread_id"] == 17
+    assert "reply_to_message_id" not in params and "reply_parameters" not in params
 
 
 @pytest.mark.asyncio

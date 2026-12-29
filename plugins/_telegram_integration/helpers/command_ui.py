@@ -17,6 +17,7 @@ from plugins._telegram_integration.helpers.constants import (
     CTX_TG_BOT,
     CTX_TG_CHAT_ID,
     CTX_TG_CHAT_TYPE,
+    CTX_TG_THREAD_ID,
     CTX_TG_USER_ID,
     CTX_TG_USERNAME,
     STATE_FILE,
@@ -477,6 +478,7 @@ def _copy_telegram_binding(source: AgentContext, target: AgentContext) -> None:
         CTX_TG_BOT,
         CTX_TG_CHAT_ID,
         CTX_TG_CHAT_TYPE,
+        CTX_TG_THREAD_ID,
         CTX_TG_USER_ID,
         CTX_TG_USERNAME,
     ):

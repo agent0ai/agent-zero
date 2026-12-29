@@ -83,6 +83,11 @@ Click **Next**. In **Shape the conversation**, choose **Ignore group messages**
 for a private-message-only bot. Optional **Agent instructions** can ask for
 shorter, mobile-friendly replies. Click **Save** when you finish the wizard.
 
+In the same step, **Quoted replies** controls when the bot quotes the incoming
+message. Choose **Never**, **First message only**, or **Every message**. The
+default quotes answers and leaves standalone progress updates unquoted. The bot
+keeps the forum topic in every mode and saves your choice with its other settings.
+
 **Allowed users must not be empty for a private bot.** An empty list lets anyone
 who finds the bot reach your Agent Zero and use the capabilities available to
 its agent. A hard-to-guess bot username is not an access control.

@@ -6,9 +6,10 @@ import time
 from agent import AgentContext
 from helpers.print_style import PrintStyle
 from plugins._telegram_integration.helpers import telegram_client as tc
-from plugins._telegram_integration.helpers import scopes
+from plugins._telegram_integration.helpers import reply_routing, scopes
 from plugins._telegram_integration.helpers.constants import (
     CTX_TG_CHAT_ID,
+    CTX_TG_FIRST_REPLY,
     CTX_TG_PROGRESS_LINES,
     CTX_TG_PROGRESS_MESSAGE_ID,
     CTX_TG_REPLY_TO,
@@ -70,6 +71,7 @@ async def add_tool_done(context: AgentContext, tool_name: str, ok: bool = True) 
     await _send_progress(context)
 
 
+@reply_routing.for_response
 async def update_response(context: AgentContext, response_text: str) -> None:
     if not _stream_enabled(context):
         return
@@ -85,6 +87,7 @@ async def update_response(context: AgentContext, response_text: str) -> None:
     context.data[CTX_TG_RESPONSE_LAST_UPDATE] = now
 
 
+@reply_routing.for_response
 async def send_intermediate_response(
     context: AgentContext,
     response_text: str,
@@ -155,6 +158,7 @@ async def finalize_response(
 
 def clear(context: AgentContext) -> None:
     for key in (
+        CTX_TG_FIRST_REPLY,
         CTX_TG_PROGRESS_LINES,
         CTX_TG_PROGRESS_MESSAGE_ID,
         CTX_TG_RESPONSE_MESSAGE_ID,
@@ -179,6 +183,7 @@ def _tools_enabled(context: AgentContext) -> bool:
     return True if value is None else bool(value)
 
 
+@reply_routing.for_response
 async def _send_progress(context: AgentContext) -> None:
     bot = _bot_instance(context)
     chat_id = context.data.get(CTX_TG_CHAT_ID)
