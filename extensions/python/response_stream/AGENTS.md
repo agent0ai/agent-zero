@@ -15,7 +15,7 @@
 - Agent.handle_response_stream normalizes complete tool name/argument aliases before these consumers; incomplete snapshots remain partial data. This display normalization does not execute or authorize tools.
 - Treat parsed stream snapshots as partial data; nested tool fields may be `None`
   until their values arrive.
-- Preserve include-alias replacement semantics where prompts/tools rely on them.
+- Preserve include-alias replacement semantics where prompts/tools rely on them. Streamed text reaches integrations, so the stream applies the same `helpers.tool_policy.include_allowed` check as execution.
 - Do not expose unmasked secrets in live responses.
 
 ## Work Guidance

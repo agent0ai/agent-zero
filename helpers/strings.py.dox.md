@@ -19,7 +19,7 @@
 - `dict_to_text(d: dict) -> str`
 - `truncate_text(text: str, length: int, at_end: bool=..., replacement: str=...) -> str`
 - `truncate_text_by_ratio(text: str, threshold: int, replacement: str=..., ratio: float=...) -> str`: Truncate text with replacement at a specified ratio position.
-- `replace_file_includes(text: str, placeholder_pattern: str=...) -> str`
+- `replace_file_includes(text: str, placeholder_pattern: str=..., allow=...) -> str`: a file the optional `allow(path)` predicate refuses keeps its placeholder, like an unreadable one.
 
 ## Runtime Contracts
 

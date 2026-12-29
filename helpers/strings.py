@@ -195,7 +195,7 @@ def truncate_text_by_ratio(text: str, threshold: int, replacement: str = "...", 
         return text[:start_len] + replacement + text[-end_len:]
 
 
-def replace_file_includes(text: str, placeholder_pattern: str = r"§§include\(([^)]+)\)") -> str:
+def replace_file_includes(text: str, placeholder_pattern: str = r"§§include\(([^)]+)\)", allow=None) -> str:
     # Imported here because helpers.files imports sanitize_string from this module
     from helpers import files
 
@@ -208,6 +208,8 @@ def replace_file_includes(text: str, placeholder_pattern: str = r"§§include\((
         try:
             # read file content
             path = files.fix_dev_path(path)
+            if allow and not allow(path):
+                return match.group(0)
             return files.read_file(path)
         except Exception:
             # if file not readable keep original placeholder

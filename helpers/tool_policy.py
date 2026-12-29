@@ -7,6 +7,7 @@ from typing import Any
 
 from helpers import files, plugins, skill_tools, subagents
 from helpers.errors import RepairableException
+from helpers.extension import extensible
 from helpers.tool_actions import (
     BUNDLED_ACTIONS, MEMORY_ACTIONS, MEMORY_TOOL_ID, ToolActions,
     action_policy_id, bundled_path, requested_actions,
@@ -368,6 +369,12 @@ def ensure_tool_allowed(
     raise RepairableException(
         f'Tool "{tool_name}" is blocked for agent profile "{profile}".'
     )
+
+
+@extensible
+def include_allowed(agent: Any, path: str) -> bool:
+    """Whether `§§include` may read this file for the agent. Plugins narrow it."""
+    return True
 
 
 def ensure_retired_host_tool_allowed(agent: Any, name: str, *, action=None, tool_args=None) -> None:
