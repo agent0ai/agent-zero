@@ -214,8 +214,9 @@ export function formatDateTime(utcIsoString, format = 'full') {
 
   const formatOptions = {
     full: { dateStyle: 'medium', timeStyle: 'medium' },
-    date: { dateStyle: 'medium' },
-    time: { timeStyle: 'medium' },
+    // Clear the other style inherited from toLocalTime's full timestamp defaults.
+    date: { dateStyle: 'medium', timeStyle: undefined },
+    time: { timeStyle: 'medium', dateStyle: undefined },
     short: { dateStyle: 'short', timeStyle: 'short' }
   };
 
