@@ -18,8 +18,6 @@ class MemoryTool(Tool):
             return await self._save(**kwargs)
         if action == "delete":
             return await self._delete(**kwargs)
-        if action == "forget":
-            return await self._forget(**kwargs)
         return Response(
             message=self.agent.read_prompt("fw.memory.invalid_action.md"),
             break_loop=False,
@@ -62,21 +60,7 @@ class MemoryTool(Tool):
 
     async def _delete(self, ids="", **kwargs) -> Response:
         db = await Memory.get(self.agent)
-        ids = [id.strip() for id in ids.split(",") if id.strip()]
-        dels = await db.delete_documents_by_ids(ids=ids, cascade=True)
-
-        result = self.agent.read_prompt("fw.memories_deleted.md", memory_count=len(dels))
-        return Response(message=result, break_loop=False)
-
-    async def _forget(self, query="", threshold=DEFAULT_THRESHOLD, filter="", **kwargs) -> Response:
-        db = await Memory.get(self.agent)
-        dels = await db.delete_documents_by_query(
-            query=query,
-            threshold=threshold,
-            filter=filter,
-            include_exact=True,
-            cascade=True,
-        )
+        dels = await db.delete_documents_by_ids(ids=_ids(ids), cascade=True)
 
         result = self.agent.read_prompt("fw.memories_deleted.md", memory_count=len(dels))
         return Response(message=result, break_loop=False)
@@ -97,13 +81,9 @@ class MemoryTool(Tool):
             text = f"Saving memory: {truncate_text(detail, 60)}" if detail else "Saving memory"
             return f"icon://bookmark_add {text}"
         if action == "delete":
-            detail = str(self.args.get("ids") or "").strip()
+            detail = ", ".join(_ids(self.args.get("ids")))
             text = f"Deleting memories: {truncate_text(detail, 60)}" if detail else "Deleting memories"
             return f"icon://delete {text}"
-        if action == "forget":
-            detail = str(self.args.get("query") or "").strip()
-            text = f"Forgetting memories: {truncate_text(detail, 60)}" if detail else "Forgetting memories"
-            return f"icon://auto_delete {text}"
         if action == "load":
             detail = str(self.args.get("query") or "").strip()
             text = f"Searching memories: {truncate_text(detail, 60)}" if detail else "Searching memories"
@@ -112,9 +92,15 @@ class MemoryTool(Tool):
 
     def _action(self, action) -> str:
         # Legacy names fix the action even if a caller supplies a conflicting argument.
-        if self.name in {"memory_load", "memory_save", "memory_delete", "memory_forget"}:
+        if self.name in {"memory_load", "memory_save", "memory_delete"}:
             return self.name.removeprefix("memory_")
         return _normalize_action(action)
+
+
+def _ids(ids) -> list[str]:
+    # a list, or the comma-separated string of older calls
+    items = ids.split(",") if isinstance(ids, str) else ids or []
+    return [item for item in (str(item).strip() for item in items) if item]
 
 
 def _normalize_action(action) -> str:

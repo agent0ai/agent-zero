@@ -65,6 +65,33 @@ def test_sandbox_extension_advertises_default_and_all_managed_sandboxes(
     assert values[-1].status == "stopped"
 
 
+def test_prompt_groups_equivalent_sandboxes_without_losing_routing(monkeypatch):
+    from plugins._sandboxing.extensions.python.message_loop_prompts_after import (
+        _70_include_code_execution_destinations as prompt,
+    )
+
+    async def destinations(agent):
+        return [
+            ExecutionDestination("default", "sandbox", "Project", "Writable project", status="default"),
+            ExecutionDestination("local", "local", "System", "Framework only"),
+            ExecutionDestination("alpha", "sandbox", "Sandbox alpha", "offline", status="stopped"),
+            ExecutionDestination("beta", "sandbox", "Sandbox beta", "offline", status="stopped"),
+            ExecutionDestination("gamma", "sandbox", "Sandbox gamma", "offline", status="running"),
+            ExecutionDestination("sandbox:host", "sandbox", "Sandbox host", "online", status="stopped"),
+        ]
+
+    monkeypatch.setattr(prompt, "get_code_execution_destinations", destinations)
+    agent = SimpleNamespace(read_prompt=lambda name, **kwargs: kwargs["destinations"])
+    loop = SimpleNamespace(extras_temporary={})
+    asyncio.run(prompt.IncludeCodeExecutionDestinations(agent).execute(loop))
+    text = loop.extras_temporary["code_execution_destinations"]
+    assert "- `default` — Project: Writable project" in text
+    assert "- `local` — System: Framework only" in text
+    assert "`alpha`, `beta` (stopped): offline" in text
+    assert "`gamma` (running): offline" in text
+    assert "`sandbox:host` (stopped): online" in text
+
+
 def test_host_extension_only_advertises_enabled_connector(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -120,7 +147,7 @@ def test_python_execution_uses_destination_interpreter(
     assert shlex.split(command) == (
         [sys.executable, "-m", "IPython"]
         if destination == "local" and not windows else ["ipython"]
-    ) + ["-c", "import flask"]
+    ) + ["--no-term-title", "-c", "import flask"]
 
 
 def test_host_input_reuses_terminal_transport_without_model_supplied_override(

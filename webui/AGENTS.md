@@ -42,6 +42,7 @@
 - `index.css` renders every `<x-icon name="stop">` as a filled, subtly rounded square using `currentColor`, retaining the shared icon box and font-loading visibility guard.
 - Rubik (`--font-family-main`) is the default WebUI text and control font; use the code/mono font tokens only for code, logs, paths, and fixed-width data.
 - Hover, focus, and active border treatments should follow existing neutral border/background patterns; avoid hard-coded blue border highlights unless matching an established specialized surface.
+- `#progress-bar-box` (composer strip hosting plugin controls and their menus) must stay a positioned stacking context below `.right-canvas`; otherwise plugin menu lifts leak above the Desktop/Browser canvas in overlay mode.
 - Keep transient UI affordances such as Bootstrap tooltips and notification toasts above normal and legacy modal layers while confirmation dialogs remain on top.
 
 ## Work Guidance

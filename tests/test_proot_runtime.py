@@ -186,6 +186,16 @@ else: raise AssertionError('IP socket allowed')
     assert run(manager,'offline',"print('alive')").strip()=='alive'
 
 
+def test_exec_returns_the_status_of_its_own_command(manager):
+    manager.create('status')
+    for script, expected in (
+        ('(sleep .2 &); exit 9', 9),
+        ('(sh -c "sleep .2; exit 7" &); exit 0', 0),
+        ('sleep 0; kill -KILL $$', 137),
+    ):
+        assert manager.exec('status', ['sh', '-c', script]).exit_code == expected, script
+
+
 def test_quick_commands_and_restart(manager):
     manager.create('quick', command=['/bin/sh', '-c', 'echo done > /workspace/done'])
     for attempt in range(2):

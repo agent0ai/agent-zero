@@ -424,25 +424,27 @@ class SandboxManager:
         ownership: Mapping[str, str | None] | None = None,
     ) -> SandboxInfo:
         name = validate_name(name)
-        path = self._instance_path(name)
-        if not path.exists() and not path.is_symlink():
-            return self.create(
-                name,
-                network=network,
-                sandbox_type=sandbox_type,
-                image=image,
-                mounts=mounts,
-                ownership=ownership,
+        # Simultaneous first uses wait for one creation instead of racing it.
+        with self._name_thread_lock(name):
+            path = self._instance_path(name)
+            if not path.exists() and not path.is_symlink():
+                return self.create(
+                    name,
+                    network=network,
+                    sandbox_type=sandbox_type,
+                    image=image,
+                    mounts=mounts,
+                    ownership=ownership,
+                )
+            info = self.inspect(name)
+            if info.status == "running":
+                self.touch(name)
+                return self.inspect(name)
+            if info.status in {"stopped", "recoverable"}:
+                return self.start(name)
+            raise SandboxError(
+                f"sandbox {name!r} cannot be started automatically from status {info.status!r}"
             )
-        info = self.inspect(name)
-        if info.status == "running":
-            self.touch(name)
-            return self.inspect(name)
-        if info.status in {"stopped", "recoverable"}:
-            return self.start(name)
-        raise SandboxError(
-            f"sandbox {name!r} cannot be started automatically from status {info.status!r}"
-        )
 
     def exec(
         self,
@@ -969,9 +971,10 @@ class SandboxManager:
                 return {**state, 'status': 'running'}, None
             if state.get('status') == 'stopped':
                 return state, None
-        except FileNotFoundError:
+        except (FileNotFoundError, ValueError):
+            # A power cut can empty the file; the guest it described did not survive that either.
             pass
-        except (OSError, ValueError) as exc:
+        except OSError as exc:
             return None, str(exc)
         return None, 'runtime not found'
 
@@ -1042,9 +1045,12 @@ class SandboxManager:
                     storage.prepare_workspace(data_root / name, gid=uid)
                 else:
                     storage.migrate_shared_group(data_root, shared_gid, registry)
+                    storage.adopt_binding(data_root, shared_gid, 0o710)
                     storage.prepare_workspace(workspace.parent, gid=uid, mode=0o710)
+                    storage.adopt_binding(workspace.parent, uid, 0o710)
                     seed = workspace_seed if workspace_seed and workspace_seed.is_dir() else None
                     storage.prepare_workspace(workspace, seed, gid=uid)
+                    storage.adopt_binding(workspace, uid, 0o770, uid=uid, child_gid=shared_gid)
                     mounts.insert(0, SandboxMount(workspace, "/workspace", False))
                 storage.link_sandbox_data(path / "data", data_root / name)
         state_root = self.config.instances_dir.parent
@@ -1058,6 +1064,7 @@ class SandboxManager:
         storage.prepare_workspace(shared, gid=shared_gid)
         if self.config.user_dir is not None and shared == self.config.user_dir / 'sandbox-shared':
             storage.migrate_shared_group(shared, shared_gid, registry, recursive=True)
+            storage.adopt_binding(shared, shared_gid, 0o770, child_gid=shared_gid)
         bindings.append((str(shared), '/shared'))
         plugins = self.config.plugins_dir
         if plugins is not None and plugins.is_dir() and not metadata.get('service'):
@@ -1074,9 +1081,10 @@ class SandboxManager:
             bindings.append((str(item.source), item.destination))
             if item.read_only:
                 readonly.append(str(item.source))
-            elif usr is not None and usr in item.source.parents and usr / 'sandbox_data' not in item.source.parents:
-                # A writable folder of Agent Zero's own user data, such as a project, is the guest's to edit.
-                storage.grant_binding(item.source, uid, root=usr)
+            elif usr is not None and item.source.is_relative_to(usr) and not any(
+                    item.source.is_relative_to(kept) for kept in (*private, shared)):
+                # Agent Zero's user data, or a folder of it such as a project, is every guest's to edit.
+                storage.grant_binding_apart(item.source, shared_gid, root=usr, skip=(*private, shared))
             # Hide manager state even inside a broad user-directory binding.
             for hidden in private:
                 try:

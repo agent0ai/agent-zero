@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import time
 import sys
 from types import SimpleNamespace
@@ -12,8 +14,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from agent import AgentContext, AgentContextType
 from helpers import parallel_tools, skills
 from helpers.tool import Response
+from initialize import initialize_agent
 
 
 class _FakeLogItem:
@@ -186,6 +190,33 @@ def test_subordinate_prompts_share_reusable_tree_contract() -> None:
     assert "stable child ID" in call_prompt
     assert "same child lifecycle here as it does top-level" in parallel_prompt
     assert "each job's `context_id`" in parallel_prompt
+
+
+@pytest.mark.parametrize("operation", ["remove", "reset"])
+def test_reset_or_removed_chat_stops_its_running_jobs(monkeypatch, operation) -> None:
+    running, stopped = threading.Event(), threading.Event()
+
+    async def work(*args):
+        running.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(parallel_tools, "_run_direct_tool_job", work)
+    context = AgentContext(config=initialize_agent(), type=AgentContextType.BACKGROUND)
+    try:
+        calls = [parallel_tools.NormalizedToolCall(0, "code_execution_tool", {})]
+        asyncio.run(parallel_tools.start_parallel_jobs(context.agent0, calls))
+        assert running.wait(5)
+        if operation == "remove":
+            AgentContext.remove(context.id)
+        else:
+            context.reset()
+        assert stopped.wait(5)
+        assert parallel_tools.PARALLEL_JOBS_KEY not in context.data
+    finally:
+        AgentContext.remove(context.id)
 
 
 def test_normalize_parallel_tool_calls_rejects_nested_parallel() -> None:
@@ -421,6 +452,76 @@ async def test_parallel_background_start_returns_quick_results_inline(monkeypatc
         ("running", None),
     ]
     assert slow.deferred_task.killed == 0
+
+
+def _register_job(agent, id, state, task):
+    job = parallel_tools.ParallelJob(
+        id=id, parent_context_id="ctx", index=0, tool_name="call_subordinate", tool_args={},
+        kind="subordinate", state=state, result="done" if state == "success" else None,
+        deferred_task=task,  # type: ignore[arg-type]
+    )
+    parallel_tools._jobs_for_context(agent.context)[id] = job
+    return job
+
+
+@pytest.mark.asyncio
+async def test_stopping_a_waiting_agent_stops_only_the_jobs_it_waits_for() -> None:
+    agent = _FakeAgent()
+    awaited = _register_job(agent, "awaited", "running", _FakeDeferredTask(alive=True))
+    background = _register_job(agent, "background", "running", _FakeDeferredTask(alive=True))
+
+    waiting = asyncio.create_task(parallel_tools.await_parallel_jobs(agent, ["awaited"]))  # type: ignore[arg-type]
+    await asyncio.sleep(0.05)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+
+    assert (awaited.state, awaited.deferred_task.killed) == ("cancelled", 1)  # type: ignore[union-attr]
+    assert (background.state, background.deferred_task.killed) == ("running", 0)  # type: ignore[union-attr]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["collect", "cancel", "reset"])
+async def test_finished_job_keeps_its_result_and_the_task_its_chat_reuses(how) -> None:
+    agent = _FakeAgent()
+    # The user went on talking to the finished subordinate, so its task runs again.
+    job = _register_job(agent, "finished", "success", _FakeDeferredTask(alive=True))
+
+    if how == "collect":
+        await parallel_tools.await_parallel_jobs(agent, ["finished"])  # type: ignore[arg-type]
+    elif how == "cancel":
+        [snapshot] = await parallel_tools.cancel_parallel_jobs(agent, ["finished"])  # type: ignore[arg-type]
+        assert (snapshot["state"], snapshot["result"], "error" in snapshot) == ("success", "done", False)
+    else:
+        parallel_tools.stop_parallel_jobs(agent.context)
+
+    assert job.deferred_task.killed == 0  # type: ignore[union-attr]
+    assert not agent.context.get_data(parallel_tools.PARALLEL_JOBS_KEY)
+
+
+@pytest.mark.asyncio
+async def test_cancel_with_an_unknown_id_cancels_nothing() -> None:
+    agent = _FakeAgent()
+    job = _register_job(agent, "running", "running", _FakeDeferredTask(alive=True))
+
+    with pytest.raises(ValueError, match="Unknown parallel job id"):
+        await parallel_tools.cancel_parallel_jobs(agent, ["running", "typo"])  # type: ignore[arg-type]
+
+    assert (job.state, job.deferred_task.killed) == ("running", 0)  # type: ignore[union-attr]
+
+
+@pytest.mark.asyncio
+async def test_job_error_without_text_names_the_exception(monkeypatch) -> None:
+    async def fail(*args):
+        raise asyncio.TimeoutError()
+
+    job = _register_job(_FakeAgent(), "failing", "running", None)
+    job.kind = "tool"
+    monkeypatch.setattr(parallel_tools, "_get_job", lambda *args: job)
+    monkeypatch.setattr(parallel_tools, "_run_direct_tool_job", fail)
+    await parallel_tools._run_parallel_job("ctx", "failing")
+
+    assert (job.state, job.error) == ("error", "TimeoutError")
 
 
 @pytest.mark.asyncio
@@ -1284,6 +1385,7 @@ async def test_parallel_child_contexts_are_chats_not_tasks(monkeypatch) -> None:
     from agent import AgentContext
     from initialize import initialize_agent
     from helpers import state_snapshot
+    from tools import call_subordinate
 
     class NoTaskScheduler:
         def get_task_by_uuid(self, _task_id):
@@ -1300,9 +1402,9 @@ async def test_parallel_child_contexts_are_chats_not_tasks(monkeypatch) -> None:
     parent = AgentContext(config=initialize_agent(), id=parent_id, name="Parent", set_current=False)
     child = AgentContext(config=initialize_agent(), id=child_id, name="Child", set_current=False)
     try:
-        child.set_output_data(parallel_tools.CHILD_PARENT_CONTEXT_ID_KEY, parent.id)
-        child.set_output_data(parallel_tools.CHILD_PARENT_CONTEXT_KIND_KEY, "parallel")
-        child.set_output_data(parallel_tools.CHILD_PARENT_CONTEXT_LABEL_KEY, "Child task")
+        child.set_output_data(call_subordinate.CHILD_PARENT_CONTEXT_ID_KEY, parent.id)
+        child.set_output_data(call_subordinate.CHILD_PARENT_CONTEXT_KIND_KEY, "parallel")
+        child.set_output_data(call_subordinate.CHILD_PARENT_CONTEXT_LABEL_KEY, "Child task")
         child.set_output_data(parallel_tools.CHILD_PARALLEL_JOB_ID_KEY, "job-123")
 
         payload = await state_snapshot.build_snapshot(

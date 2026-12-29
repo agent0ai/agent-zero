@@ -74,8 +74,12 @@ class SandboxWorker:
         return lease_uid(config.uid_registry, config.instances_dir / self.name)
 
     def prepare_directory(self, path, seed=None):
-        from plugins._sandboxing.helpers.storage import prepare_workspace
-        return prepare_workspace(path, seed, gid=self.uid)
+        from plugins._sandboxing.helpers.storage import adopt_binding, prepare_workspace
+        uid = self.uid
+        created = prepare_workspace(path, seed, gid=uid)
+        if not created:
+            adopt_binding(path, uid, 0o770, uid=uid, child_gid=uid, leased_only=True)
+        return created
 
     def _paths(self, manager=None):
         if manager is None:

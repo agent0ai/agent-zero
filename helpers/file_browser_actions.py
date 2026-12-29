@@ -12,6 +12,7 @@ import uuid
 from helpers import file_connections, files
 from helpers.file_archives import create_selected_zip
 from helpers.file_browser import FileBrowser, rename_no_replace
+from helpers.file_transfers import keep_folder_access
 
 
 def local_entry(path):
@@ -85,7 +86,8 @@ def compress(paths, directory, name):
     try:
         with tempfile.TemporaryDirectory(prefix=".a0-zip-", dir=directory) as staging:
             staged = Path(staging) / "archive"
-            shutil.move(temporary, staged)
+            shutil.copy(temporary, staged)  # a moved file would not get the folder's access rule
+            keep_folder_access(staged)
             rename_no_replace(staged, target)
     finally:
         temporary.unlink(missing_ok=True)

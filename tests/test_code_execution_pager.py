@@ -58,7 +58,7 @@ def test_exited_tty_process_is_a_recoverable_closed_session():
 
 def test_tty_close_kills_term_resistant_process():
     async def run():
-        session = TTYSession("bash -lc 'trap \"\" TERM; sleep 30'")
+        session = TTYSession("bash -lc 'trap \"\" TERM HUP; sleep 30'")
         await session.start()
         await asyncio.wait_for(session.close(), timeout=6)
         assert session._proc is None

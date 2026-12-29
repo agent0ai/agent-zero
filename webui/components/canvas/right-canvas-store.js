@@ -44,6 +44,10 @@ function isReloadNavigation() {
   return performance.navigation?.type === performance.navigation?.TYPE_RELOAD;
 }
 
+let finishRegistration;
+let registration = new Promise((resolve) => { finishRegistration = resolve; })
+  .then(() => { registration = null; });
+
 const model = {
   surfaces: [],
   activeSurfaceId: "",
@@ -100,6 +104,7 @@ const model = {
       await callJsExtensions("surfaces_register", this);
       await callJsExtensions("right_canvas_register_surfaces", this);
       this._registering = false;
+      finishRegistration();
       this.ensureActiveSurface();
       this.scheduleRestoreOpenSurface();
     }
@@ -151,6 +156,8 @@ const model = {
   },
 
   async open(surfaceId = "", payload = {}, mode = null) {
+    // Until plugins register, a surface is a placeholder without its open hook.
+    if (registration) await registration;
     const targetId = normalizeSurfaceId(surfaceId || this.activeSurfaceId || this.panelSurfaces[0]?.id || "");
     const surface = this.getSurface(targetId);
     if (!surface) {

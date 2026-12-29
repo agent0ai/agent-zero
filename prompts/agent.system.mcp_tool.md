@@ -5,8 +5,4 @@ Allowed operation (exhaustive): {{description}}
 {{input_schema}}
 
 ##### Usage:
-{
-    "thoughts": ["..."],
-    "tool_name": "{{qualified_name}}",
-    "tool_args": !follow schema above
-}
+{"tool_name": "{{qualified_name}}", "tool_args": !follow schema above}

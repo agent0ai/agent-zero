@@ -41,19 +41,23 @@ class FakeDb:
 
 
 class FakeAgent:
-    def __init__(self, number=0):
+    def __init__(self, number=0, chat="chat-1"):
         self.number = number
         self.data = {}
         self.history = History(agent=self)
-        self.warnings = []
-        self.context = SimpleNamespace(id="chat-1", log=SimpleNamespace(log=self._log))
+        self.logs = []
+        self.context = SimpleNamespace(id=chat, log=SimpleNamespace(log=self._log))
         self.summaries = []
         self.release = None
         self.summarizing = threading.Event()
 
     def _log(self, **entry):
-        if entry["type"] == "warning":
-            self.warnings.append(entry)
+        self.logs.append(entry)
+        return SimpleNamespace(update=entry.update)
+
+    @property
+    def warnings(self):
+        return [entry for entry in self.logs if entry["type"] == "warning"]
 
     def get_data(self, key):
         return self.data.get(key)
@@ -145,6 +149,8 @@ def test_a_running_recording_makes_the_interval_check_skip_and_the_response_wait
         agent.say(False)
     running = agent.step()
     assert agent.summarizing.wait(5)
+    # the block is logged when recording starts, not when it ends between later steps
+    assert [entry["heading"] for entry in agent.logs] == ["Memorizing episode..."]
     for _ in range(8):
         agent.say(True)
         agent.say(False)
@@ -232,19 +238,33 @@ def test_a_clock_that_steps_back_cannot_put_the_start_after_the_end(db, monkeypa
     assert [(metadata["start"], metadata["end"]) for _, metadata in db.docs] == [("2026-12-02T08:30:00", "2026-12-02T08:30:00")]
 
 
-def test_subordinates_and_disabled_episodes_record_nothing(db, monkeypatch):
-    subordinate = FakeAgent(number=1)
-    subordinate.start_turn()
+def test_a_subordinate_records_its_own_chat(db):
+    # a subordinate is the top agent of its own chat: same recording, its own marker and chat id
+    subordinate = FakeAgent(number=1, chat="child-1")
+    subordinate.start_turn("hash the string")
     subordinate.say(True)
-    assert subordinate.step(final=True) is None
+    subordinate.step(final=True).result_sync(5)
 
+    assert [(metadata["chat"], metadata["seq"]) for _, metadata in db.docs] == [("child-1", [1, 2])]
+    assert subordinate.data[episodes.DATA_NAME_SEQ] == 2
+    # its requests reach the writer as the superior's, not the user's
+    assert "superior agent: hash the string" in subordinate.summaries[0]
+
+    agent = FakeAgent()
+    agent.start_turn("hash the string")
+    agent.say(True)
+    agent.step(final=True).result_sync(5)
+    assert "user: hash the string" in agent.summaries[0]
+
+
+def test_disabled_episodes_record_nothing(db, monkeypatch):
     monkeypatch.setattr(episodes.plugins, "get_plugin_config", lambda *_args: {"memory_episodes_enabled": False})
     agent = FakeAgent()
     agent.start_turn()
     agent.say(True)
     assert agent.step(final=True) is None
 
-    assert db.docs == [] and subordinate.data == {} and agent.data == {}
+    assert db.docs == [] and agent.data == {}
 
 
 def test_work_done_while_episodes_are_off_is_not_recorded_once_they_are_back_on(db, monkeypatch):
@@ -307,6 +327,12 @@ async def test_load_without_query_lists_matches_of_a_date_filter_newest_first(tm
 
 def days_ago(days, minute=0):
     return (datetime.now() - timedelta(days=days, minutes=minute)).isoformat(timespec="seconds")
+
+
+def chat(id, parent=""):
+    # a chat that began two days ago, as a subordinate of `parent` when given
+    return SimpleNamespace(id=id, created_at=datetime.now().astimezone() - timedelta(days=2),
+                           get_output_data=lambda _key: parent)
 
 
 def episode(key, age, level=0):
@@ -395,7 +421,7 @@ def test_one_recording_triggers_at_most_one_fold(timeline):
     agent.step(final=True).result_sync(5)
 
     assert [level for level, _ in timeline.areas()] == [0] * 6 + [1]
-    assert agent.warnings == []
+    assert [entry["heading"] for entry in agent.logs] == ["Episode memorized, 5 old episodes folded into one"]
 
 
 def test_a_crash_before_the_transaction_leaves_all_five_in_place(timeline):
@@ -468,13 +494,16 @@ async def test_recall_returns_the_same_facts_with_episodes_present(timeline, mon
     agent = SimpleNamespace(
         read_prompt=lambda _name, **_kwargs: "prompt",
         parse_prompt=lambda _name, **kwargs: next(iter(kwargs.values())),
-        history=SimpleNamespace(output_text=lambda: "what did we do about the release?", all_messages=lambda: [SimpleNamespace(sequence=7)]),
-        context=SimpleNamespace(id="chat-2"),
+        history=SimpleNamespace(output_text=lambda: "ai: a greeting", all_messages=lambda: [SimpleNamespace(sequence=7)]),
+        context=chat("chat-2"),
     )
+    asked = SimpleNamespace(content={"user_message": "what did we do about the release?"}, output_text=lambda: "user: {}")
+    chats = {}
+    monkeypatch.setattr(episodes, "AgentContext", SimpleNamespace(get=chats.get, all=lambda: list(chats.values())))
 
     async def recall():
         return await recall_module.RecallMemories(agent=agent).search_memories(
-            log_item=SimpleNamespace(update=lambda **_kwargs: None), loop_data=LoopData())
+            log_item=SimpleNamespace(update=lambda **_kwargs: None), loop_data=LoopData(user_message=asked))
 
     # facts sit at cosine 0.6 to the query, every episode at 1.0
     timeline.db.put([Document(page_content=f"fact {i}", metadata={"id": f"fact{i}", "area": area})
@@ -497,7 +526,29 @@ async def test_recall_returns_the_same_facts_with_episodes_present(timeline, mon
                      for text, seq in [("a kept", [7, 9]), ("a dropped", [3, 6])]])
     own = await recall()
     assert sorted(entry.splitlines()[1] for entry in own["episodes"].split("\n\n")) == ["a dropped", "a fold"]
-    assert len(embedded) == 3
+    # the search is for the request itself, without the history around it
+    assert embedded == ["what did we do about the release?"] * 3
+
+    asked.content = {"attachments": ["a.png"]}
+    assert await recall() == {} and len(embedded) == 3
+
+
+def test_recall_skips_what_superiors_and_subordinates_wrote_since_the_chat_began(monkeypatch):
+    # the same work told from the other side: the chat holds it as its assignment or as the result it got
+    chats = {id: chat(id, parent) for parent, ids in {"": ["top"], "top": ["mid", "sibling"], "mid": ["below"]}.items() for id in ids}
+    monkeypatch.setattr(episodes, "AgentContext", SimpleNamespace(get=chats.get, all=lambda: list(chats.values())))
+    agent = SimpleNamespace(context=chats["mid"], history=SimpleNamespace(all_messages=lambda: [SimpleNamespace(sequence=7)]))
+
+    def recalled(writer, age, level=0, seq=(1, 2)):
+        return episodes.recall_filter(agent)({**episode("a", age, level).metadata, "chat": writer, "seq": list(seq)})
+
+    assert episodes.lineage(chats["mid"]) == {"top", "below"}
+    assert episodes.lineage(chats["top"]) == {"mid", "sibling", "below"}
+    assert not recalled("top", 1) and not recalled("below", 1)
+    assert recalled("top", 3)  # written before this chat began: context it never saw
+    assert recalled("sibling", 1) and recalled("elsewhere", 1)
+    assert recalled("top", 1, level=1)  # folded
+    assert not recalled("mid", 1, seq=(7, 9)) and recalled("mid", 1, seq=(3, 6))  # its own, by what its history holds
 
 
 def test_the_episode_message_states_the_task_after_the_stretch():

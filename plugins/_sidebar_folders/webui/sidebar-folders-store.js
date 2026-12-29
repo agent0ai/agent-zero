@@ -1,6 +1,6 @@
 import { createStore } from "/js/AlpineStore.js";
 import { callJsonApi } from "/js/api.js";
-import { toastFrontendError } from "/components/notifications/notification-store.js";
+import { toastFrontendNotice } from "/components/notifications/notification-store.js";
 import { store as sidebar } from "/components/sidebar/sidebar-store.js";
 import { store as chats } from "/components/sidebar/chats/chats-store.js";
 import { store as tasks } from "/plugins/_scheduler/webui/sidebar/tasks-store.js";
@@ -79,7 +79,7 @@ export const store = createStore("sidebarFolders", {
       if (JSON.stringify(config) !== JSON.stringify(this.config)) this.config = config;
       if (config.search_mode === "none") this.clearSearch();
     } catch (error) {
-      this.report(error);
+      console.error("Could not refresh sidebar folder settings", error);
     }
   },
 
@@ -88,7 +88,7 @@ export const store = createStore("sidebarFolders", {
       const result = await callJsonApi(`/plugins/${PLUGIN}/layout`, {});
       if (JSON.stringify(result.order) !== JSON.stringify(this.order)) this.order = result.order;
     } catch (error) {
-      this.report(error);
+      console.error("Could not refresh sidebar folder order", error);
     }
   },
 
@@ -567,7 +567,7 @@ export const store = createStore("sidebarFolders", {
     ids.splice(index < 0 ? ids.length : index + Number(after), 0, id);
     const result = await callJsonApi(`/plugins/${PLUGIN}/layout`, { action: "save", kind, ids });
     this.order = result.order;
-    if (this.config.sort_by !== "manual") {
+    if (kind !== "project" && this.config.sort_by !== "manual") {
       const config = { ...this.config, sort_by: "manual" };
       const saved = await callJsonApi("plugins", { action: "save_config", plugin_name: PLUGIN, settings: config });
       if (!saved.ok) throw new Error(saved.error || "Could not save manual sorting");
@@ -584,6 +584,6 @@ export const store = createStore("sidebarFolders", {
   },
 
   report(error) {
-    void toastFrontendError(error?.message || "Could not update sidebar folders", "Sidebar Folders");
+    void toastFrontendNotice("error", error?.message || "Could not update sidebar folders", "Sidebar Folders");
   },
 });

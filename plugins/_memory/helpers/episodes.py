@@ -8,6 +8,7 @@ from agent import Agent, AgentContext, LoopData
 from helpers import errors, history, persist_chat, plugins
 from helpers.defer import DeferredTask, THREAD_BACKGROUND
 from helpers.localization import Localization
+from helpers.log import LogItem
 
 from .memory import Memory
 
@@ -38,10 +39,45 @@ def dated(doc: Document) -> str:
 
 def _settings(agent: Agent) -> dict | None:
     settings = plugins.get_plugin_config("_memory", agent)
-    # Subordinates are not recorded: their work reaches the superior as a tool result.
-    if agent.number or not settings or not settings.get("memory_episodes_enabled", True):
+    if not settings or not settings.get("memory_episodes_enabled", True):
         return None
     return settings
+
+
+def lineage(context: AgentContext) -> set[str]:
+    """IDs of the chats that delegated down to this one and of those it delegated to."""
+    def parent(ctx: AgentContext) -> str:
+        return str(ctx.get_output_data("parent_context_id") or "")
+
+    line, above = set(), parent(context)
+    while above and above not in line:
+        line.add(above)
+        above = parent(superior) if (superior := AgentContext.get(above)) else ""
+    children: dict[str, list[str]] = {}
+    for other in AgentContext.all():
+        children.setdefault(parent(other), []).append(other.id)
+    below = [context.id]
+    while below:
+        new = [child for child in children.get(below.pop(), []) if child not in line]
+        line.update(new)
+        below += new
+    return line
+
+
+def recall_filter(agent: Agent):
+    """What auto-recall may bring back: episodes the agent's history does not already hold."""
+    context = agent.context
+    held = next((int(message.sequence or 0) for message in agent.history.all_messages()), 0)
+    # The chat's own unfolded episodes are skipped while its history still holds their messages.
+    own = Memory._get_comparator(
+        f"area == '{AREA}' and start <= end and (level > 0 or chat != '{context.id}' or seq[1] < {held})"
+    )
+    # So are those its superiors and subordinates wrote since it began: the same work told from the other
+    # side, which it holds as the assignment it got or the result it received.
+    line, began = lineage(context), _stamp(context.created_at.astimezone(Localization.get().get_tzinfo()))
+    return lambda metadata: own(metadata) and not (
+        metadata["level"] == 0 and metadata["chat"] in line and metadata["end"] >= began
+    )
 
 
 def start_turn(agent: Agent, loop_data: LoopData):
@@ -73,29 +109,32 @@ def memorize(agent: Agent, final: bool):
             return
     lock = agent.get_data(DATA_NAME_LOCK) or asyncio.Lock()
     agent.set_data(DATA_NAME_LOCK, lock)
+    # Logged now, so the block sits where recording began and never takes over the progress after the response.
+    log_item = agent.context.log.log(type="util", heading="Memorizing episode...")
     task = DeferredTask(thread_name=THREAD_BACKGROUND)
-    task.start_task(_memorize, agent, lock)
+    task.start_task(_memorize, agent, lock, log_item)
     agent.set_data(DATA_NAME_TASK, task)
 
 
-async def _memorize(agent: Agent, lock: asyncio.Lock):
+async def _memorize(agent: Agent, lock: asyncio.Lock, log_item: LogItem):
     try:
         async with lock:  # a chat's recordings run one after another, without parking a thread to wait
-            if await record(agent):
-                await fold(agent)
+            if await record(agent, log_item) and (summary := await fold(agent)):
+                log_item.update(heading=f"Episode memorized, {FOLD_SIZE} old episodes folded into one", folded=summary)
     except Exception as e:
-        agent.context.log.log(
-            type="warning", heading="Memorize episode extension error", content=errors.format_error(e)
-        )
+        log_item.update(type="warning", heading="Memorize episode extension error", content=errors.format_error(e))
 
 
-async def record(agent: Agent):
+async def record(agent: Agent, log_item: LogItem):
     marker = agent.get_data(DATA_NAME_SEQ)
     messages = [] if marker is None else agent.history.messages_since(marker)
     if not messages:
+        log_item.update(heading="No new messages for an episode")
         return False
     end = now()
-    text = history.output_text([out for message in messages for out in message.output()], "assistant", "user")
+    # A subordinate is asked by its superior: named so, an entry never puts those requests in the user's mouth.
+    asker = "superior agent" if agent.number else "user"
+    text = history.output_text([out for message in messages for out in message.output()], "assistant", asker)
     text = await agent.call_utility_model(
         system=agent.read_prompt("memory.episode.sys.md"),
         message=agent.read_prompt("memory.episode.msg.md", content=text[-MAX_MSGS_CHARS:]),
@@ -103,6 +142,7 @@ async def record(agent: Agent):
     )
     text = str(text or "").strip()
     if not text:
+        log_item.update(heading="No episode written, the stretch joins the next one")
         return False
 
     # Asking about the past is not an event: the earlier work has its own entry, and a record
@@ -122,16 +162,16 @@ async def record(agent: Agent):
     agent.set_data(DATA_NAME_SEQ, messages[-1].sequence)
     agent.set_data(DATA_NAME_START, end)
     if stored:
-        agent.context.log.log(type="util", heading="Episode memorized", content=text)
+        log_item.update(heading="Episode memorized", content=text)
     else:
-        agent.context.log.log(type="util", heading="No episode: the turn only looked back at earlier work")
+        log_item.update(heading="No episode: the turn only looked back at earlier work")
     if AgentContext.get(agent.context.id) is agent.context:
         persist_chat.save_tmp_chat(agent.context)
     return stored
 
 
-async def fold(agent: Agent):
-    """Replace five old records of the lowest level that has them with one summary."""
+async def fold(agent: Agent) -> str | None:
+    """Replace five old records of the lowest level that has them with one summary, and return it."""
     db = await Memory.get(agent)
     if db.memory_subdir in _folding:
         return
@@ -173,6 +213,6 @@ async def fold(agent: Agent):
         if [doc.page_content for doc in db.db.get_by_ids(ids)] != [doc.page_content for doc in group]:
             return
         await db.insert_documents([fold_doc], delete_ids=ids)
-        agent.context.log.log(type="util", heading=f"{FOLD_SIZE} old episodes folded into one", content=summary)
+        return summary
     finally:
         _folding.discard(db.memory_subdir)

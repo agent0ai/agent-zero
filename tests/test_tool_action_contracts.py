@@ -554,7 +554,14 @@ def test_loaded_skills_extension_keeps_reattachments_under_budget(
 def test_relevant_skill_recall_uses_raw_user_message(monkeypatch):
     queries: list[str] = []
     module = _load_relevant_skills_extension(monkeypatch, queries)
-    agent = types.SimpleNamespace()
+    skill = types.SimpleNamespace(name="browser-automation", description="Already in catalog")
+
+    def search(query, **kwargs):
+        queries.append(query)
+        return [skill]
+
+    monkeypatch.setattr(module.skills_helper, "search_skills", search)
+    agent = types.SimpleNamespace(read_prompt=lambda name, **kwargs: kwargs["skills"])
     loop_data = types.SimpleNamespace(
         iteration=0,
         user_message=types.SimpleNamespace(
@@ -571,6 +578,7 @@ def test_relevant_skill_recall_uses_raw_user_message(monkeypatch):
     asyncio.run(module.RecallRelevantSkills(agent).execute(loop_data=loop_data))
 
     assert queries == ["Open a browser and take a screenshot."]
+    assert loop_data.extras_temporary["relevant_skills"] == "browser-automation"
 
 
 def test_relevant_skill_recall_skips_blocked_skills_tool(monkeypatch):
@@ -622,7 +630,7 @@ def test_skills_tool_read_file_action_reads_inside_skill_dir(
     assert "Use labels before typing." in response.message
 
 
-def test_memory_forget_action_deletes_matching_memories(monkeypatch):
+def test_memory_delete_takes_a_list_or_string_of_ids_and_forget_is_gone(monkeypatch):
     _install_tool_stub(monkeypatch)
     monkeypatch.syspath_prepend(str(Path.cwd()))
 
@@ -630,9 +638,9 @@ def test_memory_forget_action_deletes_matching_memories(monkeypatch):
         def __init__(self) -> None:
             self.calls = []
 
-        async def delete_documents_by_query(self, **kwargs):
+        async def delete_documents_by_ids(self, **kwargs):
             self.calls.append(kwargs)
-            return ["memory-1"]
+            return kwargs["ids"]
 
     fake_db = FakeDb()
 
@@ -645,32 +653,21 @@ def test_memory_forget_action_deletes_matching_memories(monkeypatch):
 
     sys.modules.pop("plugins._memory.tools.memory", None)
     module = importlib.import_module("plugins._memory.tools.memory")
-    tool = module.MemoryTool(
-        _FakeAgent(),
-        "memory",
-        None,
-        {
-            "action": "forget",
-            "query": "codex memory forget token",
-            "threshold": 0.99,
-            "filter": "area=='codex_sweep'",
-        },
-        "",
-        None,
-    )
 
-    response = asyncio.run(tool.execute(**tool.args))
+    def run(**args):
+        tool = module.MemoryTool(_FakeAgent(), "memory", None, args, "", None)
+        return asyncio.run(tool.execute(**tool.args)).message
 
-    assert response.message == "deleted 1"
+    assert run(action="delete", ids=["a1", " b2 ", ""]) == "deleted 2"
+    assert run(action="delete", ids="c3, d4,") == "deleted 2"
     assert fake_db.calls == [
-        {
-            "query": "codex memory forget token",
-            "threshold": 0.99,
-            "filter": "area=='codex_sweep'",
-            "include_exact": True,
-            "cascade": True,
-        }
+        {"ids": ["a1", "b2"], "cascade": True},
+        {"ids": ["c3", "d4"], "cascade": True},
     ]
+
+    # the removed action reaches no store method
+    run(action="forget", query="everything", threshold=0)
+    assert len(fake_db.calls) == 2
 
 
 def test_memory_load_action_coerces_numeric_string_args(monkeypatch):
@@ -890,7 +887,7 @@ def test_tool_prompts_prevent_top_level_multi_tool():
 
     assert "Do not invent top-level `multi` or generic batch tools" in tools_prompt
     assert "`parallel`" not in tools_prompt
-    assert "run independent tool calls concurrently" in parallel_prompt
+    assert "independent tool calls concurrently" in parallel_prompt
     assert "never an action name such as `read`, `write`, `terminal`, or `multi`" in communication_prompt
     assert "independent operations concurrently" not in communication_prompt
     assert '"tool_name":"browser","tool_args":{"action":"multi"' in browser_reference

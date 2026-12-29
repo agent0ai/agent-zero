@@ -95,18 +95,28 @@ def test_delegation_prompt_identifies_caller_without_hiding_same_profile(monkeyp
     assert "{{current_profile}}" not in without_agent
 
 
-@pytest.mark.parametrize("path", [
-    "plugins/_code_execution/prompts/agent.system.tool.code_exe.md",
-    "plugins/_code_execution/prompts/agent.system.tool.input.md",
-    "agents/agent0/prompts/agent.system.tool.response.md",
-])
-def test_tool_examples_are_complete_valid_json(path):
-    examples = re.findall(r"~~~json\n(.*?)\n~~~", (ROOT / path).read_text(), re.S)
-    assert examples
-    for example in examples:
+TOOL_PROMPTS = sorted(
+    str(path.relative_to(ROOT))
+    for pattern in ("prompts/agent.system.tool*.md", "plugins/*/prompts/agent.system.tool*.md", "agents/*/prompts/agent.system.tool*.md")
+    for path in ROOT.glob(pattern)
+)
+JSON_EXAMPLE = re.compile(r"^(~~~|```)json\n(.*?)\n\1$", re.S | re.M)
+
+
+@pytest.mark.parametrize("path", TOOL_PROMPTS)
+def test_tool_examples_show_only_tool_name_and_args(path):
+    for _, example in JSON_EXAMPLE.findall((ROOT / path).read_text()):
         request = json.loads(example)
-        assert {"thoughts", "headline", "tool_name", "tool_args"} <= request.keys()
+        assert request.keys() == {"tool_name", "tool_args"}
         assert isinstance(request["tool_args"], dict)
+
+
+@pytest.mark.parametrize("path", ["prompts/agent.system.main.communication.md", "prompts/fw.initial_message.md"])
+def test_envelope_examples_show_public_thoughts(path):
+    (_, example), = JSON_EXAMPLE.findall((ROOT / path).read_text())
+    request = json.loads(example)
+    assert request.keys() == {"thoughts", "headline", "tool_name", "tool_args"}
+    assert request["thoughts"] and request["headline"]
 
 
 def test_default_skill_descriptions_fit_preview_and_remain_searchable(monkeypatch):

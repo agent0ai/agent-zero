@@ -5,7 +5,7 @@ from typing import Any
 
 
 MEMORY_TOOL_ID = "plugin:_memory:memory"
-MEMORY_ACTIONS = ("load", "save", "delete", "forget")
+MEMORY_ACTIONS = ("load", "save", "delete")
 
 
 @dataclass(frozen=True)
@@ -51,7 +51,7 @@ def bundled_path(tool_id: str) -> str:
 
 
 def action_policy_id(tool_id: str, action: str) -> str:
-    # The four former memory tools already have durable permission IDs.
+    # The former per-action memory tools already have durable permission IDs.
     separator = "_" if tool_id == MEMORY_TOOL_ID else ":"
     return f"{tool_id}{separator}{action}"
 

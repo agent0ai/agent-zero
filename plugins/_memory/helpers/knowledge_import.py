@@ -109,7 +109,11 @@ def load_knowledge(
     # Fetch all files in the directory with specified extensions
     try:
         kn_files = glob.glob(os.path.join(knowledge_dir, filename_pattern), recursive=recursive)
-        kn_files = [f for f in kn_files if os.path.isfile(f) and not os.path.basename(f).startswith('.')]
+        kn_files = [
+            f for f in kn_files
+            if os.path.isfile(f) and not os.path.basename(f).startswith('.')
+            and os.path.basename(f) != "AGENTS.md"  # DOX contracts describe the folder; they are not knowledge
+        ]
     except Exception as e:
         PrintStyle(font_color="red").print(f"Error scanning knowledge directory {knowledge_dir}: {e}")
         if log_item:

@@ -27,6 +27,7 @@
 - `skills_tool` load and callables from skills not yet loaded are excluded because a worker cannot change the parent chat's loaded skills.
 - `action="start"` starts calls and optionally waits according to `wait`.
 - `wait=false` gives newly started jobs `QUICK_RESULT_GRACE_SECONDS` to finish, then returns the same result payload as an await: finished jobs carry their results and are collected, the rest are listed as running without a wait-timeout flag.
+- A terminal job's shell closes with its command. That ends everything it left in the background in a sandbox, even under `nohup` or `setsid`, so the prompt asks for foreground commands with `wait: false`, which keep running until they finish or are cancelled.
 - `action="await"` waits for requested job IDs until completion or `timeout`; timeout returns running job handles without canceling them.
 - `action="collect"` returns completed job results without waiting.
 - `action="cancel"` requests cancellation for requested job IDs.

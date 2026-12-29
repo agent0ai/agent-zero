@@ -156,6 +156,7 @@ from plugins._browser.helpers.extension_manager import (
     uninstall_browser_extension,
 )
 import plugins._browser.helpers.extension_manager as browser_extension_manager_module
+from plugins._browser.sandbox.cdp import CDPError
 from plugins._browser.sandbox.runtime import BrowserPage, _BrowserRuntimeCore, _BrowserScreencast
 from plugins._browser.helpers.sandbox import BrowserConnection, upload_request
 from plugins._browser.helpers.url import normalize_url
@@ -701,6 +702,7 @@ def test_browser_extension_manager_skips_same_version_reinstall(monkeypatch, tmp
         encoding="utf-8",
     )
     (target / "keep.txt").write_text("current", encoding="utf-8")
+    target.chmod(0o700)  # left private by an install before the fix
 
     def download(_extension_id, archive_path):
         with zipfile.ZipFile(archive_path, "w") as archive:
@@ -734,6 +736,7 @@ def test_browser_extension_manager_skips_same_version_reinstall(monkeypatch, tmp
     assert result["version"] == "1.0.0"
     assert (target / "keep.txt").read_text(encoding="utf-8") == "current"
     assert not (target / "replacement.txt").exists()
+    assert target.stat().st_mode & 0o777 == 0o755
 
 
 def test_browser_extension_manager_stages_updates_and_restarts_runtime(monkeypatch, tmp_path):
@@ -787,6 +790,8 @@ def test_browser_extension_manager_stages_updates_and_restarts_runtime(monkeypat
     assert (target / "new.txt").read_text(encoding="utf-8") == "new"
     assert not (target / "old.txt").exists()
     assert list(target.parent.iterdir()) == [target]
+    # the browser sandbox user reads the extension through a read-only mount
+    assert target.stat().st_mode & 0o777 == 0o755
 
 
 def test_browser_extension_manager_uses_modern_chrome_prodversion(monkeypatch):
@@ -2492,6 +2497,17 @@ async def test_requests_queued_behind_a_failed_launch_share_its_error_and_later_
     with pytest.raises(RuntimeError):
         await core.ensure_started()
     assert launches == [True, True]
+
+
+@pytest.mark.anyio
+async def test_an_unreadable_extension_folder_is_named_before_chromium_starts(monkeypatch, tmp_path):
+    folder = tmp_path / 'extension'
+    folder.mkdir()  # no readable manifest, as the guest sees a folder its user cannot read
+    core = _BrowserRuntimeCore('extension', profile=str(tmp_path / 'profile'), downloads=str(tmp_path / 'downloads'),
+                               launch_config={'args': [], 'proxy': None, 'extensions': {'active_paths': [str(folder)]}})
+    monkeypatch.setattr(core.interactive_view, 'ensure_display', lambda: pytest.fail('display started'))
+    with pytest.raises(CDPError, match=re.escape(f'Chromium cannot read the extension folder {folder} (')):
+        await core._start()
 
 
 @pytest.mark.parametrize('content', ['', '{"download": {"default_dir', 'null'])
@@ -4353,16 +4369,15 @@ async def test_browser_interactive_viewer_reuses_the_automated_page(width, heigh
 async def test_browser_interactive_window_fits_native_toolbar_without_fullscreen():
     commands = []
 
-    class FakePage:
-        async def send(self, method, params=None):
-            commands.append((method, params))
-            if method == "Browser.getWindowForTarget":
-                return {"windowId": 7, "bounds": {"windowState": "normal"}}
-            return {}
+    async def command(method, params=None):
+        commands.append((method, params))
+        if method == "Browser.getWindowForTarget":
+            return {"windowId": 7, "bounds": {"windowState": "normal"}}
+        return {}
 
-    fake_page = FakePage()
+    fake_page = SimpleNamespace(target_id="tab")
     core = _BrowserRuntimeCore("ctx")
-    core.context = SimpleNamespace(closed=False)
+    core.context = SimpleNamespace(closed=False, command=command)
     core.interactive_view = SimpleNamespace(display=0, width=1200, height=700)
 
     await core._fit_browser_window(fake_page)
@@ -4371,7 +4386,7 @@ async def test_browser_interactive_window_fits_native_toolbar_without_fullscreen
     await core._fit_browser_window(fake_page)
 
     assert commands == [
-        ("Browser.getWindowForTarget", None),
+        ("Browser.getWindowForTarget", {"targetId": "tab"}),
         (
             "Browser.setWindowBounds",
             {
@@ -4385,7 +4400,7 @@ async def test_browser_interactive_window_fits_native_toolbar_without_fullscreen
                 },
             },
         ),
-        ("Browser.getWindowForTarget", None),
+        ("Browser.getWindowForTarget", {"targetId": "tab"}),
         (
             "Browser.setWindowBounds",
             {
@@ -4433,20 +4448,22 @@ async def test_agent_list_groups_native_windows_and_allows_cross_chat_handoff():
     class Page:
         def __init__(self, title):
             self.url = f"https://example.org/{title}"
-            self.title = title
+            self.title = self.target_id = title
+
+        async def is_loaded(self):
+            return True
 
         async def evaluate(self, *_args, **_kwargs):
             return {"title": self.title, "visible": True, "focused": self.title == "two"}
 
+    async def command(method, params):
+        assert method == "Browser.getWindowForTarget"
+        return {"windowId": {"one": 11, "two": 12}[params["targetId"]]}
+
     core = _BrowserRuntimeCore("shared")
-    core.context = SimpleNamespace(closed=False)
+    core.context = SimpleNamespace(closed=False, command=command)
     core.pages = {i: BrowserPage(i, Page(title)) for i, title in enumerate(("one", "two"), start=1)}
     core.interactive_view = SimpleNamespace(display_name=":1")
-    for tab in core.pages.values():
-        async def send(method, window_id=tab.id + 10):
-            assert method == "Browser.getWindowForTarget"
-            return {"windowId": window_id}
-        tab.page.send = send
     for ctx in ("chat-a", "chat-b"):
         token = core.request_context_id.set(ctx)
         try:

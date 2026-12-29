@@ -342,7 +342,7 @@ store.setPolicyItem('tool', 'plugin:_behavior_adjustment:behavior_adjustment', '
 assert.deepEqual(store.skillWarnings({allowed_tools: ['behaviour_adjustment']}), []);
 assert.deepEqual(store.skillWarnings({allowed_tools: ['memory', 'memory_load']}), ['memory', 'memory_load']);
 store.setPolicyItem('tool', 'plugin:_memory:memory_load', 'allow');
-for (const action of ['load', 'save', 'delete', 'forget']) {
+for (const action of ['load', 'save', 'delete']) {
   assert.equal(store.isToolAllowed(row('plugin:_memory:memory_' + action)), action === 'load');
 }
 assert.deepEqual(store.skillWarnings({allowed_tools: ['memory', 'memory_load', 'memory_delete']}), ['memory_delete']);

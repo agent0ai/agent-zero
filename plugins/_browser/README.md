@@ -19,7 +19,9 @@ See the [plugin sandbox guide](../../docs/developer/plugin-sandboxes.md) for
 lifecycle, sharing, upgrade behavior and runtime requirements.
 
 Browser logins and settings live in `usr/plugins/_browser/profile`, alongside the
-persistent user data.
+persistent user data. A backup restored into another instance returns the profile
+without the Browser sandbox's ownership; delete the folder there to start a new
+profile.
 
 Launch reports six numbered stages: preparing the sandbox, installing dependencies,
 installing Chromium, starting the display, launching Chromium, and preparing tabs /

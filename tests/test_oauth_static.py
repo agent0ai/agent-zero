@@ -154,6 +154,7 @@ def test_browser_callback_completion_is_observed_from_modal():
     assert "stopCallbackPolling(providerId)" in store_js
     assert "this.providerConnected(providerId)" in store_js
     assert "await this.handleProviderConnected(providerId, { statusLoaded: true })" in store_js
+    assert "await this.loadStatus({ silent: true });" in store_js
 
 
 def test_device_polling_honors_provider_interval_updates():

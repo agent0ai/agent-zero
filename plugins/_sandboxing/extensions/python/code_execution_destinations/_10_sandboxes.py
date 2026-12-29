@@ -24,7 +24,7 @@ class IncludeSandboxDestinations(Extension):
                     f"The active project's own sandbox; the project folder is writable at {project[1].destination} "
                     "and commands start there. Created or woken automatically."
                     if project
-                    else "Default sandbox for dependencies and code; created or woken automatically."
+                    else "For dependencies and code; created or woken automatically."
                 ),
                 status="default",
             ),

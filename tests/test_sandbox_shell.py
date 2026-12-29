@@ -35,3 +35,27 @@ def test_shell_waits_for_initial_prompt_before_first_command(tmp_path, monkeypat
             await session.close()
 
     asyncio.run(run())
+
+
+def test_shell_startup_failure_names_why_the_guest_stopped(tmp_path, monkeypatch):
+    def stopped(name, argv):
+        raise RuntimeError("sandbox 'test' is not running: Cannot resolve sandbox binding for /workspace")
+
+    manager = SimpleNamespace(
+        config=SimpleNamespace(instances_dir=tmp_path),
+        interactive_command=lambda name, cwd: ["/bin/false"],
+        process_command=stopped,
+    )
+    monkeypatch.setattr(shell, "get_manager", lambda **kwargs: manager)
+    monkeypatch.setattr(shell, "ensure_running", lambda name, **kwargs: None)
+
+    async def run():
+        session = shell.SandboxInteractiveSession("test")
+        try:
+            await session.connect()
+        except RuntimeError as exc:
+            return str(exc)
+        finally:
+            await session.close()
+
+    assert "Cannot resolve sandbox binding for /workspace" in asyncio.run(run())

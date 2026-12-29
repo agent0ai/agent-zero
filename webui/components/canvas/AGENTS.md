@@ -13,6 +13,7 @@
 ## Local Contracts
 
 - Keep registered surfaces compatible with WebUI extension hooks.
+- `open` waits for the first surface registration. Before it, `getSurface` returns core placeholders without an `open` hook, which would show a panel that never starts.
 - Preserve responsive layout and avoid overlapping the chat/sidebar shells.
 - External surface actions open the shared modal while the canvas is closed. With the canvas open, the Navigation Files entry routes through `select` and switches the canvas to Files instead, as `chat/AGENTS.md` describes. Only right-rail icons explicitly open the sidebar; Desktop on the rail opens detached unless the sidebar is already open. Tabs and navigation within a surface preserve the workspace mode, regardless of per-surface mode history.
 - Detach moves the existing shell into one `canvas/canvas-modal.html` entry; attach and close return it before modal removal. Suppress Alpine teardown during moves and use native `moveBefore` to retain iframe contexts. Tab switches reuse mounted panels; explicit navigation payloads still reach their owning surface.
@@ -23,7 +24,7 @@
 - Keep the canvas shell functional when the instance-level visibility preference hides only the right-canvas rail.
 - Width drags resize the canvas shell live while keeping surface panel widths fixed until release when the initial panel width is nonzero; an unmeasurable or zero-width panel keeps its natural `100%` width. Clear the temporary width and commit/persist once on release. A viewport input shield and window capture-phase tracking keep embedded surfaces from stealing either drag direction. Cancellation, lost capture, Escape, blur, viewport resize, close and unmount restore the starting width without committing.
 - Releasing a drag at 5px or less closes the canvas, and the next open restores the default width.
-- Rail icons open their respective surfaces directly; keep the rail free of a separate Show/Hide toggle and keep the grip free of a tooltip.
+- Rail icons open their respective surfaces directly; keep the rail free of a separate Show/Hide toggle. Rail entries carry `aria-label` without `title`, so the global tooltip store shows no tooltips on the rail.
 - The rail grip moves vertically with pointer capture or arrow/Home/End keys; its local position persists with canvas state and is clamped to the available height. Track the active pointer at window capture phase so movement and release outside the grip still work if pointer capture fails. End on release, cancellation, lost capture, blur, released-button movement or unmount; disconnect its size observer and drag listeners on unmount.
 - Register each surface as `canvas:<surface-id>` in shared Interface visibility. Filter rail icons and tabs by device; hidden panels requested elsewhere open as windows. Customize opens Settings at Interface.
 - Keep hover highlights behind `@media (hover: hover)` so touch taps never stick; active-state styling stays unguarded.

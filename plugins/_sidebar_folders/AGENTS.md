@@ -17,12 +17,13 @@
 
 - Folder view is enabled by default; config is instance-wide with a flat-view fallback. Register the optional view through the sidebar row-list extension contract, without replacing stores or moving row DOM.
 - Default sorting is creation time, newest first, in both views; message activity must not reorder chats unless recent-activity sorting is explicitly selected.
-- Reordering folders, chats, or tasks by drag and drop automatically selects and saves manual sorting.
+- Reordering folders saves the project order and preserves the selected thread sort. Reordering chats or tasks by drag and drop selects and saves manual sorting.
 - Neighboring folder/thread/task drops select the insertion edge that swaps their order; longer moves use the hovered row's midpoint for before/after placement.
 - Drag hover reuses the rendered sections and rows; do not regroup chat families on each pointer event or republish an unchanged drop target.
 - A grouping pass shares one root list and parent/child index across pins and folders. Filter passes share a child index across families; direct family lookups build a fresh index, preserving current nesting without a persistent cache.
 - The folder list passes its existing sections to `sections()`. Retain them when group metadata, row identities and ordering are unchanged; reactive chat metadata continues updating in place without refreshing every row scope.
 - Focus refreshes preserve config and order identities when their values are unchanged; the project store preserves unchanged project lists. Refreshes must not rebuild the sidebar solely because a response contains new object instances.
+- Config and order loads run in the background (startup and window focus): a failure keeps the current state and logs to the console without a toast, so a restarting server stays quiet. Toasts are for failed user actions and carry no Copy button.
 - Both sides of a gap share one insertion target at the following row's top edge, with a bottom edge only after the last row. Drop indicators and released drops use that same target; dragged rows do not target themselves.
 - Folder containers receive drops across their padding and expanded contents. Thread-list gaps resolve to the nearest thread, including the last thread's bottom edge; folder headers remain project-move targets for chats. A header drop keeps the current sorting; only under manual sorting does it place the chat first in its new folder. Folder insertion markers surround the whole folder, including its workers, and clear when the drag leaves the list.
 - Pin state and row indicators belong to `_pin_to_top`. Each list groups pins above all project folders, including pinned **No project**, with a separator and no subtitle. Pins retain their project/color, appear only once, and return to their own folder when unpinned; project filters also apply to pins.

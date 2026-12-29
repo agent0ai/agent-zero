@@ -1,3 +1,4 @@
+from datetime import datetime
 import pickle
 import sqlite3
 import sys
@@ -103,11 +104,12 @@ async def test_recall_with_a_saved_config_returns_a_former_solution_as_a_memory(
         read_prompt=lambda _name, **_kwargs: "prompt",
         parse_prompt=lambda _name, **kwargs: kwargs,
         history=SimpleNamespace(output_text=lambda: "the port is busy again", all_messages=lambda: []),
-        context=SimpleNamespace(id="chat-1"),
+        context=SimpleNamespace(id="chat-1", created_at=datetime.now().astimezone(), get_output_data=lambda _key: None),
     )
 
     result = await recall_module.RecallMemories(agent=agent).search_memories(
-        log_item=SimpleNamespace(update=lambda **_kwargs: None), loop_data=LoopData())
+        log_item=SimpleNamespace(update=lambda **_kwargs: None),
+        loop_data=LoopData(user_message=SimpleNamespace(content="the port is busy again", output_text=lambda: "")))
 
     assert result == {"memories": {"memories": docs()[0].page_content}}
 

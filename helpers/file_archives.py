@@ -11,7 +11,7 @@ import tarfile
 import subprocess
 import threading
 from contextlib import contextmanager
-from helpers.file_transfers import copy_stream, FileLimitExceeded
+from helpers.file_transfers import copy_stream, FileLimitExceeded, keep_folder_access
 
 
 def normalize_paths(paths) -> list[str]:
@@ -230,6 +230,7 @@ def extract_archive(path):
             extract_tar(source, target, limit, count)
         else:
             extract_with_7zip(source, target, limit, count)
+        keep_folder_access(target)
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise

@@ -750,7 +750,7 @@ export const store = createStore("oauthConfig", {
     this.notifyModelSetupChanged(providerId);
   },
 
-  async loadStatus() {
+  async loadStatus({ silent = false } = {}) {
     if (this.loadingStatus) return;
     this.loadingStatus = true;
     try {
@@ -781,7 +781,7 @@ export const store = createStore("oauthConfig", {
       }
       this.applySoleConnectedProviderDefaults();
     } catch (error) {
-      void toastFrontendError(messageOf(error), "OAuth Connections");
+      if (!silent) void toastFrontendNotice("error", messageOf(error), "OAuth Connections");
     } finally {
       this.loadingStatus = false;
     }
@@ -891,7 +891,7 @@ export const store = createStore("oauthConfig", {
         if (this.connectingProvider === providerId) this.connectingProvider = "";
         this.connecting = Boolean(this.connectingProvider);
         this.stopPolling(providerId);
-        void toastFrontendError(messageOf(error), "OAuth Connections");
+        void toastFrontendNotice("error", messageOf(error), "OAuth Connections");
         return;
       }
       const expiresAt = Number(this.devices[providerId]?.expires_at || 0);
@@ -919,7 +919,7 @@ export const store = createStore("oauthConfig", {
     this.stopCallbackPolling(providerId);
     this.callbackPollStartedAt = { ...this.callbackPollStartedAt, [providerId]: Date.now() };
     const tick = async () => {
-      await this.loadStatus();
+      await this.loadStatus({ silent: true });
       if (this.providerConnected(providerId)) {
         await this.handleProviderConnected(providerId, { statusLoaded: true });
         this.clearProviderDevice(providerId);

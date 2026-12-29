@@ -5,6 +5,8 @@ import base64
 import struct
 import signal
 import sys
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import quote
 
 import pytest
@@ -14,6 +16,7 @@ from aiohttp.test_utils import TestServer
 from browser_fixtures import chromium
 from plugins._browser.sandbox import cdp
 from plugins._browser.sandbox.cdp import CDPError
+from plugins._browser.sandbox.runtime import BrowserPage, _BrowserRuntimeCore
 
 
 @pytest.mark.asyncio
@@ -73,6 +76,43 @@ async def test_chromium_pipe_tabs_input_frames_upload_screenshot_and_history(tmp
         other = await context.new_page(new_window=True)
         a, b = await asyncio.gather(page.send("Browser.getWindowForTarget"), other.send("Browser.getWindowForTarget"))
         assert a["windowId"] != b["windowId"]
+
+
+@pytest.mark.asyncio
+async def test_unloaded_and_crashed_tabs_are_listed_and_load_on_use(tmp_path, monkeypatch):
+    async def list_tabs(context):
+        core = _BrowserRuntimeCore("test")
+        core.context = context
+        core.interactive_view = SimpleNamespace(display_name=":1")
+        core.pages = {i: BrowserPage(i, page) for i, page in enumerate(context.pages, 1)}
+        monkeypatch.setattr(core, "ensure_started", AsyncMock())
+        return core, (await asyncio.wait_for(core.list(), 10))["browsers"]
+
+    async with chromium(tmp_path) as context:
+        for index in range(25):
+            page = await context.new_page()
+            await page.goto(f"data:text/html,<title>tab {index}</title>", wait_until="commit")
+        await asyncio.sleep(1)
+    # Chromium restores this many tabs without loading all of them.
+    async with chromium(tmp_path, restore_session=True) as context:
+        while len(context.pages) < 26:
+            await context.wait_for_page(lambda page: len(context.pages) == 26)
+        core, tabs = await list_tabs(context)
+        assert len(tabs) == 26 and all(tab["window_id"] for tab in tabs)
+        unloaded = [tab for tab in tabs if not await core.pages[tab["id"]].page.is_loaded()]
+        tab = next(tab for tab in reversed(unloaded) if tab["currentUrl"] != "about:blank")
+        assert tab["title"]
+        result = await asyncio.wait_for(core.cdp(tab["id"], "Runtime.evaluate", {"expression": "document.title"}), 10)
+        assert result["result"]["result"]["value"].startswith("tab ")
+
+        page = core.pages[tab["id"]].page
+        crash = asyncio.create_task(page.send("Page.crash"))
+        while await page.is_loaded():
+            await asyncio.sleep(0.05)
+        crash.cancel()
+        _, tabs = await list_tabs(context)
+        assert len(tabs) == 26
+        assert (await asyncio.wait_for(page.evaluate("document.title"), 10)).startswith("tab ")
 
 
 @pytest.mark.asyncio
@@ -297,9 +337,6 @@ async def test_authenticated_proxy_uses_only_configured_endpoint(tmp_path):
 
 @pytest.mark.asyncio
 async def test_proxy_auth_challenges_deny_mismatch_and_repeat():
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
     address = "http://proxy.test:1080"
     context = SimpleNamespace(proxy={"server": address, "username": "name", "password": "secret"},
                               _auth_attempts=deque(), command=AsyncMock())
