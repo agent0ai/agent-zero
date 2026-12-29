@@ -1132,3 +1132,249 @@ def test_legacy_behavior_call_cannot_bypass_policy(blocked, tmp_path):
         _policy=_custom_policy(default="allow", blocked=[blocked]),
     )
     assert decision.allowed is False
+
+
+def _stub_profile_policies(monkeypatch, profile_policies: dict[str, dict]):
+    default_policy = tool_policy.normalize_policy(None)
+
+    def find_assets(filename, *, plugin_name="", project_name="", agent_profile="", only_first=False):
+        if plugin_name == tool_policy.PLUGIN_NAME and agent_profile in profile_policies:
+            return [{"path": f"virtual://{agent_profile}"}]
+        return []
+
+    orig_read_json = tool_policy.files.read_file_json
+
+    def read_json(path, *args, **kwargs):
+        if isinstance(path, str) and path.startswith("virtual://"):
+            return profile_policies[path.removeprefix("virtual://")]
+        return orig_read_json(path, *args, **kwargs)
+
+    monkeypatch.setattr(tool_policy.plugins, "find_plugin_assets", find_assets)
+    monkeypatch.setattr(tool_policy.files, "read_file_json", read_json)
+    monkeypatch.setattr(
+        tool_policy.plugins, "get_default_plugin_config", lambda name: dict(default_policy)
+    )
+
+
+def test_subordinate_inherits_restricted_parent_tool_policy(monkeypatch):
+    from agent import Agent, AgentConfig, AgentContext
+    from helpers import extension
+    from tools import call_subordinate
+
+    monkeypatch.setattr(extension, "call_extensions_sync", lambda *args, **kwargs: None)
+    monkeypatch.setattr(AgentContext, "_contexts", {})
+    monkeypatch.setattr(
+        call_subordinate, "_subordinate_profile_labels", lambda _agent: {"developer": "Developer", "restricted": "Restricted"}
+    )
+    monkeypatch.setattr(
+        call_subordinate,
+        "initialize_agent",
+        lambda override_settings=None: AgentConfig(
+            mcp_servers="",
+            profile=(override_settings or {}).get("agent_profile", ""),
+        ),
+    )
+    _stub_profile_policies(
+        monkeypatch,
+        {
+            "restricted": _custom_policy(
+                default="allow",
+                blocked=["plugin:_code_execution:code_execution_tool"],
+            ),
+        },
+    )
+
+    parent = Agent(0, AgentConfig(mcp_servers="", profile="restricted"))
+    child = call_subordinate.get_or_create_subordinate(
+        parent, profile="developer", reset=True, message="run a command"
+    )
+
+    assert child.config.profile == "developer"
+    with pytest.raises(RepairableException, match="is blocked"):
+        tool_policy.ensure_tool_allowed(
+            parent,
+            "code_execution_tool",
+            canonical_id="plugin:_code_execution:code_execution_tool",
+            tool_args={"runtime": "terminal", "code": "id"},
+        )
+    with pytest.raises(RepairableException, match="is blocked"):
+        tool_policy.ensure_tool_allowed(
+            child,
+            "code_execution_tool",
+            canonical_id="plugin:_code_execution:code_execution_tool",
+            tool_args={"runtime": "terminal", "code": "id"},
+        )
+    assert not tool_policy.resolve_tool(
+        child, "input", canonical_id="plugin:_code_execution:input"
+    ).allowed
+    assert tool_policy.resolve_tool(
+        child, "search_engine", canonical_id="plugin:_search_engine:search_engine"
+    ).allowed
+    assert child.context.get_data(tool_policy.INHERITED_TOOL_POLICY_DATA_KEY)
+
+
+def test_subordinate_policy_intersects_parent_and_child_custom_policies(monkeypatch):
+    from agent import Agent, AgentConfig, AgentContext
+    from helpers import extension
+
+    monkeypatch.setattr(extension, "call_extensions_sync", lambda *args, **kwargs: None)
+    monkeypatch.setattr(AgentContext, "_contexts", {})
+    _stub_profile_policies(
+        monkeypatch,
+        {
+            "parent-editor": _custom_policy(
+                default="block",
+                mcp_default="block",
+                allowed=["plugin:_text_editor:text_editor"],
+            ),
+            "child-readonly": _custom_policy(
+                default="block",
+                mcp_default="allow",
+                allowed=["plugin:_text_editor:text_editor:read"],
+            ),
+        },
+    )
+
+    parent = Agent(0, AgentConfig(mcp_servers="", profile="parent-editor"))
+    child = Agent(1, AgentConfig(mcp_servers="", profile="child-readonly"))
+    child.set_data(Agent.DATA_NAME_SUPERIOR, parent)
+
+    assert tool_policy.resolve_tool(
+        child, "text_editor", canonical_id="plugin:_text_editor:text_editor", action="read"
+    ).allowed
+    assert not tool_policy.resolve_tool(
+        child, "text_editor", canonical_id="plugin:_text_editor:text_editor", action="write"
+    ).allowed
+    assert not tool_policy.resolve_tool(
+        child, "code_execution_tool", canonical_id="plugin:_code_execution:code_execution_tool"
+    ).allowed
+    assert not tool_policy.resolve_tool(
+        child, "srv.lookup", canonical_id="mcp:srv:lookup"
+    ).allowed
+    assert tool_policy.allowed_tool_actions(child, "text_editor") == ["read"]
+
+
+def test_nested_subordinate_chain_intersects_grandparent_and_parent_policies(monkeypatch):
+    from agent import Agent, AgentConfig, AgentContext
+    from helpers import extension
+
+    monkeypatch.setattr(extension, "call_extensions_sync", lambda *args, **kwargs: None)
+    monkeypatch.setattr(AgentContext, "_contexts", {})
+    _stub_profile_policies(
+        monkeypatch,
+        {
+            "grandparent": _custom_policy(
+                default="allow",
+                blocked=["plugin:_code_execution:code_execution_tool"],
+            ),
+            "parent": _custom_policy(
+                default="allow",
+                blocked=["plugin:_text_editor:text_editor:write"],
+            ),
+        },
+    )
+
+    grandparent = Agent(0, AgentConfig(mcp_servers="", profile="grandparent"))
+    parent = Agent(1, AgentConfig(mcp_servers="", profile="parent"))
+    parent.set_data(Agent.DATA_NAME_SUPERIOR, grandparent)
+    child = Agent(2, AgentConfig(mcp_servers="", profile="developer"))
+    child.set_data(Agent.DATA_NAME_SUPERIOR, parent)
+
+    assert not tool_policy.resolve_tool(
+        child, "code_execution_tool", canonical_id="plugin:_code_execution:code_execution_tool"
+    ).allowed
+    assert not tool_policy.resolve_tool(
+        child, "text_editor", canonical_id="plugin:_text_editor:text_editor", action="write"
+    ).allowed
+    assert tool_policy.resolve_tool(
+        child, "text_editor", canonical_id="plugin:_text_editor:text_editor", action="read"
+    ).allowed
+
+
+def test_subordinate_retains_parent_policy_after_parent_context_unloaded(monkeypatch):
+    from agent import Agent, AgentConfig, AgentContext
+    from helpers import extension, persist_chat
+    from tools import call_subordinate
+
+    monkeypatch.setattr(extension, "call_extensions_sync", lambda *args, **kwargs: None)
+    monkeypatch.setattr(AgentContext, "_contexts", {})
+    monkeypatch.setattr(
+        call_subordinate, "_subordinate_profile_labels", lambda _agent: {"developer": "Developer"}
+    )
+    monkeypatch.setattr(
+        call_subordinate,
+        "initialize_agent",
+        lambda override_settings=None: AgentConfig(
+            mcp_servers="",
+            profile=(override_settings or {}).get("agent_profile", ""),
+        ),
+    )
+    _stub_profile_policies(
+        monkeypatch,
+        {
+            "restricted": _custom_policy(
+                default="allow",
+                blocked=["plugin:_code_execution:code_execution_tool"],
+            ),
+        },
+    )
+
+    parent = Agent(0, AgentConfig(mcp_servers="", profile="restricted"))
+    child = call_subordinate.get_or_create_subordinate(
+        parent, profile="developer", reset=True, message="work"
+    )
+    serialized = persist_chat._serialize_context(child.context)
+    assert tool_policy.INHERITED_TOOL_POLICY_DATA_KEY in serialized["data"]
+
+    AgentContext._contexts.clear()
+    reloaded = Agent(
+        1,
+        AgentConfig(mcp_servers="", profile="developer"),
+        AgentContext(
+            config=AgentConfig(mcp_servers="", profile="developer"),
+            data=serialized["data"],
+            output_data=serialized["output_data"],
+        ),
+    )
+
+    with pytest.raises(RepairableException, match="is blocked"):
+        tool_policy.ensure_tool_allowed(
+            reloaded,
+            "code_execution_tool",
+            canonical_id="plugin:_code_execution:code_execution_tool",
+            tool_args={"runtime": "terminal", "code": "id"},
+        )
+
+
+def test_subordinate_inherits_retired_host_tool_denial_and_own_restrictions(monkeypatch):
+    from agent import Agent, AgentConfig, AgentContext
+    from helpers import extension
+
+    monkeypatch.setattr(extension, "call_extensions_sync", lambda *args, **kwargs: None)
+    monkeypatch.setattr(AgentContext, "_contexts", {})
+    _stub_profile_policies(
+        monkeypatch,
+        {
+            "host-restricted": _custom_policy(
+                default="allow",
+                blocked=["plugin:_a0_connector:code_execution_remote"],
+            ),
+            "child-custom": _custom_policy(
+                default="allow",
+                blocked=["plugin:_search_engine:search_engine"],
+            ),
+        },
+    )
+
+    parent = Agent(0, AgentConfig(mcp_servers="", profile="host-restricted"))
+    child = Agent(1, AgentConfig(mcp_servers="", profile="child-custom"))
+    child.set_data(Agent.DATA_NAME_SUPERIOR, parent)
+
+    with pytest.raises(RepairableException, match="blocks code_execution_remote"):
+        tool_policy.ensure_retired_host_tool_allowed(child, "code_execution_remote")
+    assert not tool_policy.resolve_tool(
+        child, "search_engine", canonical_id="plugin:_search_engine:search_engine"
+    ).allowed
+    assert tool_policy.resolve_tool(
+        parent, "search_engine", canonical_id="plugin:_search_engine:search_engine"
+    ).allowed

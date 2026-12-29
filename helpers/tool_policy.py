@@ -15,6 +15,7 @@ from helpers.tool_actions import (
 
 
 PLUGIN_NAME = "_tool_access"
+INHERITED_TOOL_POLICY_DATA_KEY = "inherited_tool_policy"
 PROMPT_PREFIX = "agent.system.tool."
 PROMPT_SUFFIX = ".md"
 NON_CONFIGURABLE_TOOLS = frozenset({"response", "vision_load"})
@@ -53,11 +54,97 @@ def normalize_policy(config: Any) -> dict[str, Any]:
     return raw
 
 
-def get_policy(agent: Any) -> dict[str, Any]:
+def _policy_layers(policy: Any) -> list[dict[str, Any]]:
+    if not isinstance(policy, dict):
+        return []
+    raw_layers = policy.get("_layers")
+    if isinstance(raw_layers, (list, tuple)) and raw_layers:
+        layers: list[dict[str, Any]] = []
+        for item in raw_layers:
+            layers.extend(_policy_layers(item))
+        return layers
+    normalized = normalize_policy(policy)
+    if normalized["mode"] != "custom":
+        return []
+    return [
+        {
+            "mode": "custom",
+            "default": normalized["default"],
+            "mcp_default": normalized["mcp_default"],
+            "allowed": list(normalized["allowed"]),
+            "blocked": list(normalized["blocked"]),
+        }
+    ]
+
+
+def serialize_inherited_policy(policy: dict[str, Any]) -> list[dict[str, Any]]:
+    return _policy_layers(policy)
+
+
+def intersect_policies(*policies: dict[str, Any]) -> dict[str, Any]:
+    unique_layers: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = set()
+    for policy in policies:
+        for layer in _policy_layers(policy):
+            key = (
+                layer["default"],
+                layer["mcp_default"],
+                tuple(layer["allowed"]),
+                tuple(layer["blocked"]),
+            )
+            if key not in seen_keys:
+                seen_keys.add(key)
+                unique_layers.append(layer)
+
+    if not unique_layers:
+        return normalize_policy(None)
+    if len(unique_layers) == 1:
+        layer = unique_layers[0]
+        return {
+            "mode": "custom",
+            "default": layer["default"],
+            "mcp_default": layer["mcp_default"],
+            "allowed": list(layer["allowed"]),
+            "blocked": list(layer["blocked"]),
+        }
+
+    blocked: list[str] = []
+    for layer in unique_layers:
+        for tool_id in layer["blocked"]:
+            if tool_id not in blocked:
+                blocked.append(tool_id)
+    blocked_set = set(blocked)
+    allowed: list[str] = []
+    for layer in unique_layers:
+        for tool_id in layer["allowed"]:
+            if tool_id not in blocked_set and tool_id not in allowed:
+                allowed.append(tool_id)
+    return {
+        "mode": "custom",
+        "default": (
+            "block"
+            if any(layer["default"] == "block" for layer in unique_layers)
+            else "allow"
+        ),
+        "mcp_default": (
+            "block"
+            if any(layer["mcp_default"] == "block" for layer in unique_layers)
+            else "allow"
+        ),
+        "allowed": allowed,
+        "blocked": blocked,
+        "_layers": unique_layers,
+    }
+
+
+def _get_own_policy(agent: Any) -> dict[str, Any]:
     from helpers import projects
 
-    project_name = projects.get_context_project_name(agent.context) or ""
-    profile = str(getattr(agent.config, "profile", "") or "")
+    context = getattr(agent, "context", None)
+    project_name = (
+        projects.get_context_project_name(context) or "" if context is not None else ""
+    )
+    profile = str(getattr(getattr(agent, "config", None), "profile", "") or "")
     for asset in plugins.find_plugin_assets(
         plugins.CONFIG_FILE_NAME,
         plugin_name=PLUGIN_NAME,
@@ -75,6 +162,84 @@ def get_policy(agent: Any) -> dict[str, Any]:
         if policy["mode"] == "custom":
             return policy
     return normalize_policy(plugins.get_default_plugin_config(PLUGIN_NAME))
+
+
+def _live_superior_agent(agent: Any) -> Any:
+    get_data = getattr(agent, "get_data", None)
+    if callable(get_data):
+        superior = get_data("_superior")
+        if superior is not None:
+            return superior
+    else:
+        data = getattr(agent, "data", None)
+        if isinstance(data, dict) and data.get("_superior") is not None:
+            return data.get("_superior")
+
+    context = getattr(agent, "context", None)
+    if context is None:
+        return None
+    get_output_data = getattr(context, "get_output_data", None)
+    if not callable(get_output_data):
+        return None
+    parent_ctx_id = get_output_data("parent_context_id")
+    if not parent_ctx_id or parent_ctx_id == getattr(context, "id", None):
+        return None
+    from agent import AgentContext
+
+    parent_ctx = AgentContext.get(str(parent_ctx_id))
+    if parent_ctx is None:
+        return None
+    parent_number = get_output_data("parent_agent_number")
+    candidate = getattr(parent_ctx, "agent0", None)
+    if isinstance(parent_number, int):
+        seen_ids: set[int] = set()
+        while candidate is not None and id(candidate) not in seen_ids:
+            seen_ids.add(id(candidate))
+            if getattr(candidate, "number", None) == parent_number:
+                return candidate
+            sub_get = getattr(candidate, "get_data", None)
+            candidate = sub_get("_subordinate") if callable(sub_get) else None
+    return getattr(parent_ctx, "agent0", None)
+
+
+def _persisted_inherited_policy(agent: Any) -> dict[str, Any] | None:
+    context = getattr(agent, "context", None)
+    if context is None:
+        return None
+    data = getattr(context, "data", None)
+    raw = (
+        data.get(INHERITED_TOOL_POLICY_DATA_KEY)
+        if isinstance(data, dict)
+        else None
+    )
+    if raw is None:
+        ctx_get_data = getattr(context, "get_data", None)
+        if callable(ctx_get_data):
+            raw = ctx_get_data(INHERITED_TOOL_POLICY_DATA_KEY)
+    if isinstance(raw, dict):
+        layers = _policy_layers(raw)
+    elif isinstance(raw, (list, tuple)):
+        layers = [layer for item in raw for layer in _policy_layers(item)]
+    else:
+        return None
+    return intersect_policies(*layers) if layers else None
+
+
+def _get_effective_policy(agent: Any, seen: set[int]) -> dict[str, Any]:
+    seen.add(id(agent))
+    own = _get_own_policy(agent)
+    superior = _live_superior_agent(agent)
+    if superior is not None and id(superior) not in seen:
+        parent = _get_effective_policy(superior, seen)
+    else:
+        parent = _persisted_inherited_policy(agent)
+    if parent is None:
+        return own
+    return intersect_policies(parent, own)
+
+
+def get_policy(agent: Any) -> dict[str, Any]:
+    return _get_effective_policy(agent, set())
 
 
 def get_tool_catalog(agent: Any) -> list[dict[str, Any]]:
@@ -330,6 +495,17 @@ def resolve_tool(
 
 
 def _resolve_policy_ids(policy: dict[str, Any], tool_id: str, policy_ids: set[str]) -> ToolPolicyDecision:
+    layers = policy.get("_layers")
+    if isinstance(layers, (list, tuple)) and layers:
+        for layer in layers:
+            decision = _resolve_single_policy_ids(layer, tool_id, policy_ids)
+            if not decision.allowed:
+                return decision
+        return ToolPolicyDecision(True, tool_id, "scoped-policy", "custom")
+    return _resolve_single_policy_ids(policy, tool_id, policy_ids)
+
+
+def _resolve_single_policy_ids(policy: dict[str, Any], tool_id: str, policy_ids: set[str]) -> ToolPolicyDecision:
 
     if policy_ids.intersection(policy["blocked"]):
         return ToolPolicyDecision(
@@ -380,9 +556,19 @@ def include_allowed(agent: Any, path: str) -> bool:
 def ensure_retired_host_tool_allowed(agent: Any, name: str, *, action=None, tool_args=None) -> None:
     """Preserve explicit denials from profiles created before destinations were unified."""
     policy = get_policy(agent)
+    layers = policy.get("_layers")
+    host_policy = (
+        {
+            **policy,
+            "default": "allow",
+            "_layers": [{**layer, "default": "allow"} for layer in layers],
+        }
+        if isinstance(layers, (list, tuple)) and layers
+        else {**policy, "default": "allow"}
+    )
     decision = resolve_tool(
         agent, name, canonical_id=f"plugin:_a0_connector:{name}",
-        action=action, tool_args=tool_args, _policy={**policy, "default": "allow"},
+        action=action, tool_args=tool_args, _policy=host_policy,
     )
     if not decision.allowed:
         raise RepairableException(f'The profile blocks {name} on the connected host.')
