@@ -1,3 +1,5 @@
+from typing import Any
+
 from helpers.extension import Extension
 from helpers.secrets import get_secrets_manager
 
@@ -15,21 +17,17 @@ class UnmaskToolSecrets(Extension):
 
         secrets_mgr = get_secrets_manager(self.agent.context)
 
-        # Unmask placeholders in args for actual tool execution.
-        # Tolerant mode: unknown placeholder keys are left untouched so
-        # documentation examples or quoted syntax never abort the tool call.
-        self._unmask_value(tool_args, secrets_mgr)
+        # Unmask placeholders in args for actual tool execution
+        def unmask(value: Any) -> Any:
+            if isinstance(value, str):
+                return secrets_mgr.replace_placeholders(value)
+            if isinstance(value, dict):
+                return {k: unmask(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [unmask(v) for v in value]
+            if isinstance(value, tuple):
+                return tuple(unmask(v) for v in value)
+            return value
 
-    def _unmask_value(self, value, secrets_mgr):
-        """Recursively substitute placeholders in nested tool args."""
-        if isinstance(value, str):
-            return secrets_mgr.replace_placeholders(value, strict=False)
-        if isinstance(value, dict):
-            for k, v in value.items():
-                value[k] = self._unmask_value(v, secrets_mgr)
-            return value
-        if isinstance(value, list):
-            for i, v in enumerate(value):
-                value[i] = self._unmask_value(v, secrets_mgr)
-            return value
-        return value
+        for k, v in tool_args.items():
+            tool_args[k] = unmask(v)
