@@ -348,7 +348,7 @@ class BrowserConnection:
                 try:
                     await asyncio.wait_for(self.process.wait(), 15)
                 except asyncio.TimeoutError:
-                    self.process.kill()
+                    self.process.terminate()  # Killed, the launcher would orphan a guest that still holds these pipes.
                     await self.process.wait()
             if self.reader_task:
                 await asyncio.gather(self.reader_task, return_exceptions=True)

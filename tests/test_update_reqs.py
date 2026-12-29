@@ -16,7 +16,7 @@ def test_refresh_keeps_platform_pins(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     requirements = tmp_path / "requirements.txt"
     original = 'pkg==1; sys_platform == "linux"\npkg==2; sys_platform != "linux"\n'
-    original += "openai==2.54.0\nlitellm==1.108.12\n"
+    original += "openai==2.54.0\nlitellm==1.112.9\n"
     requirements.write_text(original + "other==1\n")
     monkeypatch.setattr(update_reqs, "get_installed_version", lambda _: "3")
     update_reqs.update_requirements()

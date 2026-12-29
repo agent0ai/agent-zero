@@ -887,7 +887,7 @@ def test_tool_prompts_prevent_top_level_multi_tool():
 
     assert "Do not invent top-level `multi` or generic batch tools" in tools_prompt
     assert "`parallel`" not in tools_prompt
-    assert "run independent tool calls concurrently" in parallel_prompt
+    assert "independent tool calls concurrently" in parallel_prompt
     assert "never an action name such as `read`, `write`, `terminal`, or `multi`" in communication_prompt
     assert "independent operations concurrently" not in communication_prompt
     assert '"tool_name":"browser","tool_args":{"action":"multi"' in browser_reference

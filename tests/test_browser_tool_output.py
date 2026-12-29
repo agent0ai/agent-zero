@@ -58,7 +58,7 @@ async def test_navigation_uses_requested_readiness_without_extra_settling(monkey
 @pytest.mark.asyncio
 async def test_browser_state_reads_metadata_once_and_reports_loading(monkeypatch):
     core = _BrowserRuntimeCore("state-test")
-    page = SimpleNamespace(url="https://example.com", evaluate=AsyncMock(return_value={
+    page = SimpleNamespace(url="https://example.com", is_loaded=AsyncMock(return_value=True), evaluate=AsyncMock(return_value={
         "title": "Example", "canGoBack": True, "loading": True, "zoom": 125,
     }))
     core.pages[1] = BrowserPage(1, page)

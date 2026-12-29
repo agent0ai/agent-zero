@@ -113,6 +113,8 @@
   server descriptions) goes through `neutralize_prompt_template_syntax` first.
   Without it, a hostile tool description could read repository-relative files
   such as `usr/.env` into the system prompt or capture a later placeholder.
+- `update_tools` follows `nextCursor` through every `tools/list` page and stops
+  when the cursor is absent or repeats one already sent.
 - Server instructions (the MCP `initialize` result's optional `instructions`)
   are captured only on the `update_tools` (re)connect path through
   `_execute_with_session(..., on_initialized=...)` and normalized. The
@@ -154,6 +156,7 @@
 - Server-specific `init_timeout` and `tool_timeout` override global MCP client timeout settings for list-tools and call-tool operations.
 - Local stdio server configs accept either strict MCP JSON (`command: "uvx", args: [...]`) or manager-style command lines (`command: "uvx package"`) and normalize them before spawning the process.
 - MCP image and image-resource content is materialized to scoped artifact files and returned both as model-visible image attachments and as path metadata (`attachments`/`media_paths`) for downstream delivery.
+- The fallback summary for unrecognized MCP content uses JSON-mode model dumps so typed fields such as resource link URIs serialize without discarding the rest of the tool result.
 - MCP config locks must not be held across awaited server initialization or tool-call operations. Slow or wedged MCP servers must not block status reads, prompt construction, unrelated MCP servers, or later tool calls through the shared config lock.
 - MCP client session work runs inside disposable isolated `DeferredTask` workers with an outer timeout. Normal `AsyncExitStack` cleanup is also bounded; if cleanup or transport shutdown does not finish, the operation reports failure or warning while Agent Zero keeps control of the agent loop.
 - Server status marks initialized server objects with cached initialization errors as disconnected, even if the config object exists.

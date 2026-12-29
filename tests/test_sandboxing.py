@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import dataclasses
 import errno
@@ -644,6 +645,23 @@ def test_ensure_running_creates_missing_and_wakes_stopped(
     started.assert_called_once_with("sleeping")
 
 
+def test_simultaneous_first_uses_share_one_sandbox(
+    manager: SandboxManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def create(name, **kwargs):
+        time.sleep(0.2)
+        _metadata(manager, name)
+        return _info(name)
+
+    created = Mock(side_effect=create)
+    monkeypatch.setattr(manager, "create", created)
+    monkeypatch.setattr(manager, "inspect", _info)
+    with ThreadPoolExecutor() as pool:
+        infos = list(pool.map(manager.ensure_running, ["new"] * 3))
+    created.assert_called_once()
+    assert [info.status for info in infos] == ["running"] * 3
+
+
 def test_stop_saves_before_termination_and_cleanup(
     manager: SandboxManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -793,7 +811,7 @@ def test_doctor_never_requests_a_host_shell(
 
     def fake_run(*args, **kwargs):
         calls.append(kwargs)
-        return subprocess.CompletedProcess(args[0], 0, "A0-COW-3", "")
+        return subprocess.CompletedProcess(args[0], 0, "A0-COW-4", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(manager, "_require_runtime_artifacts", lambda: __import__("plugins._sandboxing.helpers.bootstrap", fromlist=["ready"]).ready(manager.config.proot))
@@ -818,7 +836,11 @@ def test_runtime_bootstrap_requires_access_probe_fix(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-1',''))
     assert not bootstrap.ready(executable)
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-3',''))
-    assert bootstrap.ready(executable)
+    bootstrap.ensure(executable)  # it works, so sandboxes start without the network a rebuild needs
+    with pytest.raises(RuntimeError):
+        bootstrap.ensure(executable, bootstrap.LATEST)
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess(a[0],0,'A0-COW-4',''))
+    bootstrap.ensure(executable, bootstrap.LATEST)
 
 
 def test_exchange_cannot_adopt_private_storage(manager, tmp_path):
@@ -1068,6 +1090,25 @@ def test_folder_that_refuses_access_rules_keeps_its_permissions(tmp_path, monkey
     monkeypatch.setattr(storage, "_grant", lambda *a: (_ for _ in ()).throw(OSError(errno.EIO, "Input/output error")))
     with pytest.raises(OSError):
         storage.grant_binding(usr, 20996, root=usr)
+
+
+def test_granted_folder_leaves_private_keys_as_ssh_needs_them(tmp_path):
+    from plugins._sandboxing.helpers import storage
+
+    usr = tmp_path / "usr"
+    (usr / ".ssh").mkdir(parents=True)
+    (usr / ".ssh/config").write_text("Host box")
+    (usr / ".ssh/config").chmod(0o644)
+    (usr / "key").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\n")
+    (usr / "note").write_text("private by accident, as atomic saves leave files")
+    for name in ("key", "note"):
+        (usr / name).chmod(0o600)
+    os.mkfifo(usr / "pipe", 0o600)
+    storage.grant_binding(usr, 20996, root=usr)
+    if not storage._has_acl(usr):
+        pytest.skip("filesystem has no POSIX ACLs")
+    assert not any(storage._has_acl(usr / name) for name in (".ssh", ".ssh/config", "key"))
+    assert storage._has_acl(usr / "note")
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="acting as other Linux users needs root")

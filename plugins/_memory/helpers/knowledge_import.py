@@ -26,10 +26,19 @@ def _load_documents(path, ext):
                 raise ValueError(f"Cannot decode knowledge file {path}")
             text = str(match)
         if ext == "csv":
-            rows = csv.DictReader(io.StringIO(text, newline=""))
-            records = [Document(page_content="\n".join(
-                f"{key.strip()}: {(value or '').strip()}" for key, value in row.items() if key is not None
-            ), metadata={"source": path, "row": i}) for i, row in enumerate(rows)]
+            rows = csv.reader(io.StringIO(text, newline=""))
+            headers = [header.strip() for header in next(rows, [])]
+            records = []
+            for row in rows:
+                if not row:
+                    continue
+                content = "\n".join(
+                    f"{header}: {row[column].strip() if column < len(row) else ''}"
+                    for column, header in enumerate(headers)
+                )
+                records.append(Document(
+                    page_content=content, metadata={"source": path, "row": len(records)}
+                ))
         else:
             records = [Document(page_content=text, metadata={"source": path})]
     return [Document(page_content=chunk, metadata=doc.metadata) for doc in records

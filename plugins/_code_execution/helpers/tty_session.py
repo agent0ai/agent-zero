@@ -88,10 +88,12 @@ class TTYSession:
         if self._proc:
             if getattr(self._proc, "returncode", None) is None:
                 self._signal_process()
+            # Interactive shells ignore TERM but leave when their terminal hangs up.
+            self._release_pty_master()
             try:
                 await asyncio.wait_for(self._proc.wait(), _CLOSE_TIMEOUT_SECONDS)
             except asyncio.TimeoutError:
-                self._signal_process(force=True)
+                self._signal_process(force=not self.launcher)
                 try:
                     await asyncio.wait_for(self._proc.wait(), _CLOSE_TIMEOUT_SECONDS)
                 except Exception:
@@ -99,7 +101,6 @@ class TTYSession:
             except Exception:
                 pass
 
-        self._release_pty_master()
         self._proc = None
         self._pump_task = None
 
@@ -193,6 +194,15 @@ class TTYSession:
         """Return whether the managed shell process has exited."""
         return self._proc is None or getattr(self._proc, "returncode", None) is not None
 
+    def is_raw(self) -> bool:
+        """Return whether the program in front reads single keys, as ssh and interactive shells do."""
+        master = self._pty_master_ref and self._pty_master_ref.get("fd")
+        if master is None:
+            return False
+        import termios
+
+        return not termios.tcgetattr(master)[3] & termios.ICANON
+
     def get_exit_code(self) -> int | None:
         """Return the managed shell exit code when it is already available."""
         if self._proc is None:
@@ -200,7 +210,7 @@ class TTYSession:
         return getattr(self._proc, "returncode", None)
 
     def kill(self):
-        """Force-kill the running child process.
+        """Stop the running child process without waiting for it.
 
         This is best-effort: if the process has already terminated (which can
         happen if *close()* was called elsewhere or the child exited by
@@ -219,8 +229,8 @@ class TTYSession:
 
         # Only attempt to kill if the process is still running
         if getattr(self._proc, "returncode", None) is None:
-            # The sandbox launcher needs TERM to stop the guest in its own session.
-            self._signal_process(force=not self.launcher)
+            # Killed outright, a sandbox launcher would orphan its guest and Bash its background jobs.
+            self._signal_process(force=_IS_WIN)
         self._release_pty_master()
 
     async def read(self, timeout=None):

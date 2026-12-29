@@ -95,10 +95,11 @@ were, the folder's owner keeps full access to what a sandbox creates, and files
 Agent Zero creates there later remain writable. One that a command or plugin
 creates as private, or extracts with its own permissions, gains the rule at the
 next start of that sandbox. A file that was private to its
-owner becomes readable and writable for sandboxes too, so a tool that insists on
-a private key file, such as `ssh`, refuses a key kept in `usr/`: keep such keys
-in a folder mounted outside it. A restored browser profile is covered by the same
-rule and keeps its logins. A read-only mount inside
+owner becomes readable and writable for sandboxes too. Private keys and `.ssh`
+folders are the exception, because `ssh` refuses them once anyone else has
+access: use them from the Agent Zero system (`destination=local`). A key
+generated in `usr/` after a sandbox has run needs `chmod 600` once. A restored
+browser profile is covered by the same rule and keeps its logins. A read-only mount inside
 `usr/`, or a filesystem without access rules, keeps its own permissions, and
 files that change while the rule is applied are passed over. The
 rule is checked on each sandbox start, which takes about a second per 150,000

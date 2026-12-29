@@ -33,15 +33,15 @@
   - `async on_finish(self)`
   - `async on_error(self, error: str)`
 - `AdHocTask` (`BaseTask`)
-  - `create(cls, name: str, system_prompt: str, prompt: str, token: str, attachments: list[str] | None=..., context_id: str | None=..., project_name: str | None=..., project_color: str | None=...)`
+  - `create(cls, name: str, system_prompt: str, prompt: str, token: str, attachments: list[str] | None=..., context_id: str | None=..., project_name: str | None=..., project_color: str | None=..., agent_profile: str | None=...)`
   - `update(self, name: str | None=..., state: TaskState | None=..., system_prompt: str | None=..., prompt: str | None=..., attachments: list[str] | None=..., last_run: datetime | None=..., last_result: str | None=..., context_id: str | None=..., token: str | None=..., **kwargs)`
 - `ScheduledTask` (`BaseTask`)
-  - `create(cls, name: str, system_prompt: str, prompt: str, schedule: TaskSchedule, attachments: list[str] | None=..., context_id: str | None=..., timezone: str | None=..., project_name: str | None=..., project_color: str | None=...)`
+  - `create(cls, name: str, system_prompt: str, prompt: str, schedule: TaskSchedule, attachments: list[str] | None=..., context_id: str | None=..., timezone: str | None=..., project_name: str | None=..., project_color: str | None=..., agent_profile: str | None=...)`
   - `update(self, name: str | None=..., state: TaskState | None=..., system_prompt: str | None=..., prompt: str | None=..., attachments: list[str] | None=..., last_run: datetime | None=..., last_result: str | None=..., context_id: str | None=..., schedule: TaskSchedule | None=..., **kwargs)`
   - `check_schedule(self, frequency_seconds: float=...) -> bool`
   - `get_next_run(self) -> datetime | None`
 - `PlannedTask` (`BaseTask`)
-  - `create(cls, name: str, system_prompt: str, prompt: str, plan: TaskPlan, attachments: list[str] | None=..., context_id: str | None=..., project_name: str | None=..., project_color: str | None=...)`
+  - `create(cls, name: str, system_prompt: str, prompt: str, plan: TaskPlan, attachments: list[str] | None=..., context_id: str | None=..., project_name: str | None=..., project_color: str | None=..., agent_profile: str | None=...)`
   - `update(self, name: str | None=..., state: TaskState | None=..., system_prompt: str | None=..., prompt: str | None=..., attachments: list[str] | None=..., last_run: datetime | None=..., last_result: str | None=..., context_id: str | None=..., plan: TaskPlan | None=..., **kwargs)`
   - `check_schedule(self, frequency_seconds: float=...) -> bool`
   - `get_next_run(self) -> datetime | None`
@@ -94,6 +94,7 @@
 - Plugin tasks reject changes to model prompts and attachments; unchanged form values remain compatible with the standard editor. Plugin task creation skips chat initialization, while schedule/name/state editing and result inspection use the normal scheduler UI.
 - `SchedulerTaskList` keeps `usr/scheduler/tasks.json` as its default and prefers it when both formats exist. An existing `tasks.yaml` is supported when no JSON file exists; saves use the same selection and format. Loading never migrates, renames, or creates a second file.
 - JSON retains its existing Pydantic parser and `helpers.files` persistence path. Optional YAML uses `helpers.yaml` with the same task models. Invalid data raises before replacing the in-memory task list; YAML comments and formatting are regenerated on save.
+- `agent_profile` records the profile of the agent that created the task. A missing task chat is created with that profile, so its tool policy still applies; tasks without one, such as those created in the WebUI or saved by older versions, use the default profile.
 - Scheduler runs persist their owning task UUID in chat context data as `scheduler_task_uuid`. The `Agent.monologue/end` extension uses this association to atomically change an errored task to idle and persist its recovered result after a successful main-agent chat continuation. Legacy dedicated chats use their context ID as the task UUID; shared chats need the explicit association to avoid updating unrelated tasks. Failed continuations, subordinate results, and tasks no longer in error are ignored. Normal scheduler runs retain their existing callbacks and plan progression.
 - A scheduler run is its chat's `context.task` until it ends, unless that chat already has a live task, which stays in place. Running state, Stop, nudges, message interventions and the `message_loop_end`/`monologue_end` hooks therefore cover scheduled runs; a message sent to the chat during a run becomes an intervention instead of a second monologue. When the run ends, a done callback restores the previous task if `context.task` is still the run, so later chat turns do not reuse the scheduler's task and event loop. The same callback calls `mark_dirty_all`, like the `AgentContext.run_task` end hook does for chat turns: unless the run is cancelled, its own last dirty mark (from `on_finish()`) comes while it is still alive, so without this the WebUI's last push could still show the chat as running. On success the run's task resolves to the monologue result; after a handled failure it resolves to `None`; Stop and nudges cancel it.
 - Scheduler runs call `agent.monologue()` directly, so `process_chain_end` hooks, including queued-message auto-send, do not run after them.

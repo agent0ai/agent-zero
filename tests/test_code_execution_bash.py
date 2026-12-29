@@ -8,6 +8,7 @@ import pytest
 
 from plugins._code_execution.helpers.tty_session import TTYSession
 from plugins._code_execution.tools.code_execution_tool import CodeExecution, ExecutionDestination, _parse_config
+from plugins._sandboxing.helpers.process import identity
 
 
 @pytest.mark.asyncio
@@ -86,6 +87,18 @@ async def test_managed_bash(kind, tmp_path):
         cfg["code_exec_timeouts"]["first_output_timeout"] = 10
         assert "exit code 3" in await run("exit 3")
         assert await run("echo ${X-unset}") == "unset\n"
+        # A nested shell, like an ssh login, shows only its prompt and takes the next commands.
+        started = asyncio.get_running_loop().time()
+        assert "fake@ci:/tmp$" in await run("PS1='fake@ci:/tmp$ ' bash --norc")
+        assert "in-/\n" in await run("cd /\necho in-$PWD")
+        assert "exit" in await run("exit")
+        assert asyncio.get_running_loop().time() - started < 5
+        assert "code 1" in await run("echo out-$PWD; false")
+        job = int((await run("sleep 20 & echo $!")).split()[-1])
+        assert "exit code 4" in await run("set -e; (exit 4)")
+        assert identity(job)
+        assert await run("echo new") == "new\n"
+        assert kind == "local" or not identity(job)
         if os.getenv("A0_PROOT_INTEGRATION") == "1":
             assert "py-ok" in await tool.execute_python_code(cfg, 0, "print('py-ok')")
             assert "js-ok" in await tool.execute_nodejs_code(cfg, 0, "console.log('js-ok')")
@@ -99,6 +112,12 @@ async def test_managed_bash(kind, tmp_path):
         assert await tool.get_terminal_output(cfg, session=0) == ""
         assert asyncio.get_running_loop().time() - polled < 5
         assert await run("echo ${X-unset}") == "unset\n"
+        job = int((await run("sleep 60 & echo $!")).split()[-1])
+        closing = asyncio.get_running_loop().time()
+        await tool._shell_wrap(0).session.close()
+        assert asyncio.get_running_loop().time() - closing < 1
+        await asyncio.sleep(0.2)
+        assert not identity(job)
     finally:
         if state:
             await tool._shell_wrap(0).session.close()
