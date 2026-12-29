@@ -20,6 +20,7 @@
 - Treat mailbox credentials and downloaded attachments as sensitive.
 - Persist guest attachments using `helpers.security.safe_filename` after validating the returned leaf name; retain strict base64 decoding, unique private files, and sandbox attachment path protections.
 - IMAP accepts exactly one valid From mailbox, rejecting duplicate fields, groups, and parser defects before body processing. Match the whitelist and address replies using that mailbox's normalized address; From filtering does not authenticate sender identity.
+- IMAP body and header text in a charset Python does not know is still delivered, decoded as UTF-8 with replacement characters (`iso-8859-8-i` decodes as `iso-8859-8`).
 - Preserve UID/state tracking so restarts do not duplicate old mail.
 - First configured poll or explicit connection/send starts the persistent guest; idle cleanup/disable stops it without deleting settings or checkpoints. Disabled handlers do not provision. Validate returned attachment names/base64 before creating private files; sanitize transport errors.
 - Keep SMTP replies threaded and safe around user-visible errors.

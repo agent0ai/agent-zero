@@ -350,14 +350,14 @@ async def _parse_body(
                 if not body:
                     charset = part.get_content_charset() or "utf-8"
                     payload = part.get_payload(decode=True)
-                    body = payload.decode(charset, errors="ignore") if isinstance(payload, bytes) else ""
+                    body = _decode_bytes(payload, charset) if isinstance(payload, bytes) else ""
                     body_parts.append(body)
 
             elif content_type == "text/html":
                 if not body:
                     charset = part.get_content_charset() or "utf-8"
                     payload = part.get_payload(decode=True)
-                    html = payload.decode(charset, errors="ignore") if isinstance(payload, bytes) else ""
+                    html = _decode_bytes(payload, charset) if isinstance(payload, bytes) else ""
                     body = _html_to_text(html, cid_map)
                     body_parts.append(body)
 
@@ -369,9 +369,9 @@ async def _parse_body(
         content = email_msg.get_payload(decode=True)
         if isinstance(content, bytes):
             if content_type == "text/html":
-                body = _html_to_text(content.decode(charset, errors="ignore"))
+                body = _html_to_text(_decode_bytes(content, charset))
             else:
-                body = content.decode(charset, errors="ignore")
+                body = _decode_bytes(content, charset)
 
     body = _strip_quoted_reply(body)
     return body, attachments
@@ -428,13 +428,22 @@ async def _save_attachment(filename: str, content: bytes, download_folder: str) 
     return str(path)
 
 
+def _decode_bytes(data: bytes, charset: str) -> str:
+    if charset == "iso-8859-8-i":
+        charset = "iso-8859-8"
+    try:
+        return data.decode(charset, errors="ignore")
+    except LookupError:
+        return data.decode("utf-8", errors="replace")
+
+
 def _decode_header(header: str) -> str:
     if not header:
         return ""
     parts = []
     for part, encoding in decode_header(header):
         if isinstance(part, bytes):
-            parts.append(part.decode(encoding or "utf-8", errors="ignore"))
+            parts.append(_decode_bytes(part, encoding or "utf-8"))
         else:
             parts.append(str(part))
     return " ".join(parts)
