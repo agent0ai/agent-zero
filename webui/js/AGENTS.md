@@ -20,7 +20,7 @@
 - `overflow.js` owns the reusable `x-overflow` directive for constrained flex rows. It observes layout and late plugin content, collapses trailing controls behind `more_horiz`, and opens their original panels without moving or reinitializing Alpine nodes.
 - The directive draws `overflow-divider` borders from `data-overflow-section` adjacency, so hidden entries never leave a stray divider.
 - `icons.js` owns `<x-icon>`, icon-name validation, the name property/attribute bridge, and helpers that read or update both the first-party custom element and legacy plugin ligature spans.
-- `messages.js` owns native message/process-step rendering, safe Markdown and HTML conversion, and KaTeX delimiter handling. Process-group headers show the start date and time using the configured time zone and clock format.
+- `messages.js` owns native message/process-step rendering, safe Markdown and HTML conversion, and KaTeX delimiter handling. Process-group headers show the start time, and the date as well for steps from an earlier day, using the configured time zone and clock format.
 - Tool handlers can pass `displayKvps` and optional display content to `drawMessageToolSimple`. View details and copy still use the recorded arguments and output. Keep logged actions and tool headings.
 - The MCP handler shows a short excerpt of long results and uses the logged canonical name for missing tools. Keep provider-specific formats out of the shared renderer.
 - `messages.js` routes unhandled log types through `drawMessageTool`, preserving generic tool-step presentation. Before raw-log grouping it resolves unregistered types from cached and incoming records through `getMessageHandler`; types selecting `drawMessageTool` join the process-step set. Explicit custom standalone handlers remain standalone. Keep the legacy `drawMessageDefault` export for plugin compatibility.
@@ -115,6 +115,7 @@
 
 - Run targeted frontend/WebUI tests when available.
 - For message math changes, smoke-test both response Markdown and agent thought cards with inline and display TeX.
+- Run `node --test tests/test_process_group_time.mjs` for process-group header times.
 - Manually smoke-test startup, API calls, WebSocket state sync, and affected UI flows after infrastructure changes.
 - For modal infrastructure, verify duplicate paths can stack, missing paths stay closable, Escape closes only the top modal, and click-outside requires both mouse down and mouse up on the overlay container.
 
