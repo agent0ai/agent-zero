@@ -78,6 +78,32 @@ def _mcp_get(item: Any, key: str, default: Any = None) -> Any:
     return getattr(item, key, default)
 
 
+def _mcp_json_matches(text: str, rendered: str) -> bool:
+    try:
+        # Compare JSON so that true and 1 remain distinct.
+        return json.dumps(json.loads(text), ensure_ascii=False, sort_keys=True) == rendered
+    except (ValueError, RecursionError):
+        return False
+
+
+def _mcp_result_in_text(value: Any, texts: list[str]) -> bool:
+    if isinstance(value, str):
+        return value.strip() in texts
+
+    # The Python MCP SDK can send one text block per list item.
+    if isinstance(value, list) and len(value) == len(texts):
+        if all(
+            text == item.strip()
+            if isinstance(item, str)
+            else _mcp_json_matches(text, json.dumps(item, ensure_ascii=False, sort_keys=True))
+            for text, item in zip(texts, value)
+        ):
+            return True
+
+    rendered = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return any(_mcp_json_matches(text, rendered) for text in texts)
+
+
 def neutralize_prompt_template_syntax(value: Any) -> str:
     """Return server-supplied text that prompt templates cannot interpret.
 
@@ -530,22 +556,17 @@ class MCPTool(Tool):
             and isinstance(structured, dict)
             and list(structured) == ["result"]
             and not isinstance(structured["result"], dict)
+            and _mcp_result_in_text(structured["result"], text_parts)
         ):
-            # The Python MCP SDKs wrap a plain return value like this and send it as text too.
+            # Omit the SDK wrapper only when the text already carries the result.
             structured = None
         if structured is not None:
             # MCP servers may also send a JSON text block for older clients.
             rendered = json.dumps(structured, ensure_ascii=False, sort_keys=True)
-            for text in text_parts:
-                if not text.startswith("{"):
-                    continue
-                try:
-                    # Compare JSON so that true and 1 remain distinct.
-                    if json.dumps(json.loads(text), ensure_ascii=False, sort_keys=True) == rendered:
-                        break
-                except (ValueError, RecursionError):
-                    continue
-            else:
+            if not any(
+                text.startswith("{") and _mcp_json_matches(text, rendered)
+                for text in text_parts
+            ):
                 text_parts.append(self._format_resource_text(rendered))
 
         message = "\n\n".join(part for part in [*text_parts, *notes] if part.strip())
