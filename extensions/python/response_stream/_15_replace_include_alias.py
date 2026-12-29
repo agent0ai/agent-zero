@@ -1,10 +1,8 @@
+from functools import partial
 from typing import Any
-
 from helpers.extension import Extension
 from helpers.strings import replace_file_includes
-from helpers.tool_policy import resolve_tool
-
-_TEXT_EDITOR_TOOL_ID = "plugin:_text_editor:text_editor"
+from helpers.tool_policy import include_allowed
 
 
 class ReplaceIncludeAlias(Extension):
@@ -13,22 +11,16 @@ class ReplaceIncludeAlias(Extension):
         loop_data=None,
         text: str = "",
         parsed: dict[str, Any] | None = None,
-        **kwargs,
+        **kwargs
     ):
         if not parsed or not isinstance(parsed, dict):
             return
-        if self.agent is not None and not resolve_tool(
-            self.agent,
-            "text_editor",
-            canonical_id=_TEXT_EDITOR_TOOL_ID,
-            action="read",
-        ).allowed:
-            return
+        allow = partial(include_allowed, self.agent)
 
         def replace_placeholders(value: Any) -> Any:
             if isinstance(value, str):
                 new_val = value
-                new_val = replace_file_includes(new_val, r"§§include\(([^)]+)\)")
+                new_val = replace_file_includes(new_val, r"§§include\(([^)]+)\)", allow)
                 return new_val
             if isinstance(value, dict):
                 return {k: replace_placeholders(v) for k, v in value.items()}

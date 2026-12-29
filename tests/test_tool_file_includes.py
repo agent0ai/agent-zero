@@ -6,19 +6,20 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agent import Agent, LoopData
-from helpers import cache, extension, mcp_handler, parallel_tools, secrets, subagents, tool_policy
+from helpers import cache, extension, mcp_handler, parallel_tools, persist_chat, secrets, subagents, tool_policy
 from helpers.errors import RepairableException
 from helpers.llm_result import LLMResult
 from helpers.tool import Response, Tool
 
 
 ROOT = Path(__file__).resolve().parents[1]
+HOOKS = ("tool_execute_before", "_functions/helpers/tool_policy/include_allowed/end")
 
 
 @pytest.fixture
 def tool_agent(monkeypatch, tmp_path):
     def paths(_agent, *parts, **kwargs):
-        if parts == ("extensions/python", "tool_execute_before"):
+        if parts[0] == "extensions/python" and parts[1] in HOOKS:
             return [str(ROOT.joinpath(*parts)), str(ROOT / "plugins/_tool_access" / Path(*parts))]
         if parts[0] == "tools":
             return [str(ROOT.joinpath(*parts))]
@@ -38,7 +39,7 @@ def tool_agent(monkeypatch, tmp_path):
     agent = object.__new__(Agent)
     agent.data = {}
     agent.config = SimpleNamespace(profile="default")
-    agent.context = SimpleNamespace(get_data=lambda _key: None)
+    agent.context = SimpleNamespace(id="include-test", get_data=lambda _key: None)
     agent.loop_data = LoopData()
     agent.handle_intervention = AsyncMock()
     return agent
@@ -206,3 +207,25 @@ async def test_include_alias_expands_when_text_editor_read_is_allowed(
     await StreamReplaceIncludeAlias(tool_agent).execute(parsed=parsed)
     assert parsed["tool_args"] == {"text": "R:ALLOWED_CONTENT"}
 
+
+@pytest.mark.asyncio
+async def test_saved_chat_results_stay_includable_without_file_read_permission(
+    tool_agent, monkeypatch, tmp_path,
+):
+    saved = tmp_path / "messages"
+    saved.mkdir()
+    (saved / "1.txt").write_text("SAVED_RESULT", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("CANARY_READ", encoding="utf-8")
+    monkeypatch.setattr(persist_chat, "get_chat_msg_files_folder", lambda _ctxid: str(saved))
+    monkeypatch.setattr(tool_policy, "get_policy", lambda _agent: tool_policy.normalize_policy(
+        {"mode": "custom", "default": "block"}
+    ))
+    refused = f"§§include({outside}) §§include({saved}/../outside.txt)"
+
+    args = {"text": f"§§include({saved / '1.txt'}) {refused}"}
+    await extension.call_extensions_async(
+        "tool_execute_before", tool_agent, tool_name="response", tool_args=args,
+    )
+
+    assert args == {"text": f"SAVED_RESULT {refused}"}

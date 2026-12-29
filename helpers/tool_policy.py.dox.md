@@ -17,6 +17,7 @@
 - `tool_prompt_description` owns compact editor catalog summaries; Responses owns full native tool descriptions and schema projection.
 - `resolve_tool` returns the effective decision and provenance.
 - `get_tool_actions` and `allowed_tool_actions` expose the resolved bundled action contract and allowed actions; catalog entries carry an `actions` list for editor projection.
+- `include_allowed(agent, path)` is the extensible question both `§§include` hooks ask before reading a file for an agent. Core answers yes and names no tool; the Tool Access plugin narrows it.
 - `ensure_tool_allowed` raises the stable repairable runtime policy error and
   accepts the source path of the loaded tool or an explicit canonical ID from
   transports that already resolved one.
