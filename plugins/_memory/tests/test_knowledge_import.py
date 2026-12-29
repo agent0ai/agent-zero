@@ -11,3 +11,18 @@ def test_dox_contracts_are_not_imported_and_leave_existing_indexes(tmp_path):
 
     assert index[note]["state"] == "changed"
     assert index[dox]["state"] == "removed"
+
+
+def test_csv_keeps_values_under_repeated_headers_in_column_order(tmp_path):
+    path = tmp_path / "sales.csv"
+    path.write_text(
+        'Region,Revenue,Revenue\n"East, North",1250,1560\n\nWest,300\n',
+        encoding="utf-8-sig",
+    )
+
+    entry = knowledge_import.load_knowledge(None, str(tmp_path), {})[str(path)]
+
+    assert [(doc.metadata["row"], doc.page_content) for doc in entry["documents"]] == [
+        (0, "Region: East, North\nRevenue: 1250\nRevenue: 1560"),
+        (1, "Region: West\nRevenue: 300\nRevenue:"),
+    ]
