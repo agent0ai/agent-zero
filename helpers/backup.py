@@ -702,26 +702,6 @@ class BackupService:
                         from pathspec import PathSpec
                         restore_spec = PathSpec.from_lines("gitignore", pattern_lines)
 
-                # Compute the clean list before the conflict check, mirroring
-                # restore_backup, which deletes these files before applying
-                # the overwrite policy. A target the clean step removes is
-                # not a conflict, so the skip policy must not skip it.
-                # Key by resolved parent directory plus basename so a
-                # symlinked root still matches, without treating a different
-                # link to the same file as removing the target.
-                files_to_delete = []
-                cleaned_targets = set()
-                if clean_before_restore:
-                    # Use user-edited metadata for clean operations so patterns from ACE editor are used
-                    files_to_delete = await self._find_files_to_clean_with_user_metadata(backup_metadata, original_backup_metadata)
-                    cleaned_targets = {
-                        (
-                            os.path.realpath(os.path.dirname(delete_info["real_path"])),
-                            os.path.basename(delete_info["real_path"]),
-                        )
-                        for delete_info in files_to_delete
-                    }
-
                 # Process each file in archive
                 for archive_path in archive_files:
                     # Archive path is already the correct relative path (e.g., "a0/tmp/settings.json")
