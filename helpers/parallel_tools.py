@@ -31,6 +31,8 @@ DEFAULT_MAX_CALLS = 8
 DEFAULT_TIMEOUT_SECONDS = 300
 QUICK_RESULT_GRACE_SECONDS = 3
 POLL_INTERVAL_SECONDS = 0.5
+WAKE_STATE_KEY = "_parallel_wake"
+MAX_CONSECUTIVE_WAKES = 10
 DISALLOWED_PARALLEL_TOOLS = {"document_query", "response", "goal", "input", "input_remote"}
 
 TERMINAL_STATES = {"success", "error", "cancelled"}
@@ -65,6 +67,7 @@ class ParallelJob:
     log_item: "LogItem | None" = field(default=None, repr=False)
     deferred_task: DeferredTask | None = field(default=None, repr=False)
     parent_history: list[tuple[Any, int]] = field(default_factory=list, repr=False)
+    wake_sent: bool = False
 
     def elapsed(self) -> float:
         end = self.completed_at or time.time()
@@ -379,6 +382,72 @@ async def collect_parallel_jobs(
                 agent.hist_add_message(False, content=content, tokens=tokens)
             job.parent_history.clear()
         jobs.pop(job_id, None)
+
+
+def jobs_to_wake_for(agent: "Agent") -> list[ParallelJob]:
+    """Uncollected jobs of this agent that may still start a new turn."""
+    return [
+        job
+        for job in _jobs_for_context(agent.context).values()
+        if job.parent_agent is agent and job.state != "cancelled" and not job.wake_sent
+    ]
+
+
+async def wake_when_jobs_finish(agent: "Agent", turn_message: Any) -> None:
+    """Start one new turn once a job left running by the finished turn is done.
+
+    `turn_message` started the finished turn. Any other new turn ends this wait; the
+    end of that turn starts its own.
+    """
+    from agent import AgentContext, UserMessage
+    from helpers import message_queue
+
+    context = agent.context
+    wakes = context.get_data(WAKE_STATE_KEY) or {}
+    is_wake_turn = turn_message and turn_message.id == wakes.get("message_id")
+    count = wakes.get("count", 0) if is_wake_turn else 0
+
+    while True:
+        if (
+            AgentContext.get(context.id) is not context
+            or context.agent0 is not agent
+            or agent.last_user_message is not turn_message
+        ):
+            return
+        await refresh_parallel_jobs(agent)
+        jobs = jobs_to_wake_for(agent)
+        if not jobs:
+            return
+        ready = [job for job in jobs if job.state in TERMINAL_STATES]
+        # Queued user messages go first, and the turn itself may still be closing.
+        if ready and not context.is_running() and not message_queue.has_queue(context):
+            break
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+
+    names = ", ".join(f"{job.id} ({job.tool_name}, {job.state})" for job in ready)
+    for job in ready:
+        job.wake_sent = True
+    if count >= MAX_CONSECUTIVE_WAKES:
+        context.log.log(
+            type="warning",
+            heading="Background jobs finished",
+            content=(
+                f"{names}\nNot continuing automatically after {count} automatic turns "
+                "in a row. Send a message to continue."
+            ),
+        )
+        return
+
+    message_id = str(uuid.uuid4())
+    context.set_data(WAKE_STATE_KEY, {"message_id": message_id, "count": count + 1})
+    context.log.log(type="info", heading="Background jobs finished", content=names)
+    context.communicate(
+        UserMessage(
+            message="",
+            system_message=[agent.read_prompt("fw.parallel_jobs_finished.md", jobs=names)],
+            id=message_id,
+        )
+    )
 
 
 async def build_parallel_jobs_extras(agent: "Agent") -> str:

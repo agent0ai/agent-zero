@@ -1,0 +1,1 @@
+Background parallel jobs finished after your last response: {{jobs}}. This is an automatic message, not the user. Collect them with `parallel` and `job_ids`, then continue the task or report the outcome to the user.
