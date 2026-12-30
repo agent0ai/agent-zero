@@ -97,3 +97,9 @@ def test_build_precompiles_with_source_validated_hashes():
     dockerfile = _read(DOCKERFILE)
     assert "python -X no_debug_ranges -m compileall -q -f --invalidation-mode checked-hash" in dockerfile
     assert r"-x '(^|/)(tests?/|test_[^/]*\.py$|[^/]*_test\.py$)' /usr/local/lib/python3.12/site-packages /a0" in dockerfile
+
+
+def test_image_ships_without_a_runtime_id():
+    build_step = _read(DOCKERFILE).split("cp -a /source /a0", 1)[1].split("\n\n", 1)[0]
+    _, cleanup = build_step.rsplit("/usr/local/bin/python", 1)
+    assert "&& rm -f /a0/usr/.env" in cleanup

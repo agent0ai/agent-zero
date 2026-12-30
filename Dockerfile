@@ -66,6 +66,7 @@ RUN --mount=type=bind,from=node-runtime,source=/usr/local,target=/node \
     && cp -a /runtime/. /
 
 ARG TARGETARCH
+# Importing the framework saves a runtime ID that keys auth tokens. Each install must create its own.
 RUN --mount=type=bind,from=source,source=/a0,target=/source \
     --mount=type=bind,from=sandbox-rootfs,target=/sandbox \
     --mount=type=bind,from=python-runtime,source=/usr/local,target=/python \
@@ -77,7 +78,8 @@ RUN --mount=type=bind,from=source,source=/a0,target=/source \
         -x '(^|/)(tests?/|test_[^/]*\.py$|[^/]*_test\.py$)' /usr/local/lib/python3.12/site-packages /a0 \
     && /usr/local/bin/python -m plugins._sandboxing.helpers.builtin_image \
         --rootfs /sandbox --output /opt/agent-zero/sandbox-image-v5 --architecture "$TARGETARCH" \
-    && chmod -R a+rX /opt/agent-zero/sandbox-image-v5
+    && chmod -R a+rX /opt/agent-zero/sandbox-image-v5 \
+    && rm -f /a0/usr/.env
 
 EXPOSE 22 80 9000-9009
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fsS http://127.0.0.1/api/health >/dev/null && tuxee healthcheck --config /etc/tuxee/a0.json
