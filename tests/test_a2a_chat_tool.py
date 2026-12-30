@@ -250,6 +250,43 @@ async def test_a2a_card_points_clients_at_the_url_they_used(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("token", ["peer-token", ""])
+async def test_a2a_card_describes_the_running_instance_and_its_auth(monkeypatch, token):
+    from helpers import fasta2a_server, git, settings
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    monkeypatch.setattr(git, "get_version", lambda: "v9.9")
+    monkeypatch.setattr(settings, "get_settings", lambda: {
+        "a2a_server_enabled": True, "mcp_server_token": token,
+    })
+    proxy = fasta2a_server.DynamicA2AProxy()
+    transport = httpx.ASGITransport(app=Starlette(routes=[Mount("/a2a", app=proxy)]))
+    path = "/.well-known/agent-card.json"
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="https://peer.invalid") as client:
+            by_url = (await client.get(f"/a2a/t-peer-token{path}")).json()
+            by_bearer, by_key = [(await client.get(f"/a2a{path}", headers=headers)).json() for headers in (
+                {"Authorization": "Bearer peer-token"}, {"X-API-KEY": "peer-token"},
+            )]
+    finally:
+        await proxy._async_shutdown()
+
+    assert by_bearer == by_key
+    assert by_bearer["version"] == "v9.9"
+    assert by_bearer["provider"]["url"] == "https://github.com/agent0ai/agent-zero"
+    assert "securityRequirements" not in by_url
+    if not token:
+        assert not {"securitySchemes", "securityRequirements"} & by_bearer.keys()
+        return
+    assert by_bearer["securitySchemes"] == by_url["securitySchemes"] == {
+        "bearer": {"httpAuthSecurityScheme": {"scheme": "Bearer"}},
+        "apiKey": {"apiKeySecurityScheme": {"name": "X-API-KEY", "location": "header"}},
+    }
+    assert by_bearer["securityRequirements"] == [{"schemes": {"bearer": []}}, {"schemes": {"apiKey": []}}]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("body", "request_id", "code"), [
     (b"{not json", None, -32700),
     (b"[]", None, -32600),

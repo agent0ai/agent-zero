@@ -41,6 +41,7 @@
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - The server speaks A2A 1.0 through `fasta2a` 2.x: the card lives at `/.well-known/agent-card.json` and advertises streaming. Pre-1.0 Agent Zero peers cannot exchange messages with it in either direction.
 - `AgentZeroFastA2A` builds the card per request and sets its interface URL to the `/a2a` URL the card was fetched from (from `raw_path`, before the proxy strips the prefix), so spec clients post tasks back to a reachable URL.
+- The card reports `git.get_version()` and, when a token is set, declares the Bearer and `X-API-KEY` header schemes as alternatives. Cards fetched through a `/t-{token}` URL list the schemes without requiring them, because that URL already authenticates the client.
 - `AgentZeroStorage` stamps statuses in UTC with an offset, because A2A 1.0 clients parse RFC 3339 timestamps and the library's naive timestamps fail them (datalayer/fasta2a#73).
 - The worker marks tasks `working`, stores the agent reply, and publishes it with the final `completed` status before closing the task's event stream, so `message/stream` clients receive the answer. Parts use the 1.0 shape: `text`, or `url` for attachments.
 - Tasks run side by side, each in its own temporary background chat, as `mcp_server.py` does with its chats. The library's loop would handle one operation at a time and hold back the reply to every other request, so a busy Instance looked dead to its peers; a queue would instead deadlock two Instances that delegate to each other.
@@ -68,7 +69,7 @@
 - Run targeted tests for changed helper behavior; run security regressions for auth, filesystem, WebSocket, tunnel, upload, or secret-handling helpers.
 - Related tests:
   - `tests/test_fasta2a_server.py`
-  - `tests/test_a2a_chat_tool.py` (simultaneous tasks, failure isolation, cancellation, follow-ups)
+  - `tests/test_a2a_chat_tool.py` (card, simultaneous tasks, failure isolation, cancellation, follow-ups)
 
 ## Child DOX Index
 

@@ -79,6 +79,7 @@ def _load_fasta2a_server(monkeypatch):
 def test_a2a_proxy_uses_agent_zero_fast_a2a_wrapper(monkeypatch):
     module = _load_fasta2a_server(monkeypatch)
     proxy = object.__new__(module.DynamicA2AProxy)
+    proxy.token = ""
 
     proxy._configure()
 

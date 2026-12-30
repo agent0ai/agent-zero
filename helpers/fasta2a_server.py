@@ -11,7 +11,7 @@ import threading
 from weakref import WeakValueDictionary
 
 import anyio
-from helpers import settings, projects
+from helpers import git, settings, projects
 from pydantic import ValidationError
 from starlette.responses import JSONResponse, Response as StarletteResponse
 from starlette.requests import Request
@@ -124,6 +124,10 @@ class AgentZeroFastA2A(FastA2A):  # type: ignore[misc]
         raw_path = request.scope.get("raw_path") or request.url.path.encode()
         base = raw_path.decode("latin-1").split("/.well-known/", 1)[0]
         self.url = f"{request.url.scheme}://{request.url.netloc}{base}/"
+        # A /t-{token} URL already authenticates the client, so its card requires no header.
+        self.security_requirements = None if "/t-" in base else [
+            {"schemes": {name: []}} for name in self.security_schemes or {}
+        ]
         self._agent_card_json_schema = None
         return await super()._agent_card_endpoint(request)
 
@@ -343,7 +347,7 @@ class DynamicA2AProxy:
 
             provider: AgentProvider = {  # type: ignore
                 "organization": "Agent Zero",
-                "url": "https://github.com/frdel/agent-zero"
+                "url": "https://github.com/agent0ai/agent-zero"
             }
 
             # Create new FastA2A app with proper thread safety
@@ -355,9 +359,13 @@ class DynamicA2AProxy:
                     "A general AI assistant that can execute code, manage files, browse the web, and "
                     "solve complex problems in an isolated Linux environment."
                 ),
-                version="1.0.0",
+                version=git.get_version(),
                 provider=provider,
                 skills=skills,
+                security_schemes={
+                    "bearer": {"http_auth_security_scheme": {"scheme": "Bearer"}},
+                    "apiKey": {"api_key_security_scheme": {"name": "X-API-KEY", "location": "header"}},
+                } if self.token else None,
                 default_input_modes=["text/plain"],
                 default_output_modes=["text/plain"],
                 lifespan=None,  # We manage lifespan manually
