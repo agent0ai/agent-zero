@@ -522,6 +522,26 @@ class BackupService:
                         from pathspec import PathSpec
                         restore_spec = PathSpec.from_lines("gitignore", pattern_lines)
 
+                # Compute the clean list before the conflict check, mirroring
+                # restore_backup, which deletes these files before applying
+                # the overwrite policy. A target the clean step removes is
+                # not a conflict, so the skip policy must not skip it.
+                # Key by resolved parent directory plus basename so a
+                # symlinked root still matches, without treating a different
+                # link to the same file as removing the target.
+                files_to_delete = []
+                cleaned_targets = set()
+                if clean_before_restore:
+                    # Use user-edited metadata for clean operations so patterns from ACE editor are used
+                    files_to_delete = await self._find_files_to_clean_with_user_metadata(backup_metadata, original_backup_metadata)
+                    cleaned_targets = {
+                        (
+                            os.path.realpath(os.path.dirname(delete_info["real_path"])),
+                            os.path.basename(delete_info["real_path"]),
+                        )
+                        for delete_info in files_to_delete
+                    }
+
                 # Process each file in archive
                 for archive_path in archive_files:
                     # Archive path is already the correct relative path (e.g., "a0/tmp/settings.json")
@@ -544,9 +564,14 @@ class BackupService:
                         })
                         continue
 
-                    # Check file conflict policy for existing files
-                    if os.path.exists(target_path):
-                        if overwrite_policy == "skip":
+                    # Check file conflict policy for existing files that the
+                    # clean step will not already have removed
+                    if os.path.exists(target_path) and overwrite_policy == "skip":
+                        target_key = (
+                            os.path.realpath(os.path.dirname(target_path)),
+                            os.path.basename(target_path),
+                        )
+                        if target_key not in cleaned_targets:
                             skipped_files.append({
                                 "archive_path": archive_path,
                                 "original_path": original_path,
@@ -561,12 +586,6 @@ class BackupService:
                         "target_path": target_path,
                         "action": "restore"
                     })
-
-                # Handle clean before restore if requested
-                files_to_delete = []
-                if clean_before_restore:
-                    # Use user-edited metadata for clean operations so patterns from ACE editor are used
-                    files_to_delete = await self._find_files_to_clean_with_user_metadata(backup_metadata, original_backup_metadata)
 
                 # Combine delete and restore operations for preview
                 all_operations = files_to_delete + files_to_restore
@@ -682,6 +701,26 @@ class BackupService:
                     if pattern_lines:
                         from pathspec import PathSpec
                         restore_spec = PathSpec.from_lines("gitignore", pattern_lines)
+
+                # Compute the clean list before the conflict check, mirroring
+                # restore_backup, which deletes these files before applying
+                # the overwrite policy. A target the clean step removes is
+                # not a conflict, so the skip policy must not skip it.
+                # Key by resolved parent directory plus basename so a
+                # symlinked root still matches, without treating a different
+                # link to the same file as removing the target.
+                files_to_delete = []
+                cleaned_targets = set()
+                if clean_before_restore:
+                    # Use user-edited metadata for clean operations so patterns from ACE editor are used
+                    files_to_delete = await self._find_files_to_clean_with_user_metadata(backup_metadata, original_backup_metadata)
+                    cleaned_targets = {
+                        (
+                            os.path.realpath(os.path.dirname(delete_info["real_path"])),
+                            os.path.basename(delete_info["real_path"]),
+                        )
+                        for delete_info in files_to_delete
+                    }
 
                 # Process each file in archive
                 for archive_path in archive_files:
