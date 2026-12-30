@@ -841,8 +841,13 @@ def test_a2a_extracts_status_or_artifact_text_when_history_is_empty(monkeypatch)
 def test_a2a_session_key_normalizes_explicit_a2a_path(monkeypatch):
     module = _load_a2a_chat_tool(monkeypatch)
 
-    assert module._session_key("http://localhost:32080/a2a") == "http://localhost:32080"
-    assert module._session_key("http://localhost:32080") == "http://localhost:32080"
+    root = module._session_key("http://localhost:32080")
+    assert module._session_key("http://localhost:32080/a2a") == root
+    assert module._session_key("http://localhost:32080/a2a/") == root
+
+    tokened = module._session_key("http://localhost:32080/a2a/t-peer-token")
+    assert tokened != root
+    assert "peer-token" not in tokened
 
 
 def test_a2a_empty_response_message_is_explicit_failure(monkeypatch):

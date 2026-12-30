@@ -14,6 +14,10 @@ A2A enables direct communication between multiple Agent Zero instances. This all
 > [!NOTE]
 > This guide covers enabling Agent Zero as an A2A server. For API-level integration details, see the [advanced connectivity documentation](../developer/connectivity.md).
 
+An instance works on several A2A messages at the same time, each in its own chat, so a long job does not keep other agents waiting.
+
+Follow-up messages continue the conversation. The answering instance remembers the 100 most recently used conversations until it restarts. It remembers what was said, but not images it looked at or programs it left running.
+
 ## Enabling the A2A Server
 
 ### Step 1: Open A2A Configuration

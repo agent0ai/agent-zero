@@ -19,6 +19,7 @@
   - `async close(self)`
 - Top-level functions:
 - `async connect_to_agent(agent_url: str, timeout: int=...) -> AgentConnection`: Create a connection to a remote agent.
+- `error_text(error: Exception) -> str`: Describe a failure for logs and the agent; never empty, and never includes the URL, which may carry a token.
 - `is_client_available() -> bool`: Check if FastA2A client is available.
 - Notable constants/configuration names: `_PRINTER`.
 

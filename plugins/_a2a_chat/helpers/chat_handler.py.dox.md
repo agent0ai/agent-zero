@@ -10,8 +10,8 @@
 
 ## Runtime Contracts
 
-- Cache peer context IDs in `agent.data["_a2a_sessions"]`. Root and explicit `/a2a` URLs share a cache key. An explicit reset starts a fresh remote conversation.
-- Extract the latest assistant history text before considering status text and artifacts. Use framework prompts for failures.
+- Keep peer context IDs in `agent.data["a2a_sessions"]`, which is saved with the chat, so follow-ups survive a restart of the asking side and work through a middle agent. Keys are hashes of the URL, because it may carry a token. Root and explicit `/a2a` URLs share a key. The ID is stored once the peer accepts the message, so a follow-up still finds a job that failed or outlasted the wait. An explicit reset starts a fresh remote conversation.
+- Extract the latest assistant history text before considering status text and artifacts. Use framework prompts for failures, with the reason from `error_text`.
 
 ## Work Guidance
 
