@@ -11,6 +11,8 @@ CTX_TG_USER_ID = "telegram_user_id"
 CTX_TG_USERNAME = "telegram_username"
 CTX_TG_TYPING_STOP = "_telegram_typing_stop"
 CTX_TG_REPLY_TO = "_telegram_reply_to_message_id"
+CTX_TG_THREAD_ID = "telegram_message_thread_id"
+CTX_TG_FIRST_REPLY = "_telegram_first_reply"
 CTX_TG_STREAM_ENABLED = "telegram_stream_enabled"
 CTX_TG_TOOLS_ENABLED = "telegram_tools_enabled"
 

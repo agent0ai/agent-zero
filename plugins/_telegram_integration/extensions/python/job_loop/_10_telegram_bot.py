@@ -6,7 +6,8 @@ from helpers.errors import format_error
 from helpers.print_style import PrintStyle
 from helpers.notification import NotificationManager, NotificationPriority, NotificationType
 from plugins._telegram_integration.helpers.sandbox import worker
-from plugins._telegram_integration.helpers import scopes
+from plugins._telegram_integration.helpers import reply_routing, scopes
+from plugins._telegram_integration.helpers.constants import CTX_TG_BOT_CFG, CTX_TG_CHAT_ID
 
 
 class TelegramBotManager(Extension):
@@ -180,7 +181,9 @@ def _make_handler(handler_fn):
                 and not _mentions_bot(message, bot_name)
             ):
                 return
-            await handler_fn(event, bot_name, current)
+            target = reply_routing.message_target(message)
+            with reply_routing.use({**target, CTX_TG_CHAT_ID: message.chat.id, CTX_TG_BOT_CFG: current}):
+                await handler_fn(event, bot_name, current)
     return _wrapped
 
 

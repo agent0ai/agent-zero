@@ -142,5 +142,6 @@ def authorized_bot(context):
         return None
     instance = get_bot(context.data.get(CTX_TG_BOT))
     if config and instance and instance.bot.token == config["token"]:
+        remember_config(context, config)
         return instance
     return None

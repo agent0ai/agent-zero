@@ -10,6 +10,7 @@ bots: []
 #   allowed_users: []            # Telegram user IDs or @usernames. Empty = allow all.
 #   admin_users: []              # Allowed users permitted to change plugins or tool policy. Empty = no administrators.
 #   group_mode: mention          # mention (respond when @mentioned or replied to) | all (respond to every message) | off (ignore groups)
+#   reply_to_mode: auto          # auto (original behavior) | off | first | all
 #   welcome_enabled: false       # Send a greeting when someone joins the group
 #   welcome_message: ""          # Welcome template. Use {name} for the new member's name. Default: "Welcome, {name}!"
 #   user_projects: {}            # Map Telegram user_id to project name, e.g. { "123456": "my_project" }

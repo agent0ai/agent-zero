@@ -14,6 +14,8 @@ def get_plugin_config(default=None, **kwargs):
                 raise ValueError(f"Telegram {field} must be a list.")
         if bot.get("group_mode", "mention") not in {"off", "mention", "all"}:
             raise ValueError("Telegram group mode must be off, mention or all.")
+        if bot.get("reply_to_mode", "auto") not in {"auto", "off", "first", "all"}:
+            raise ValueError("Telegram reply mode must be auto, off, first or all.")
         if bot.get("mode", "polling") not in {"polling", "webhook"}:
             raise ValueError("Telegram delivery mode must be polling or webhook.")
         bot["token"] = str(bot.get("token") or "").strip()

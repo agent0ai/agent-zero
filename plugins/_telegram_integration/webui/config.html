@@ -228,6 +228,22 @@
                       </div>
                     </div>
 
+                    <div class="field">
+                      <div class="field-label">
+                        <label class="field-title" :for="'tg-quotes-' + idx">Quoted replies</label>
+                        <div class="field-description">Choose when the bot quotes the incoming message.</div>
+                      </div>
+                      <div class="field-control">
+                        <select :id="'tg-quotes-' + idx" :value="bot.reply_to_mode || 'auto'"
+                          @change="bot.reply_to_mode = $event.target.value">
+                          <option value="auto">Default</option>
+                          <option value="off">Never</option>
+                          <option value="first">First message only</option>
+                          <option value="all">Every message</option>
+                        </select>
+                      </div>
+                    </div>
+
                     <div class="field" x-show="bot.group_mode !== 'off'">
                       <div class="field-label">
                         <div class="field-title">Welcome new members</div>

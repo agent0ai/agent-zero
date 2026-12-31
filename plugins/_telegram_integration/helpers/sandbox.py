@@ -4,6 +4,7 @@ import base64
 from pathlib import Path
 from helpers.sandbox import SandboxError, get_manager
 from helpers.sandbox_worker import SandboxWorker
+from . import reply_routing
 
 worker = SandboxWorker('_telegram_integration', idle_seconds=None)
 
@@ -18,7 +19,7 @@ def events_stamp():
 
 async def rpc(payload):
     # A cancelled control request must not terminate other bots in the shared guest.
-    task = asyncio.create_task(worker.acall(payload))
+    task = asyncio.create_task(reply_routing.deliver(worker.acall, payload))
     try:
         result = await asyncio.shield(task)
     except asyncio.CancelledError:

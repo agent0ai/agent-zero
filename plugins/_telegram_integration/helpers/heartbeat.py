@@ -8,7 +8,7 @@ from contextlib import suppress
 from agent import AgentContext
 from helpers.print_style import PrintStyle
 from plugins._telegram_integration.helpers import telegram_client as tc
-from plugins._telegram_integration.helpers import scopes
+from plugins._telegram_integration.helpers import reply_routing, scopes
 from plugins._telegram_integration.helpers.constants import (
     CTX_TG_CHAT_ID,
     CTX_TG_HEARTBEAT_STOP,
@@ -64,6 +64,7 @@ async def _heartbeat_loop(
         PrintStyle.debug(f"Telegram heartbeat stopped: {exc}")
 
 
+@reply_routing.for_response
 async def _send_heartbeat(context: AgentContext, elapsed_seconds: float) -> bool:
     chat_id = context.data.get(CTX_TG_CHAT_ID)
     bot = scopes.authorized_bot(context)

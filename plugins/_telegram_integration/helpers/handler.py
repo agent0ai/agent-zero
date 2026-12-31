@@ -20,7 +20,7 @@ from initialize import initialize_agent
 from plugins._telegram_integration.helpers import telegram_client as tc
 from plugins._telegram_integration.helpers import command_ui
 from plugins._telegram_integration.helpers import slash_commands
-from plugins._telegram_integration.helpers import scopes
+from plugins._telegram_integration.helpers import reply_routing, scopes
 from plugins._telegram_integration.helpers.bot_manager import get_bot
 from plugins._telegram_integration.helpers.constants import (
     DOWNLOAD_FOLDER,
@@ -32,6 +32,7 @@ from plugins._telegram_integration.helpers.constants import (
     CTX_TG_USERNAME,
     CTX_TG_TYPING_STOP,
     CTX_TG_REPLY_TO,
+    CTX_TG_THREAD_ID,
     CTX_TG_ATTACHMENTS,
     CTX_TG_KEYBOARD,
 )
@@ -204,11 +205,10 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
     )
 
     if context.is_running():
-        # The answer in flight keeps quoting its own message. This one is quoted
-        # once the queue sends it.
+        # Keep this message's quote target and topic on the queue until its turn.
         item = mq.add(
             context, user_msg, attachments,
-            context_updates={CTX_TG_REPLY_TO: message.message_id},
+            context_updates=reply_routing.message_target(message),
         )
         save_tmp_chat(context)
         await _send_with_temp_bot(
@@ -220,7 +220,7 @@ async def handle_message(message: TgMessage, bot_name: str, bot_cfg: dict):
         )
         return
 
-    context.data[CTX_TG_REPLY_TO] = message.message_id
+    context.data.update(reply_routing.message_target(message))
 
     # Start persistent typing indicator (thread-based, works across event loops)
     typing_stop = _start_typing(instance.bot.token, message.chat.id)
@@ -271,6 +271,7 @@ async def handle_callback_query(query: CallbackQuery, bot_name: str, bot_cfg: di
 
     context = await _get_or_create_context_from_user(
         bot_name, bot_cfg, user.id, user.username, query.message.chat.id, str(query.message.chat.type or ""),
+        reply_routing.forum_topic(query.message),
     )
     if not context:
         return
@@ -330,14 +331,14 @@ async def handle_callback_query(query: CallbackQuery, bot_name: str, bot_cfg: di
     if context.is_running():
         mq.add(
             context, user_msg, [],
-            context_updates={CTX_TG_REPLY_TO: query.message.message_id},
+            context_updates=reply_routing.message_target(query.message),
         )
         save_tmp_chat(context)
         if instance:
             await slash_commands.reply(instance.bot.token, query.message.chat.id,
                 query.message.message_id, "Message queued. Use /send to flush it or /steer to intervene.")
         return
-    context.data[CTX_TG_REPLY_TO] = query.message.message_id
+    context.data.update(reply_routing.message_target(query.message))
     mq.log_user_message(context, user_msg, [], message_id=msg_id, source=" (telegram)")
     context.communicate(UserMessage(message=user_msg, id=msg_id))
     save_tmp_chat(context)
@@ -388,6 +389,7 @@ async def _get_or_create_context(
         return None
     return await _get_or_create_context_from_user(
         bot_name, bot_cfg, user.id, user.username, message.chat.id, str(message.chat.type or ""),
+        reply_routing.forum_topic(message),
     )
 
 
@@ -398,6 +400,7 @@ async def _get_or_create_context_from_user(
     username: str | None,
     chat_id: int,
     chat_type: str = "",
+    thread_id: int | None = None,
 ) -> AgentContext | None:
     key = _map_key(bot_name, user_id, chat_id)
 
@@ -408,6 +411,8 @@ async def _get_or_create_context_from_user(
         ctx = get_bound_context(bot_name, user_id, chat_id)
         if ctx:
             ctx.data[CTX_TG_CHAT_TYPE] = chat_type or ctx.data.get(CTX_TG_CHAT_TYPE, "")
+            if not ctx.is_running():
+                ctx.data[CTX_TG_THREAD_ID] = thread_id
             ctx.data[CTX_TG_USERNAME] = username or ""
             scopes.remember_config(ctx, bot_cfg)
             return ctx
@@ -425,6 +430,7 @@ async def _get_or_create_context_from_user(
             ctx.data[CTX_TG_BOT] = bot_name
             scopes.remember_config(ctx, bot_cfg)
             ctx.data[CTX_TG_CHAT_ID] = chat_id
+            ctx.data[CTX_TG_THREAD_ID] = thread_id
             ctx.data[CTX_TG_CHAT_TYPE] = chat_type
             ctx.data[CTX_TG_USER_ID] = user_id
             ctx.data[CTX_TG_USERNAME] = username or ""
@@ -539,6 +545,7 @@ async def _download_attachments(bot, message: TgMessage, bot_name: str = "") -> 
 
 # Reply sending (called from process_chain_end extension)
 
+@reply_routing.for_response
 async def send_telegram_reply(
     context: AgentContext,
     response_text: str,
