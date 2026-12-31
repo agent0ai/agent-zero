@@ -44,6 +44,7 @@
 - `fw.msg_reasoning_only.md` and `fw.msg_reasoning_only_response.md` own the reasoning-only turn warning pair used by `extensions/python/message_loop_result/_20_empty_response.py`.
 - `fw.msg_misformat.md` and `fw.msg_misformat_response.md` own the non-action prose warning pair used by `extensions/python/message_loop_result/_20_empty_response.py`, while `agent.py` also reads `fw.msg_misformat.md` for dispatch-time misformat handling; the second file carries the user-facing `util` notice.
 - `fw.msg_output_limit.md` and `fw.msg_output_limit_response.md` own the output-limit truncation warning pair used by `extensions/python/message_loop_result/_05_truncated_response.py`.
+- `fw.parallel_jobs_finished.md` owns the automatic turn message sent by `wake_when_jobs_finish(...)` and renders only `{{jobs}}`; it must say that the user did not write it.
 - `fw.tool_not_found.md` owns the unknown-tool notice and renders only `{{tool_name}}`; callers must not append a tool catalog.
 
 ## Work Guidance

@@ -16,6 +16,8 @@
 - `start_parallel_jobs(...)`
 - `await_parallel_jobs(...)`
 - `cancel_parallel_jobs(...)`
+- `jobs_to_wake_for(...)`
+- `wake_when_jobs_finish(...)`
 - `build_parallel_jobs_extras(...)`
 - `format_parallel_results(...)`
 
@@ -53,6 +55,7 @@
 
 - The parent context stores in-flight jobs under a private data key; collected terminal jobs are removed from that registry. Resetting or removing the chat stops the jobs still running and drops the registry, through `stop_parallel_jobs(...)` and the `AgentContext` reset/remove start hooks. Stopping or nudging an agent while it waits stops the jobs it waits for, as a direct `call_subordinate` does; jobs it is not waiting for, and those outliving a turn, keep running.
 - `wait=True` starts jobs and awaits them before returning until all requested jobs finish or the wait timeout is reached; the timeout stops waiting but does not cancel running jobs.
+- `wake_when_jobs_finish(...)` starts one new turn in a user chat when a job outlives the turn that ended before it, so its result does not wait for the next user message. `process_chain_end` starts it, so a stopped or failed turn is not continued. It polls beside the idle chat and never intervenes in a running turn; queued user messages go first, and any other new turn ends the wait. Each job wakes its chat once, collected and cancelled jobs never do, and `MAX_CONSECUTIVE_WAKES` bounds automatic turns until the user writes.
 - `collect` returns already-finished job results without waiting; `await` waits for requested job IDs.
 - `QUICK_RESULT_GRACE_SECONDS` is how long a `wait=false` start lingers so quick jobs return inline instead of costing a second call.
 - Only a running job can be cancelled, which marks it terminal and kills its `DeferredTask`. Never kill the task of a finished job: a finished subordinate's chat reuses it for later messages. Cancelling a finished job returns its result, and an unknown job ID cancels nothing. Direct-worker finally owns context cleanup on its event loop; collection/cancellation must not race it with a second context reset.

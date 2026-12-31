@@ -90,6 +90,10 @@ box to steer the current chat:
 | **Compact** | Summarize a long conversation to reduce the context it uses. |
 | **+ → History / Context** | Inspect the conversation history or the current model context. |
 
+The agent can leave long work running in the background, answer you, and start a new
+turn by itself when that work finishes. If you stop a run, the work it left open does
+not start a new turn.
+
 ![Chat actions including History, Context, Goal mode, and Skills](../res/usage/webui/chat-actions-current.png)
 
 When a result includes a file link, open it to inspect the artifact. Use a
