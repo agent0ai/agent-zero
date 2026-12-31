@@ -155,7 +155,13 @@ class ParallelTool(Tool):
                 collect=False,
                 wait=wait,
             )
-            self._collect_job_ids = [result["job_id"] for result in results]
+            # Jobs can finish during intervention handling before after_execution.
+            # Only consume results included in this response.
+            self._collect_job_ids = [
+                result["job_id"]
+                for result in results
+                if result["state"] in parallel_tools.TERMINAL_STATES
+            ]
             if raw_calls is None:
                 self._log_action(action or "await", results, pending_step)
             return Response(

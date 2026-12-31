@@ -1294,6 +1294,50 @@ async def test_parallel_tool_keeps_wrapper_out_of_visible_log() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("state, field", [("success", "result"), ("error", "error")])
+async def test_parallel_collect_keeps_results_that_arrive_after_the_snapshot(state, field) -> None:
+    from tools.parallel import ParallelTool
+
+    history = []
+
+    class HistoryAgent(_FakeAgent):
+        def hist_add_tool_result(self, tool_name, tool_result, **kwargs):
+            history.append(tool_result)
+
+        def hist_add_message(self, ai, content, tokens=0, **kwargs):
+            history.append(content)
+
+    agent = HistoryAgent()
+    ready = parallel_tools.ParallelJob(
+        "ready", "ctx", 0, "call_subordinate", {}, "subordinate", state="success", result="done"
+    )
+    late = parallel_tools.ParallelJob(
+        "late", "ctx", 1, "vision_load", {}, "tool", state="running"
+    )
+    jobs = {ready.id: ready, late.id: late}
+    agent.context.set_data(parallel_tools.PARALLEL_JOBS_KEY, jobs)
+    tool = ParallelTool(agent, "parallel", None, {}, "", None)  # type: ignore[arg-type]
+
+    response = await tool.execute(action="collect", job_ids=[ready.id, late.id])
+    # A worker can finish while the agent handles interventions before after_execution.
+    if state == "success":
+        late.parent_history.append(("image", 1500))
+    parallel_tools._finish_job(late, state, **{field: "late reply"})
+    await tool.after_execution(response)
+
+    assert [job["state"] for job in history[0]["jobs"]] == ["success", "running"]
+    assert list(jobs) == [late.id]
+    assert len(history) == 1
+
+    response = await tool.execute(action="collect", job_ids=[late.id])
+    await tool.after_execution(response)
+
+    assert history[1]["jobs"][0][field] == "late reply"
+    assert history[2:] == (["image"] if state == "success" else [])
+    assert not jobs
+
+
+@pytest.mark.asyncio
 async def test_parallel_collect_promotes_history_after_wrapper_result() -> None:
     from tools.parallel import ParallelTool
 

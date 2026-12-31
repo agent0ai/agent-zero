@@ -39,7 +39,7 @@
 - A blocking `await`/`wait` on existing jobs first logs a pending process step whose heading leads with the action label (`Awaiting parallel jobs`, `Collecting parallel jobs`) and finishes the same log item in place with the matching heading when the wait resolves; a failed wait updates the same row into the error process step instead of leaving a lingering active row, while a user intervention finishes it as `Stopped awaiting parallel jobs` and re-raises, since the jobs keep running; pending and finished process steps carry the resolved action (`await` when the request named none), while error process steps leave `action` out of their kvps when the request named none.
 - Step logging stays best-effort: a failed log or update call warns through `PrintStyle` instead of failing the tool or staying silent.
 - A parent waiting on jobs polls `agent.handle_intervention()` between polls, so queued interventions and pauses reach the parent while jobs run.
-- Terminal direct jobs are collected after the wrapper result enters model history. Any explicitly queued parent-history messages are appended next, preserving result-before-content ordering for native multimodal tools.
+- Collect only jobs reported as terminal in the wrapper response, after it enters model history. Jobs reported as pending or running stay available for the next call even if they finish before history is written. Append queued parent messages with their terminal result, preserving result-before-content ordering for native multimodal tools.
 
 ## Key Concepts
 
