@@ -1,5 +1,6 @@
 folder_view: true
 sort_by: created
+new_chat_position: bottom
 project_filter: '*'
 status_filter: all
 activity_filter: all

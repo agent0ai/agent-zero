@@ -41,6 +41,12 @@
               <option value="name">Name</option><option value="manual">Manual order</option>
             </select>
           </label>
+          <label class="sidebar-option-field" x-show="$store.sidebarFolders.config.sort_by === 'manual'"><span>New chat position</span>
+            <select :value="$store.sidebarFolders.config.new_chat_position" :disabled="$store.sidebarFolders.busy"
+              @change="$store.sidebarFolders.setConfig({ new_chat_position: $event.target.value })">
+              <option value="top">Top</option><option value="bottom">Bottom</option>
+            </select>
+          </label>
           <label class="sidebar-option-field"><span>Project</span>
             <select :value="$store.sidebarFolders.config.project_filter" :disabled="$store.sidebarFolders.busy"
               @change="$store.sidebarFolders.setConfig({ project_filter: $event.target.value })">

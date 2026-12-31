@@ -21,6 +21,17 @@ def test_layout_persists_independent_lists_and_rejects_bad_input(monkeypatch):
     for ids in (["a", "a"], [None], "a", ["x" * 513]):
         assert call(action="save", kind="chat", ids=ids).status_code == 400
     assert call(action="save", kind="invalid", ids=[]).status_code == 400
+    assert call(action="save", kind="task", ids=["t"])["ok"]
+    for chat_id in ("first", "second", "first"):
+        assert call(action="prepend_chat", chat_id=chat_id)["ok"]
+    expected = {"chat": ["second", "first", "c2", "c1"], "project": ["b", "", "a"], "task": ["t"]}
+    assert call()["order"] == expected
+    for invalid in (None, 42, "", "   ", "x" * 513):
+        assert call(action="prepend_chat", chat_id=invalid).status_code == 400
+    assert call()["order"] == expected
+    saved["chat"] = [str(i) for i in range(10000)]
+    assert call(action="prepend_chat", chat_id="extra").status_code == 400
+    assert len(saved["chat"]) == 10000
 
 
 def test_chat_moves_keep_parallel_family_and_restore_failed_moves(monkeypatch):
