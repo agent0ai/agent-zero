@@ -113,6 +113,15 @@ class TaskSchedule(BaseModel):
             raise InvalidCronSchedule(f"Invalid cron schedule: {exc}") from exc
 
 
+_PLAN_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _plan_instant(dt: datetime) -> timedelta:
+    # Subtract in UTC to distinguish both sides of a DST fold without
+    # constructing an out-of-range UTC datetime near year 1 or 9999.
+    return _localize_task_datetime(dt) - _PLAN_EPOCH
+
+
 class TaskPlan(BaseModel):
     todo: list[datetime] = Field(default_factory=list)
     in_progress: datetime | None = None
@@ -125,40 +134,49 @@ class TaskPlan(BaseModel):
         in_progress: datetime | None = None,
         done: list[datetime] | None = None,
     ):
-        todo = list(todo or [])
-        done = list(done or [])
-        if todo:
-            for idx, dt in enumerate(todo):
-                todo[idx] = _localize_task_datetime(dt)
-        if in_progress:
-            in_progress = _localize_task_datetime(in_progress)
-        if done:
-            for idx, dt in enumerate(done):
-                done[idx] = _localize_task_datetime(dt)
-        return cls(todo=todo, in_progress=in_progress, done=done)
+        return cls(todo=todo or [], in_progress=in_progress, done=done or [])
+
+    def model_post_init(self, context: Any) -> None:
+        # Saved JSON and YAML plans are loaded directly, bypassing create().
+        self.done = [_localize_task_datetime(dt) for dt in self.done]
+        if self.in_progress is not None:
+            self.in_progress = _localize_task_datetime(self.in_progress)
+        self._normalize_todo()
+
+    def _normalize_todo(self) -> None:
+        # Compare instants in UTC but retain the original offsets for display.
+        reserved = {_plan_instant(dt) for dt in self.done}
+        if self.in_progress is not None:
+            reserved.add(_plan_instant(self.in_progress))
+        pending: dict[timedelta, datetime] = {}
+        for dt in self.todo:
+            launch = _localize_task_datetime(dt)
+            instant = _plan_instant(launch)
+            if instant not in reserved:
+                pending.setdefault(instant, launch)
+        self.todo = [pending[instant] for instant in sorted(pending)]
 
     def add_todo(self, launch_time: datetime):
-        launch_time = _localize_task_datetime(launch_time)
         self.todo.append(launch_time)
-        self.todo = sorted(self.todo)
+        self._normalize_todo()
 
     def set_in_progress(self, launch_time: datetime):
-        launch_time = _localize_task_datetime(launch_time)
-        if launch_time not in self.todo:
-            raise ValueError(f"Launch time {launch_time} not in todo list")
-        self.todo.remove(launch_time)
-        self.todo = sorted(self.todo)
-        self.in_progress = launch_time
+        instant = _plan_instant(launch_time)
+        for index, dt in enumerate(self.todo):
+            if _plan_instant(dt) == instant:
+                self.in_progress = self.todo.pop(index)
+                return
+        raise ValueError(f"Launch time {launch_time} not in todo list")
 
     def set_done(self, launch_time: datetime):
-        launch_time = _localize_task_datetime(launch_time)
-        if launch_time != self.in_progress:
+        instant = _plan_instant(launch_time)
+        if self.in_progress is None or instant != _plan_instant(self.in_progress):
             raise ValueError(f"Launch time {launch_time} is not the same as in progress time {self.in_progress}")
-        if launch_time in self.done:
+        if any(_plan_instant(dt) == instant for dt in self.done):
             raise ValueError(f"Launch time {launch_time} already in done list")
+        self.done.append(self.in_progress)
+        self.done.sort(key=_plan_instant)
         self.in_progress = None
-        self.done.append(launch_time)
-        self.done = sorted(self.done)
 
     def get_next_launch_time(self) -> datetime | None:
         return self.todo[0] if self.todo else None
@@ -167,7 +185,7 @@ class TaskPlan(BaseModel):
         next_launch_time = self.get_next_launch_time()
         if next_launch_time is None:
             return None
-        if _now() > next_launch_time:
+        if _plan_instant(_now()) > _plan_instant(next_launch_time):
             return next_launch_time
         return None
 
