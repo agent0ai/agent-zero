@@ -64,6 +64,7 @@
 - Resolution performs no model calls and logs no secrets.
 - Prompt and native-schema batches reuse their freshly loaded policy while
   runtime execution gates continue to resolve current policy independently.
+- Subordinate agents intersect their own profile policy with their superior chain's effective policy so delegation to a more permissive profile cannot widen tool access. Separate-context subordinates persist the ancestor policy layers in `context.data["inherited_tool_policy"]` so restrictions hold even when reloaded without the parent context in memory.
 
 ## Verification
 

@@ -528,6 +528,16 @@ async def _run_direct_tool_job(parent_context_id: str, job: ParallelJob) -> str:
             "chat_model_override",
             parent_context.get_data("chat_model_override"),
         )
+        from helpers import tool_policy
+
+        parent_agent = job.parent_agent or parent_context.agent0
+        inherited_layers = tool_policy.serialize_inherited_policy(
+            tool_policy.get_policy(parent_agent)
+        )
+        if inherited_layers:
+            worker_context.set_data(
+                tool_policy.INHERITED_TOOL_POLICY_DATA_KEY, inherited_layers
+            )
         job.worker_context_id = worker_context.id
         _copy_project(parent_context, worker_context)
 

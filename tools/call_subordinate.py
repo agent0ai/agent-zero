@@ -1,7 +1,7 @@
 import asyncio
 
 from agent import Agent, AgentContext, UserMessage
-from helpers import message_queue, persist_chat, projects, subagents
+from helpers import message_queue, persist_chat, projects, subagents, tool_policy
 from helpers.errors import RepairableException
 from helpers.tool import Tool, Response, coerce_bool
 from initialize import initialize_agent
@@ -46,6 +46,18 @@ def _validate_subordinate_profile(agent: Agent, profile: str) -> str:
     )
 
 
+def _persist_inherited_tool_policy(parent: Agent, subordinate: Agent) -> None:
+    if subordinate.context is parent.context:
+        return
+    parent_policy = tool_policy.get_policy(parent)
+    existing = subordinate.context.get_data(tool_policy.INHERITED_TOOL_POLICY_DATA_KEY)
+    prior_policies = existing if isinstance(existing, list) else ([existing] if isinstance(existing, dict) else [])
+    combined = tool_policy.intersect_policies(*prior_policies, parent_policy)
+    layers = tool_policy.serialize_inherited_policy(combined)
+    if layers:
+        subordinate.context.set_data(tool_policy.INHERITED_TOOL_POLICY_DATA_KEY, layers)
+
+
 def _register_subordinate(parent: Agent, subordinate: Agent, slot: str) -> None:
     subordinates = parent.get_data(SUBORDINATES_DATA_KEY)
     if not isinstance(subordinates, dict):
@@ -53,6 +65,7 @@ def _register_subordinate(parent: Agent, subordinate: Agent, slot: str) -> None:
         parent.set_data(SUBORDINATES_DATA_KEY, subordinates)
     subordinates[subordinate.context.id] = subordinate
     subordinate.set_data(Agent.DATA_NAME_SUPERIOR, parent)
+    _persist_inherited_tool_policy(parent, subordinate)
     if slot == DEFAULT_SUBORDINATE_SLOT and subordinate.context is parent.context:
         parent.set_data(Agent.DATA_NAME_SUBORDINATE, subordinate)
 
@@ -159,6 +172,7 @@ def get_or_create_subordinate(
         if label and subordinate.context is not parent.context:
             subordinate.context.name = label
             subordinate.context.set_output_data(CHILD_PARENT_CONTEXT_LABEL_KEY, label)
+        _persist_inherited_tool_policy(parent, subordinate)
         return subordinate
 
     override_settings = {"agent_profile": requested_profile} if requested_profile else None
