@@ -43,7 +43,7 @@ DEFAULT_CODEX_MODEL = "gpt-5.5"
 CODEX_ORIGINATOR = "codex_cli_rs"
 # Auto mode follows the npm release channel of the Codex CLI.
 CODEX_LATEST_URL = "https://registry.npmjs.org/@openai/codex/latest"
-CODEX_FALLBACK_VERSION = "0.177.4"
+CODEX_FALLBACK_VERSION = "0.180.0"
 CODEX_VERSION_TTL_SECONDS = 3600
 CLIENT_METADATA_INSTALLATION_ID = "x-codex-installation-id"
 CLIENT_METADATA_WINDOW_ID = "x-codex-window-id"
