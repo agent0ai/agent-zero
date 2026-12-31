@@ -17,9 +17,7 @@
             @keydown.space.self.prevent="$store.sidebar.toggleSection('tasks')"
             x-effect="!$store.sidebar.isSectionOpen('tasks') ? $el.classList.add('collapsed') : $el.classList.remove('collapsed')">
           Tasks
-          <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-            <path d="M8 4l8 8-8 8" />
-          </svg>
+          <x-icon class="arrow-icon" name="chevron_right"></x-icon>
         </h3>
         <div class="collapse" id="tasks-collapse"
              x-effect="$store.sidebar.syncSection('tasks', $el)">

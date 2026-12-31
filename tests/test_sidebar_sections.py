@@ -316,8 +316,15 @@ def test_sections_fold_at_once_and_keep_their_chevrons_in_one_column() -> None:
     folded_arrow = _grouped_rule(index_css, ".section-header-collapsible.collapsed .arrow-icon")
     assert "transform: rotate(0deg);" in folded_arrow
 
+    # the chevrons are shared icons in the colour, size and column of the header actions
+    for markup in (chats, tasks, preferences):
+        assert '<x-icon class="arrow-icon" name="chevron_right"></x-icon>' in markup
+    assert "color: var(--color-primary);" in arrow
+    assert "font-size: 1.125rem;" in arrow
+    assert "margin-right: var(--spacing-xs);" in arrow
+
     # the Chats chevron closes its header row after the header actions
-    assert "padding-right: calc(16px + var(--spacing-xs));" in _rule(chats, ".chats-list-container .section-header-row")
+    assert "padding-right: calc(1.75rem + var(--spacing-xs));" in _rule(chats, ".chats-list-container .section-header-row")
     arrow = _rule(chats, ".chats-list-container .section-header-row .arrow-icon")
     assert "position: absolute;" in arrow
     assert "right: 0;" in arrow

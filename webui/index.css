@@ -1438,11 +1438,19 @@ x-icon[name="stop"] {
   transition: height .35s ease;
 }
 
-/* Chevron rotation follows the section header's collapsed class */
+/* Section chevrons match the header action icons and sit in the same icon column;
+   their rotation follows the section header's collapsed class */
 .section-header-collapsible .arrow-icon,
 .pref-header .arrow-icon {
+  margin-right: var(--spacing-xs);
+  color: var(--color-primary);
+  font-size: 1.125rem;
   transform: rotate(90deg);
-  transition: transform .15s ease;
+  transition: transform .15s ease, color .18s ease;
+}
+.section-header-collapsible:hover .arrow-icon,
+.pref-header:hover .arrow-icon {
+  color: var(--color-text);
 }
 .section-header-collapsible.collapsed .arrow-icon,
 .pref-header.collapsed .arrow-icon {

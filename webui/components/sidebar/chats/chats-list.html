@@ -20,9 +20,7 @@
               @keydown.space.self.prevent="$store.sidebar.toggleSection('chats')"
               x-effect="!$store.sidebar.isSectionOpen('chats') ? $el.classList.add('collapsed') : $el.classList.remove('collapsed')">
             Chats
-            <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <path d="M8 4l8 8-8 8" />
-            </svg>
+            <x-icon class="arrow-icon" name="chevron_right"></x-icon>
           </h3>
           <div class="chats-header-actions">
             <!-- New Chat Button -->
@@ -68,7 +66,7 @@
       top: 0;
       flex-shrink: 0;
       margin-bottom: var(--spacing-xs);
-      padding-right: calc(16px + var(--spacing-xs));
+      padding-right: calc(1.75rem + var(--spacing-xs));
       cursor: pointer;
       z-index: 10;
     }
@@ -90,7 +88,7 @@
       position: absolute;
       right: 0;
       top: 50%;
-      margin-top: -8px;
+      margin-top: -0.5625rem;
     }
 
     /* Chats list container and items */
