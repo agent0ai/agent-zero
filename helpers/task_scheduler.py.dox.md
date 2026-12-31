@@ -85,6 +85,7 @@
 
 ## Runtime Contracts
 
+- Planned tasks run once per distinct launch instant, earliest first. Creation, JSON/YAML reload and `add_todo` exclude completed and in-progress times from `todo`. Equal instants with different UTC offsets share one slot. Both occurrences of a repeated local hour remain distinct. Explicit retries remain available.
 - Recurring tasks persist `schedule_anchor`, the timestamp after which to find the next cron occurrence. Idle overdue tasks run once on the next tick, coalescing all missed occurrences. No startup-specific runner or one-minute lookback is used. The displayed `next_run` retains the overdue occurrence until it is claimed.
 - Legacy tasks without an anchor use the latest of creation, update and last-run timestamps. JSON/YAML persistence and public serializers preserve the anchor. Cron arithmetic uses the task timezone and a UTC duration so crossing a daylight-saving offset does not shift the scheduled local hour.
 - Creating a recurring task or saving schedule edits validates cron before persistence. A saved task with invalid cron stays editable, reports `schedule_error` and a null `next_run`, and is skipped by automatic dispatch. Reading it preserves its stored state and last result. Valid recurring tasks serialize `schedule_error` as null.
@@ -105,7 +106,7 @@
 
 ## Key Concepts
 
-- Important called helpers/classes observed in the source: `nest_asyncio.apply`, `TypeVar`, `str.strip`, `callable`, `datetime.now`, `tzinfo.localize`, `Field`, `PrivateAttr`, `Localization.get.serialize_datetime`, `normalize_schedule_timezone`, `Localization.get.get_timezone`, `pytz.timezone`, `now`, `localize`, `cls`, `_localize_task_datetime`, `self.todo.remove`, `self.get_next_launch_time`, `super.__init__`, `threading.RLock`.
+- Important called helpers/classes observed in the source: `nest_asyncio.apply`, `TypeVar`, `str.strip`, `callable`, `datetime.now`, `tzinfo.localize`, `Field`, `PrivateAttr`, `Localization.get.serialize_datetime`, `normalize_schedule_timezone`, `Localization.get.get_timezone`, `pytz.timezone`, `now`, `localize`, `cls`, `_localize_task_datetime`, `self.todo.pop`, `self.get_next_launch_time`, `super.__init__`, `threading.RLock`.
 - Keep request/response, tool, or helper semantics documented here at the same time as source changes.
 
 ## Work Guidance
@@ -120,6 +121,7 @@
 - Related tests observed by source search:
   - `tests/test_task_scheduler_timezone.py`
   - `tests/test_task_scheduler_catchup.py`
+  - `tests/test_task_scheduler_planned.py`
   - `tests/test_task_scheduler_recovery.py`
   - `tests/test_task_scheduler_context_task.py`
   - `tests/test_scheduler_editor.py`
