@@ -13,6 +13,13 @@ except ImportError:
 _PRINTER = PrintStyle(italic=True, font_color="cyan", padding=False)
 
 
+def error_text(error: Exception) -> str:
+    """Say what went wrong. Timeouts and dropped connections carry no text of their own."""
+    if isinstance(error, httpx.TimeoutException):
+        return "The agent did not answer in time; it may be busy."
+    return str(error) or type(error).__name__
+
+
 class AgentConnection:
     """Helper class for connecting to and communicating with other Agent Zero instances via FastA2A."""
 
@@ -64,8 +71,8 @@ class AgentConnection:
                         _PRINTER.print(f"Retrieved agent card from {root_url}")
                     except Exception:
                         pass  # swallow, will re-raise below
-                _PRINTER.print(f"[!] Could not connect to {self.agent_url}\n    → Ensure the server is running and reachable.\n    → Full error: {e}")
-                raise RuntimeError(f"Could not retrieve agent card: {e}")
+                _PRINTER.print(f"[!] Could not connect to {self.agent_url}\n    → Ensure the server is running and reachable.\n    → Full error: {error_text(e)}")
+                raise RuntimeError(f"Could not retrieve agent card: {error_text(e)}")
 
         return self._agent_card  # type: ignore
 
@@ -115,7 +122,7 @@ class AgentConnection:
                 pass  # ignore if structure differs
             return response  # type: ignore
         except Exception as e:
-            _PRINTER.print(f"[A2A] Error sending message: {e}")
+            _PRINTER.print(f"[A2A] Error sending message: {error_text(e)}")
             raise
 
     async def get_task(self, task_id: str) -> Dict[str, Any]:
@@ -131,8 +138,8 @@ class AgentConnection:
             response = await self._a2a_client.get_task(task_id)  # type: ignore
             return response  # type: ignore
         except Exception as e:
-            _PRINTER.print(f"Failed to get task {task_id}: {e}")
-            raise RuntimeError(f"Failed to get task: {e}")
+            _PRINTER.print(f"Failed to get task {task_id}: {error_text(e)}")
+            raise RuntimeError(f"Failed to get task: {error_text(e)}")
 
     async def wait_for_completion(self, task_id: str, poll_interval: int = 2, max_wait: int = 300) -> Dict[str, Any]:
         """Wait for a task to complete and return the final result.

@@ -58,6 +58,7 @@ def _load_fasta2a_server(monkeypatch):
         (),
         {"remove": staticmethod(lambda *args, **kwargs: None)},
     )
+    agent_stub.Agent = object
     agent_stub.UserMessage = lambda **kwargs: types.SimpleNamespace(**kwargs)
     agent_stub.AgentContextType = types.SimpleNamespace(BACKGROUND="background")
     monkeypatch.setitem(sys.modules, "agent", agent_stub)
@@ -67,6 +68,7 @@ def _load_fasta2a_server(monkeypatch):
     monkeypatch.setitem(sys.modules, "initialize", initialize_stub)
 
     persist_chat_stub = types.ModuleType("helpers.persist_chat")
+    persist_chat_stub.export_json_chat = persist_chat_stub.load_json_chats = lambda *args, **kwargs: None
     persist_chat_stub.remove_chat = lambda *args, **kwargs: None
     monkeypatch.setitem(sys.modules, "helpers.persist_chat", persist_chat_stub)
 

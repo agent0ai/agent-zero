@@ -15,7 +15,7 @@
 
 ## Local Contracts
 
-- Session state is stored on `agent.data["_a2a_sessions"]`, keyed by a normalized agent URL that strips an explicit `/a2a` suffix.
+- Session state is stored on `agent.data["a2a_sessions"]` and saved with the chat, keyed by a hash of the normalized agent URL that strips an explicit `/a2a` suffix. Never store the URL itself: it may carry a token.
 - The callable is available after the chat loads `a2a-chat`. Tool Access retains `plugin:_a2a_chat:a2a_chat` and the existing `local:a2a_chat` alias for both allows and denials.
 - The `reset` argument coerces through the shared `coerce_bool` helper instead of returning a repairable error; absent and unrecognized values default to `false`, while numbers retain their truthiness.
 - Remote text extraction prefers the newest assistant history message, then status message, then artifacts; an empty extraction returns a distinct failed-response error instead of success.

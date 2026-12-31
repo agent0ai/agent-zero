@@ -8,7 +8,9 @@ import contextlib
 from datetime import datetime, timezone
 import hmac
 import threading
+from weakref import WeakValueDictionary
 
+import anyio
 from helpers import settings, projects
 from pydantic import ValidationError
 from starlette.responses import JSONResponse, Response as StarletteResponse
@@ -16,9 +18,9 @@ from starlette.requests import Request
 
 # Local imports
 from helpers.print_style import PrintStyle
-from agent import AgentContext, UserMessage, AgentContextType
+from agent import Agent, AgentContext, UserMessage, AgentContextType
 from initialize import initialize_agent
-from helpers.persist_chat import remove_chat
+from helpers.persist_chat import export_json_chat, load_json_chats, remove_chat
 
 # Import FastA2A
 try:
@@ -65,15 +67,27 @@ except ImportError:  # pragma: no cover – library not installed
 
 _PRINTER = PrintStyle(italic=True, font_color="purple", padding=False)
 
+# Peers never say when a conversation is over, so only the most recently used ones are kept.
+MAX_CONVERSATIONS = 100
+
 
 class AgentZeroStorage(InMemoryStorage):  # type: ignore[misc]
-    """Task statuses stamped in UTC: A2A 1.0 clients parse RFC 3339 timestamps (datalayer/fasta2a#73)."""
+    """Task statuses stamped in UTC: A2A 1.0 clients parse RFC 3339 timestamps (datalayer/fasta2a#73).
+
+    Each A2A context holds its exported chat, for the newest `MAX_CONVERSATIONS`.
+    """
 
     async def submit_task(self, context_id, message):
         return _stamp(await super().submit_task(context_id, message))
 
     async def update_task(self, task_id, state, new_artifacts=None, new_messages=None):
         return _stamp(await super().update_task(task_id, state, new_artifacts, new_messages))
+
+    async def update_context(self, context_id, context):
+        self.contexts.pop(context_id, None)
+        await super().update_context(context_id, context)
+        while len(self.contexts) > MAX_CONVERSATIONS:
+            del self.contexts[next(iter(self.contexts))]
 
 
 _JSONRPC_ERRORS = {
@@ -127,9 +141,30 @@ class AgentZeroWorker(Worker):  # type: ignore[misc]
     def __init__(self, broker, storage):
         super().__init__(broker=broker, storage=storage)
         self.storage = storage
+        self._running: dict[str, anyio.CancelScope] = {}
+        self._turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    async def _loop(self) -> None:
+        # The library handles one operation at a time and holds back the reply to every further
+        # request meanwhile. Each task has its own chat, so they run side by side like other chats.
+        async with anyio.create_task_group() as operations:
+            async for operation in self.broker.receive_task_operations():
+                operations.start_soon(self._handle_task_operation, operation)
 
     async def run_task(self, params: Any) -> None:  # params: TaskSendParams
-        """Execute a task by processing the message through Agent Zero."""
+        """Execute a task until it ends or is canceled."""
+        task_id = params['id']
+        # Messages of one conversation take turns, so each one sees the answers before it
+        turn = self._turns.setdefault(params['context_id'], asyncio.Lock())
+        try:
+            with anyio.CancelScope() as self._running[task_id]:
+                async with turn:
+                    await self._process_task(params)
+        finally:
+            del self._running[task_id]
+
+    async def _process_task(self, params: Any) -> None:
+        """Process the message through Agent Zero."""
         context = None
         try:
             task_id = params['id']
@@ -138,14 +173,16 @@ class AgentZeroWorker(Worker):  # type: ignore[misc]
             await self.storage.update_task(task_id=task_id, state='working')  # type: ignore[attr-defined]
             await self.publish_status(task_id, context_id, 'working')  # type: ignore[attr-defined]
 
-            _PRINTER.print(f"[A2A] Processing task {task_id} with new temporary context")
+            _PRINTER.print(f"[A2A] Processing task {task_id}")
 
             # Convert A2A message to Agent Zero format
             agent_message = self._convert_message(message)
 
-            # Always create new temporary context for this A2A conversation
-            cfg = initialize_agent()
-            context = AgentContext(cfg, type=AgentContextType.BACKGROUND)
+            # Each task runs in a temporary chat, which picks up where its conversation left off
+            if saved := await self.storage.load_context(context_id):  # type: ignore[attr-defined]
+                context = AgentContext.get(load_json_chats([saved])[0])
+            else:
+                context = AgentContext(initialize_agent(), type=AgentContextType.BACKGROUND)
 
             # Project from the request or message metadata; the URL project is injected into the message
             metadata = {**(params.get('metadata') or {}), **(message.get('metadata') or {})}
@@ -183,12 +220,7 @@ class AgentZeroWorker(Worker):  # type: ignore[misc]
             await self.publish_status(task_id, context_id, 'completed', message=response_message)  # type: ignore[attr-defined]
             await self.broker.event_bus.close(task_id)  # type: ignore[attr-defined]
 
-            # Clean up context like non-persistent MCP chats
-            context.reset()
-            AgentContext.remove(context.id)
-            remove_chat(context.id)
-
-            _PRINTER.print(f"[A2A] Completed task {task_id} and cleaned up context")
+            _PRINTER.print(f"[A2A] Completed task {task_id}")
 
         except Exception as e:
             _PRINTER.print(f"[A2A] Error processing task {params.get('id', 'unknown')}: {e}")
@@ -197,20 +229,35 @@ class AgentZeroWorker(Worker):  # type: ignore[misc]
                 state='failed'
             )
 
-            # Clean up context even on failure to prevent resource leaks
+        finally:
+            # Stop and remove the chat like non-persistent MCP chats, also after a cancel
             if context:
+                await self._save_conversation(params['context_id'], context)
                 context.reset()
                 AgentContext.remove(context.id)
                 remove_chat(context.id)
-                _PRINTER.print(f"[A2A] Cleaned up failed context {context.id}")
+
+    async def _save_conversation(self, context_id: str, context: AgentContext) -> None:
+        """Keep what was said for the next message. The chat's files and shells go away with it."""
+        try:
+            context.kill_process()
+            agent = context.agent0
+            while agent:
+                agent.history.remove_all_embeds()  # their images are in the chat's folder
+                agent = agent.get_data(Agent.DATA_NAME_SUBORDINATE)
+            await self.storage.update_context(context_id, export_json_chat(context))  # type: ignore[attr-defined]
+        except Exception as e:
+            _PRINTER.print(f"[A2A] Could not save the conversation: {e}")
 
     async def cancel_task(self, params: Any) -> None:  # params: TaskIdParams
-        """Cancel a running task."""
+        """Cancel a running task. Unknown and finished ones stay as they are."""
         task_id = params['id']
+        running = self._running.get(task_id)
+        if not running:
+            return
         _PRINTER.print(f"[A2A] Cancelling task {task_id}")
         await self.storage.update_task(task_id=task_id, state='canceled')  # type: ignore[attr-defined]
-
-        # Note: No context cleanup needed since contexts are always temporary and cleaned up in run_task
+        running.cancel()
 
     def build_message_history(self, history: List[Any]) -> List[Message]:  # type: ignore
         # Not used in this simplified implementation

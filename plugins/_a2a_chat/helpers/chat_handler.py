@@ -1,18 +1,19 @@
+import hashlib
 import uuid
 from typing import Any
 
 from helpers.tool import Tool, Response, coerce_bool
 from helpers.print_style import PrintStyle
 from helpers.strings import truncate_text
-from plugins._a2a_chat.helpers.fasta2a_client import connect_to_agent, is_client_available
+from plugins._a2a_chat.helpers.fasta2a_client import connect_to_agent, error_text, is_client_available
 
 
 def _session_key(agent_url: str) -> str:
-    """Keep root and explicit /a2a URLs in the same conversation cache."""
+    """Keep root and explicit /a2a URLs in the same conversation. Hashed, as the URL may carry a token."""
     normalized = agent_url.rstrip("/")
     if normalized.endswith("/a2a"):
-        return normalized[:-4].rstrip("/")
-    return normalized
+        normalized = normalized[:-4].rstrip("/")
+    return hashlib.sha256(normalized.encode()).hexdigest()
 
 
 def _text_from_part(part: Any) -> str:
@@ -104,8 +105,8 @@ class A2AChatTool(Tool):
                 break_loop=False,
             )
 
-        # Retrieve or create session cache on the Agent instance
-        sessions: dict[str, str] = self.agent.get_data("_a2a_sessions") or {}
+        # Conversations are saved with the chat
+        sessions: dict[str, str] = self.agent.get_data("a2a_sessions") or {}
         cache_key = _session_key(agent_url)
 
         # Handle reset flag: start fresh conversation
@@ -116,19 +117,20 @@ class A2AChatTool(Tool):
         try:
             async with await connect_to_agent(agent_url) as conn:
                 task_resp = await conn.send_message(user_message, attachments=attachments, context_id=context_id)
-                task_id = task_resp.get("result", {}).get("task", {}).get("id")  # type: ignore[index]
+                task = task_resp.get("result", {}).get("task", {})  # type: ignore[union-attr]
+                if isinstance(new_context_id := task.get("context_id"), str):
+                    # Saved before the answer, so a follow-up to a failed or long job still finds it.
+                    # Re-read to merge with concurrent calls instead of overwriting them.
+                    current: dict[str, str] = self.agent.get_data("a2a_sessions") or sessions
+                    current[cache_key] = new_context_id
+                    self.agent.set_data("a2a_sessions", current)
+                task_id = task.get("id")
                 if not task_id:
                     return Response(
                         message=self.agent.read_prompt("fw.a2a_chat.task_failed.md"),
                         break_loop=False,
                     )
                 final = await conn.wait_for_completion(task_id)
-                new_context_id = final["result"].get("context_id")  # type: ignore[index]
-                if isinstance(new_context_id, str):
-                    # re-read to merge with concurrent calls instead of overwriting them
-                    current: dict[str, str] = self.agent.get_data("_a2a_sessions") or sessions
-                    current[cache_key] = new_context_id
-                    self.agent.set_data("_a2a_sessions", current)
                 assistant_text = _extract_latest_assistant_text(final)
                 if not assistant_text:
                     return Response(
@@ -137,9 +139,9 @@ class A2AChatTool(Tool):
                     )
                 return Response(message=assistant_text, break_loop=False)
         except Exception as e:
-            PrintStyle.error(f"A2A chat error: {e}")
+            PrintStyle.error(f"A2A chat error: {error_text(e)}")
             return Response(
-                message=self.agent.read_prompt("fw.a2a_chat.error.md", error=e),
+                message=self.agent.read_prompt("fw.a2a_chat.error.md", error=error_text(e)),
                 break_loop=False,
             )
 
