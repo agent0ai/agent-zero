@@ -8,11 +8,16 @@ import json
 import mimetypes
 import os
 import pathlib
+import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import threading
 
 _AUTH_REQUIRED = -32000
+_SIGN_IN_TIME = 900  # seconds a sign-in may stay open
 _EARLIER = """<earlier_in_this_chat>
 What was said in this chat while you were not the one answering. It is context for the message below, not a request.
 
@@ -172,8 +177,14 @@ def main(request):
     env["PATH"] = _search_path(env, programs) or ""
     for program in programs:
         if not shutil.which(program, path=env["PATH"]):
-            return emit(error="missing", detail=program)
+            if program not in (request.get("bundled") or {}):
+                return emit(error="missing", detail=program)
+            env.pop(request["bundled"][program], None)  # the adapter brings its own copy
     argv[0] = shutil.which(argv[0], path=env["PATH"])
+    if "sign_in" in request:
+        return _sign_in(argv + request["sign_in"], env, request.get("typed"))
+    if request.get("status") and _signed_out(argv + request["status"], env):
+        return emit(error="signin")
     cwd = os.path.realpath(os.path.expanduser(request.get("cwd") or os.getcwd()))
     if not os.path.isdir(cwd):
         return emit(error="folder", detail=cwd)
@@ -213,6 +224,65 @@ def main(request):
             if session:
                 client.send(method="session/cancel", params={"sessionId": session})
             raise
+
+
+def _signed_out(argv, env):
+    """Whether the agent itself says nobody is signed in: some open a session anyway and refuse only the first message."""
+    try:
+        said = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8").stdout
+        return json.loads(said).get("loggedIn") is False
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _sign_in(argv, env, typed):
+    """Run the agent's own sign-in and report its link, what it says and how it ends. With ``typed``, lines from our input go to it.
+
+    What is typed is a one-time code: it is passed on and never printed or kept.
+    """
+    group = {"start_new_session": True} if os.name != "nt" else {}
+    proc = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **group)
+
+    def stop():
+        # The command starts others, so all of them are asked to end and then made to.
+        for force in (False, True):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM) if group else proc.kill()
+                proc.wait(2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass  # it has ended, or needs force
+
+    def pass_on():
+        for line in sys.stdin:
+            try:
+                proc.stdin.write(line.encode())
+                proc.stdin.flush()
+            except OSError:
+                return
+
+    timer = threading.Timer(_SIGN_IN_TIME, stop)
+    timer.daemon = True
+    timer.start()
+    if typed:
+        threading.Thread(target=pass_on, daemon=True).start()
+    text, link, note, read = "", "", "", 0
+    try:
+        while chunk := os.read(proc.stdout.fileno(), 4096):
+            text += chunk.decode("utf-8", "replace")
+            if not link and (found := re.search(r"https://\S+(?=\s)", text)):
+                emit(link=(link := found[0]))
+            # What it says after asking for a code, without its prompts, which may share a line with it.
+            if not read and "> " in text:
+                read = text.index("> ") + 2
+            if read and (answer := re.sub(r"[^\n>]*> ", "\n", text[read:]).strip()):
+                emit(note=(note := answer.splitlines()[-1]))
+                read = len(text)
+        if proc.wait() == 0:
+            return emit(signed=True)
+        emit(error="failed", detail=note or "\n".join(text.replace(link or "\0", "").split("\n")[-5:]).strip())
+    finally:
+        timer.cancel()
+        stop()
 
 
 def _failure(error):

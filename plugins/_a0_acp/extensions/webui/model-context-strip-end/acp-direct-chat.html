@@ -11,8 +11,9 @@
          $nextTick(() => $el.closest('.model-context-strip')?.prepend($el));
          $store.acpChat.refresh($store.chats.selected);
          $watch('$store.chats.selected', id => $store.acpChat.refresh(id));
-         $watch('$store.chats.selectedContext?.running', running => running || $store.acpChat.refresh($store.chats.selected));
+         $watch('$store.chats.selectedContext?.running', (running, before) => running || (before ? $store.acpChat.turnEnded($store.chats.selected) : $store.acpChat.refresh($store.chats.selected)));
        "
+       x-effect="if ($store.acpChat.ask) { open = 'problem'; $store.acpChat.ask = false; }"
        @click.window.capture="$el.contains($event.target) || (open = '')"
        @keydown.escape.window="open = ''">
 
@@ -60,12 +61,21 @@
             </template>
             <span class="acp-chat-name" x-text="agent.title"></span>
             <span class="acp-chat-hint" x-show="$store.acpChat.missing(agent.id)">Not installed</span>
+            <span class="acp-chat-hint" x-show="$store.acpChat.agent === agent.id && !$store.acpChat.missing(agent.id)"
+                  x-text="$store.acpChat.place === 'host' ? 'On your computer' : 'Inside Agent Zero'"></span>
             <x-icon x-show="$store.acpChat.agent === agent.id" style="font-size: 15px;" name="check"></x-icon>
           </button>
         </template>
         <div class="acp-chat-note" x-show="!$store.acpChat.ready">Looking for your coding agents…</div>
-        <div class="acp-chat-note" x-show="$store.acpChat.ready && !$store.acpChat.ready.length"
-             x-text="'No coding agents found ' + ($store.acpChat.host ? 'on your connected computer.' : 'inside Agent Zero.')"></div>
+        <template x-if="$store.acpChat.agent && $store.acpChat.begun && $store.acpChat.place === 'here' && $store.acpChat.host">
+          <div>
+            <div class="model-switcher-divider"></div>
+            <button type="button" class="model-switcher-item acp-chat-item" @click="open = ''; $store.acpChat.move(true)">
+              <x-icon class="acp-chat-logo" style="font-size: 16px;" name="computer"></x-icon>
+              <span class="acp-chat-name">Continue on your computer</span>
+            </button>
+          </div>
+        </template>
         <div class="acp-chat-connect" x-show="!$store.acpChat.host">
           <x-icon aria-hidden="true" name="computer"></x-icon>
           <span>For the agents on your computer, open Agent Zero in A0 Launcher or run <code>a0</code> in your terminal and connect.
@@ -76,7 +86,7 @@
 
     <!-- the agent's own model and effort, or what keeps it from starting -->
     <template x-if="$store.acpChat.agent && $store.acpChat.loading && !$store.acpChat.options.length">
-      <span class="acp-chat-loading" x-text="'Starting ' + $store.acpChat.title() + '…'"></span>
+      <span class="acp-chat-loading" x-text="$store.acpChat.slow ? 'Setting up ' + $store.acpChat.title() + ', the first time takes a minute…' : 'Starting ' + $store.acpChat.title() + '…'"></span>
     </template>
     <template x-if="$store.acpChat.agent && $store.acpChat.problem && !$store.acpChat.loading">
       <div class="model-switcher-anchor">
@@ -89,8 +99,43 @@
         </button>
         <div class="model-switcher-dropdown acp-chat-dropdown acp-chat-help" role="dialog" x-show="open === 'problem'" x-transition.opacity style="display: none;">
           <strong x-text="$store.acpChat.problem.heading"></strong>
-          <p x-text="$store.acpChat.problem.text"></p>
-          <button type="button" class="model-switcher-item acp-chat-item" @click="open = ''; $store.acpChat.loadOptions()">
+          <p x-show="!$store.acpChat.sign_in?.running" x-text="$store.acpChat.problem.text"></p>
+
+          <!-- sign in without leaving the chat: the agent's own sign-in, on its vendor's page -->
+          <template x-if="$store.acpChat.problem.sign_in && !$store.acpChat.sign_in?.running">
+            <div class="acp-chat-sign-in">
+              <p class="acp-chat-error" x-show="$store.acpChat.sign_in?.error" x-text="$store.acpChat.sign_in?.error"></p>
+              <button type="button" class="btn btn-ok" @click="$store.acpChat.signIn('plan')">Sign in with Claude</button>
+              <button type="button" class="acp-chat-link" @click="$store.acpChat.signIn('console')">Pay per use with an Anthropic Console account</button>
+            </div>
+          </template>
+          <template x-if="$store.acpChat.problem.sign_in && $store.acpChat.sign_in?.running">
+            <div class="acp-chat-sign-in">
+              <p x-show="$store.acpChat.sign_in.host">Finish in the browser window that opened on your computer. This closes by itself.</p>
+              <p x-show="!$store.acpChat.sign_in.host && !$store.acpChat.sign_in.link">Preparing your sign-in…</p>
+              <template x-if="$store.acpChat.sign_in.link">
+                <form @submit.prevent="$store.acpChat.sendCode()">
+                  <a class="btn btn-ok" :href="$store.acpChat.sign_in.link" target="_blank" rel="noopener noreferrer">1. Open the Claude sign-in page</a>
+                  <label for="acp-chat-code">2. Paste the code it gives you</label>
+                  <div class="acp-chat-code">
+                    <input id="acp-chat-code" type="text" x-model="$store.acpChat.code" autocomplete="off" spellcheck="false" placeholder="Code">
+                    <button type="submit" class="btn btn-ok" :disabled="!$store.acpChat.code.trim()">Finish</button>
+                  </div>
+                  <p class="acp-chat-error" role="status" x-show="$store.acpChat.sign_in.note" x-text="$store.acpChat.sign_in.note"></p>
+                </form>
+              </template>
+              <button type="button" class="acp-chat-link" @click="$store.acpChat.stopSignIn()">Cancel</button>
+            </div>
+          </template>
+
+          <template x-if="$store.acpChat.problem.kind === 'away'">
+            <button type="button" class="model-switcher-item acp-chat-item" @click="open = ''; $store.acpChat.move(false)">
+              <span class="acp-chat-logo acp-chat-a0" aria-hidden="true"></span>
+              <span class="acp-chat-name">Continue inside Agent Zero</span>
+            </button>
+          </template>
+          <button type="button" class="model-switcher-item acp-chat-item" x-show="!$store.acpChat.sign_in?.running"
+                  @click="open = ''; $store.acpChat.prepare()">
             <x-icon style="font-size: 16px;" name="refresh"></x-icon>
             <span class="acp-chat-name">Check again</span>
           </button>
@@ -198,6 +243,35 @@
   .acp-chat-help { min-width: 300px; max-width: 340px; white-space: normal; }
   .acp-chat-help strong { display: block; padding: 8px 10px 0; font-size: 0.8rem; }
   .acp-chat-help p { margin: 4px 10px 8px; font-size: 0.75rem; line-height: 1.4; opacity: 0.8; }
+  .acp-chat-sign-in, .acp-chat-sign-in form { display: grid; gap: 8px; }
+  .acp-chat-sign-in { padding: 8px 10px 10px; }
+  .acp-chat-sign-in p { margin: 0; }
+  .acp-chat-sign-in .btn { display: inline-flex; justify-content: center; margin: 0; text-decoration: none; font-size: 0.78rem; }
+  .acp-chat-sign-in label { font-size: 0.75rem; }
+  .acp-chat-code { display: flex; gap: 6px; }
+  .acp-chat-code input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: var(--color-background);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 0.78rem;
+  }
+  .acp-chat-link {
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--color-text-secondary);
+    font: inherit;
+    font-size: 0.7rem;
+    text-align: left;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .acp-chat-help .acp-chat-error { color: var(--color-warning-text, #e79c23); opacity: 1; }
   .acp-chat-logo { width: 16px; height: 16px; flex: none; border-radius: 3px; }
   body:not(.light-mode) img.acp-chat-logo.mono { filter: invert(1); }
   .acp-chat-a0 {

@@ -36,6 +36,7 @@ _ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TERM", "T
 _CHUNK = 48_000  # attachment bytes per command, under the connected computer's command size limit
 _MAX_UPLOAD = 4 * 2**20
 _OPTIONS_TIMEOUT = 180  # seconds; the first start of an agent may download its adapter
+_FIRST_TIMEOUT = 900  # the same inside Agent Zero, where that download may bring the agent along
 _UPLOAD = """import base64, json, os, tempfile
 path = os.path.join(tempfile.gettempdir(), "a0-acp-chat", {folder!r}, {name!r})
 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -47,6 +48,14 @@ print(json.dumps({{"a0acp": 1, "path": path}}))
 _CONTAINER_ENV = {"codex": {"INITIAL_AGENT_MODE": "agent-full-access"}}
 _CONNECT = "Open this Agent Zero in A0 Launcher with Host access on, or run a0 in a terminal on your computer and connect it here,"
 BRIDGED = {"codex": "codex_oauth"}  # agents that can run on an account connected under OAuth Connections, and that account's provider; see _gateway
+# Programs an adapter brings along when they are not installed, and the variable that names the installed one.
+_BUNDLED = {"claude": "CLAUDE_CODE_EXECUTABLE"}
+# Agents whose own sign-in can be run for the user from the chat: how to ask whether someone is signed in, and the ways to sign in.
+SIGN_IN = {"claude": {
+    "status": ["--cli", "auth", "status"],
+    "plan": ["--cli", "auth", "login", "--claudeai"],
+    "console": ["--cli", "auth", "login", "--console"],
+}}
 _ready: dict[str, tuple[float, list[str]]] = {}  # where agents run -> (when asked, the agents ready there)
 
 
@@ -119,17 +128,61 @@ def hand(context, agent: str, cwd: str) -> None:
     Each agent keeps its own session in the chat, so one that returns continues where it left and is told what it missed.
     Another agent starts with the model and effort last used with it.
     """
-    held, chosen = context.get_data(CONTEXT_KEY), state(context)
-    sessions = dict(held.get("sessions") or {}) if isinstance(held, dict) else {}
-    if chosen.get("session"):
-        sessions[chosen["agent"]] = {key: chosen[key] for key in ("session", "cwd", "seen") if key in chosen}
+    chosen, sessions = state(context), _sessions(context)
     if agent == chosen.get("agent"):
         # A session belongs to one agent in one folder.
         kept = chosen if cwd == chosen.get("cwd", "") else {key: chosen[key] for key in ("config", "options") if key in chosen}
     else:
-        back = sessions.get(agent) or {}
-        kept = {**remembered(agent), **({key: back[key] for key in ("session", "seen") if key in back} if back.get("cwd", "") == cwd else {})}
+        slots = [{"where": where, **slot} for where in ("here", "host") if (slot := sessions.get(f"{agent}@{where}")) and slot.get("cwd", "") == cwd]
+        back = max(slots, key=lambda slot: slot.get("seen") or 0, default={})
+        kept = {**remembered(agent), **{key: back[key] for key in ("where", "session", "seen") if key in back}}
     context.set_data(CONTEXT_KEY, {**kept, **naming(context, chosen, agent), "agent": agent, "cwd": cwd, "sessions": sessions})
+
+
+def _sessions(context) -> dict:
+    """The sessions agents hold in this chat, one per agent and place, with the running one put away among them."""
+    held, chosen = context.get_data(CONTEXT_KEY), state(context)
+    sessions = dict(held.get("sessions") or {}) if isinstance(held, dict) else {}
+    if chosen.get("session"):
+        slot = f'{chosen["agent"]}@{"host" if place(context) else "here"}'
+        sessions[slot] = {key: chosen[key] for key in ("session", "cwd", "seen") if key in chosen}
+    return sessions
+
+
+def place(context) -> bool:
+    """Whether this chat's agent works on the connected computer rather than inside Agent Zero."""
+    where = state(context).get("where")
+    return where == "host" if where else on_host(context)
+
+
+def away(context) -> bool:
+    """Whether the chat belongs to a computer that is not connected now."""
+    chosen = state(context)
+    return chosen.get("where") == "host" and bool(chosen.get("seen")) and not on_host(context)
+
+
+async def settle(context) -> None:
+    """Choose where a chat works, until its agent has answered once. From then on it stays, because its files and its session are there.
+
+    That is the connected computer when there is one. An agent the user can sign in to from the chat works inside Agent Zero when that computer cannot run it.
+    """
+    chosen = state(context)
+    if chosen and not chosen.get("seen"):
+        host = on_host(context) and (chosen["agent"] not in SIGN_IN or chosen["agent"] in await ready(context))
+        move(context, host)
+
+
+def move(context, host: bool) -> None:
+    """Let the chat's agent work on the connected computer or inside Agent Zero, continuing the session it has there."""
+    chosen, where = state(context), "host" if host else "here"
+    if not chosen or chosen.get("where") == where:
+        return
+    sessions = _sessions(context)
+    back = sessions.get(f'{chosen["agent"]}@{where}') or {}
+    kept = {key: value for key, value in chosen.items() if key not in ("session", "seen", "via", "problem", "usage")}
+    if back.get("cwd", "") == chosen.get("cwd", ""):
+        kept.update({key: back[key] for key in ("session", "seen") if key in back})
+    context.set_data(CONTEXT_KEY, {**kept, "where": where, "sessions": sessions})
 
 
 def adopt(context) -> None:
@@ -219,13 +272,16 @@ def _has_own_models(agent: Agent) -> bool:
 
 async def options(context) -> None:
     """Ask the chosen agent which models and efforts it offers, opening the chat's session to do so."""
-    chosen, found = state(context), {}
+    await settle(context)
+    if away(context):
+        return
+    chosen, found, host = state(context), {}, place(context)
+    limit = _OPTIONS_TIMEOUT if host else _FIRST_TIMEOUT
+    request = {**_launch(context, chosen, host), "status": SIGN_IN.get(chosen["agent"], {}).get("status")}
     try:
-        other = await asyncio.wait_for(
-            _exchange(context.agent0, _client(_launch(context, chosen, on_host(context))), found.update, OPTIONS_SHELL), _OPTIONS_TIMEOUT
-        )
+        other = await asyncio.wait_for(_exchange(context.agent0, _client(request), found.update, OPTIONS_SHELL, host), limit)
     except asyncio.TimeoutError:
-        other = [f"It did not start within {_OPTIONS_TIMEOUT // 60} minutes."]
+        other = [f"It did not start within {limit // 60} minutes."]
     problem = (found["error"], str(found.get("detail") or "")) if "error" in found else None
     if not problem and "options" not in found:
         problem = ("failed", "\n".join(other[-20:]))
@@ -234,9 +290,18 @@ async def options(context) -> None:
     save_tmp_chat(context)
 
 
-def explain(title: str, host: bool, kind: str, detail: str = "", bridged: bool = False) -> tuple[str, str, str]:
-    """What keeps an agent from answering: (short label, heading, what the user can do)."""
+def explain(title: str, host: bool, kind: str, detail: str = "", bridged: bool = False, offered: bool = False) -> tuple[str, str, str]:
+    """What keeps an agent from answering: (short label, heading, what the user can do). ``offered``: the user can sign in to it from the chat."""
     where = "on your connected computer" if host else "inside the Agent Zero container"
+    if kind == "away":
+        return "Not connected", "Your computer is not connected", (
+            f"This chat works on your computer. Open Agent Zero in A0 Launcher, or run a0 in your terminal and connect, to go on where you left. "
+            f"You can also continue inside Agent Zero, where {title} has Agent Zero's files instead of yours."
+        )
+    if kind == "signin" and offered:
+        return "Sign in", f"Sign in to {title}", (
+            "Use the Claude account and plan you already have. Claude Desktop does not share its sign-in, so this is needed once."
+        )
     if kind == "missing":
         needed = "Node.js" if detail in ("npx", "node") else title
         fix = f"Install {needed} there." if host else f"{_CONNECT} to use the {title} installed on your computer, or install {needed} in the container."
@@ -254,7 +319,8 @@ def explain(title: str, host: bool, kind: str, detail: str = "", bridged: bool =
     if kind == "billing":
         return "No credit", f"{title} has no credit left", (
             f"{title} is signed in {where} with an account that is billed per use, and its balance is used up. "
-            f"Add credit to that account, or open a terminal there and sign {title} in with your subscription instead."
+            + (f"Add credit to that account, or sign in with your Claude plan instead." if offered
+               else f"Add credit to that account, or open a terminal there and sign {title} in with your subscription instead.")
         )
     if kind == "limit":
         left = (float(detail) - time.time()) / 60 if detail.replace(".", "", 1).isdigit() else 0
@@ -273,7 +339,7 @@ async def ready(context) -> list[str]:
     asked, found = _ready.get(where, (0.0, None))
     if found is None or time.monotonic() - asked > 60:
         result: dict = {}
-        programs = {name: [command[0], *needs] for name, (_, command, _, needs) in _table().items()}
+        programs = {name: [command[0], *(program for program in needs if program not in _BUNDLED)] for name, (_, command, _, needs) in _table().items()}
         await _exchange(context.agent0, _client({"list": programs}), result.update, READY_SHELL)
         if "available" not in result:
             return list(agents())
@@ -282,9 +348,13 @@ async def ready(context) -> list[str]:
 
 
 async def _turn(agent: Agent) -> str:
-    context, chosen = agent.context, state(agent.context)
-    host = on_host(context)
-    turn = Turn(context.log, agents()[chosen["agent"]], host, chosen["agent"] in BRIDGED)
+    context = agent.context
+    await settle(context)
+    chosen, host = state(context), place(context)
+    turn = Turn(context.log, agents()[chosen["agent"]], host, chosen["agent"] in BRIDGED, chosen["agent"] in SIGN_IN)
+    if away(context):
+        turn.error = ("away", "")
+        return turn.finish()
     try:
         content = getattr(agent.last_user_message, "content", None)
         content = content if isinstance(content, dict) else {"user_message": content}
@@ -296,13 +366,13 @@ async def _turn(agent: Agent) -> str:
             "earlier": {"missed": _earlier(context, message, chosen.get("seen") or 0), "all": _earlier(context, message, 0)},
         }
         _name(agent, message)
-        text = turn.finish(await _exchange(agent, _client(request), turn.show))
+        text = turn.finish(await _exchange(agent, _client(request), turn.show, host=host))
         if turn.said:
             agent.hist_add_ai_response("\n\n".join(turn.said))
         return text
     finally:
         # Kept even when the turn was stopped, so the next message continues the session.
-        _remember(context, chosen, turn.session, turn.options, turn.error, turn.via, turn.usage, seen=time.time())
+        _remember(context, chosen, turn.session, turn.options, turn.error, turn.via, turn.usage, seen=time.time() if turn.done or turn.said and not turn.error else None)
         _name(agent, turn.name, again=True)
 
 
@@ -368,7 +438,7 @@ def _launch(context, chosen: dict, host: bool) -> dict:
         project = projects.get_context_project_name(context)
         cwd = projects.get_project_folder(project) if project else settings.get_settings()["workdir_path"]
     return {
-        "command": command, "env": env if host else {**env, **_CONTAINER_ENV.get(chosen["agent"], {})}, "needs": needs, "cwd": cwd or None, "session": chosen.get("session"), "config": chosen.get("config") or {},
+        "command": command, "env": env if host else {**env, **_CONTAINER_ENV.get(chosen["agent"], {})}, "needs": needs, "bundled": _BUNDLED, "cwd": cwd or None, "session": chosen.get("session"), "config": chosen.get("config") or {},
         "gateway": None if host else _gateway(context, chosen["agent"]),
     }
 
@@ -418,8 +488,11 @@ def _client(request: dict) -> tuple[str, dict]:
     return f"{_CLIENT.read_text()}\nmain(json.loads({json.dumps(request)!r}))", secrets
 
 
-async def _exchange(agent: Agent, program, on_event, shell: int = TURN_SHELL) -> list[str]:
-    """Run a program from ``_client`` where the agent lives; pass each event it prints on once and return its other output lines."""
+async def _exchange(agent: Agent, program, on_event, shell: int = TURN_SHELL, host: bool | None = None, typed=None) -> list[str]:
+    """Run a program from ``_client`` where the agent lives; pass each event it prints on once and return its other output lines.
+
+    ``host`` says where that is; by default the connected computer when there is one. Inside Agent Zero, ``typed`` gets the program's input.
+    """
     code, secrets = program if isinstance(program, tuple) else (program, {})
     seen, other = 0, []
 
@@ -438,17 +511,20 @@ async def _exchange(agent: Agent, program, on_event, shell: int = TURN_SHELL) ->
                 seen = event["a0acp"]
                 on_event(event)
 
-    await (_run_on_host(agent, code, feed, shell) if on_host(agent.context) else _run_here(code, feed, secrets))
+    host = on_host(agent.context) if host is None else host
+    await (_run_on_host(agent, code, feed, shell) if host else _run_here(code, feed, secrets, *([typed] if typed else [])))
     return other
 
 
-async def _run_here(code: str, feed, secrets: dict = {}) -> None:
+async def _run_here(code: str, feed, secrets: dict = {}, typed=None) -> None:
     # The agent gets a plain environment, never Agent Zero's own keys.
     env = {**{name: os.environ[name] for name in _ENV if name in os.environ}, **secrets}
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-u", "-c", code, env=env, limit=2**22,
-        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        stdin=asyncio.subprocess.PIPE if typed else asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
+    if typed:
+        typed(proc.stdin)
     try:
         async for line in proc.stdout:
             feed(line.decode("utf-8", "replace"))
@@ -501,7 +577,7 @@ async def _attachments(agent: Agent, paths: list, host: bool) -> list[str]:
                 folder=agent.context.id, name=os.path.basename(path), mode="ab" if start else "wb",
                 data=base64.b64encode(data[start:start + _CHUNK]).decode("ascii"),
             )
-            await _exchange(agent, code, sent.update)
+            await _exchange(agent, code, sent.update, host=True)
         if "path" in sent:
             there.append(sent["path"])
     return there
@@ -510,8 +586,8 @@ async def _attachments(agent: Agent, paths: list, host: bool) -> list[str]:
 class Turn:
     """One turn of the coding agent as chat log items: messages as responses, thoughts and actions as steps."""
 
-    def __init__(self, log, title: str, host: bool = False, bridged: bool = False):
-        self.log, self.title, self.host, self.bridged = log, title, host, bridged
+    def __init__(self, log, title: str, host: bool = False, bridged: bool = False, offered: bool = False):
+        self.log, self.title, self.host, self.bridged, self.offered = log, title, host, bridged, offered
         self.session, self.options, self.done, self.error, self.via, self.name, self.usage = "", [], None, None, None, "", {}
         self.said: list[str] = []
         self.steps: dict = {}
@@ -572,8 +648,9 @@ class Turn:
         if self.done is not None and not self.error and self.said:
             return self.said[-1]
         kind, detail = self.error or ("", "")
-        if kind in ("missing", "signin", "billing", "limit", "folder"):
-            _, heading, text = explain(self.title, self.host, kind, detail, self.bridged)
+        if kind in ("away", "missing", "signin", "billing", "limit", "folder"):
+            _, heading, text = explain(self.title, self.host, kind, detail, self.bridged, self.offered)
+            text += f" Choose {'Sign in' if kind == 'signin' else 'No credit'} below the message box to do it here." if self.offered and kind in ("signin", "billing") else ""
             text += " Then send your message again."
         elif self.done is not None:
             heading, text = f"{self.title} gave no answer", "Send your message again, or ask in another way."

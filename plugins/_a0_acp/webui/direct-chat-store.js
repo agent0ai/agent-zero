@@ -25,40 +25,97 @@ const model = {
   cwd: "",
   options: [],
   config: {},
-  problem: null, // why the agent cannot start here: { label, heading, text }
+  problem: null, // why the agent cannot answer: { label, heading, text, kind, sign_in }
+  sign_in: null, // a sign-in in progress: { running, signed, host, how, link, note, error }
+  code: "", // the code the user pastes for it
+  ask: false, // the agent just asked for something only the user can do: the picker opens its helper
+  place: "", // where the chat works: "host" on the connected computer, "here" inside Agent Zero
+  begun: false, // the agent has answered here, so the chat stays in its place
   usage: {}, // the plan limits known for the agent: { limit, windows, lent }
   host: false,
   ready: null, // ids of the agents installed where they would run, once known; kept between chats
   loading: false, // asking the agent for its models
+  slow: false, // and it takes long, as a first start does
 
   // whether direct chat is on, and the agents it can hand a chat to
   async load() {
     const data = await api.callJsonApi(endpoint, { action: "agents" }).catch(() => ({}));
-    if (!data.enabled) Object.assign(this, { agent: "", options: [], config: {}, problem: null, usage: {} });
+    if (!data.enabled) Object.assign(this, { agent: "", options: [], config: {}, problem: null, usage: {}, sign_in: null, code: "", place: "", begun: false });
     Object.assign(this, { enabled: !!data.enabled, agents: data.agents || [] });
   },
 
   async refresh(contextId) {
     if (!this.enabled) return;
-    if (contextId !== this.contextId) Object.assign(this, { agent: "", options: [], config: {}, problem: null, usage: {} });
+    if (contextId !== this.contextId) Object.assign(this, { agent: "", options: [], config: {}, problem: null, usage: {}, sign_in: null, code: "", place: "", begun: false });
     this.contextId = String(contextId || "");
     if (!this.contextId) return;
     await this.call({ action: "get" }).catch(() => (this.agent = ""));
+    if (this.sign_in?.running) void this.followSignIn();
     if (this.agent && !this.options.length && !this.problem) void this.loadOptions();
+  },
+
+  // the agent ended its turn: when it stopped for want of a sign-in or a computer, show what to do
+  async turnEnded(contextId) {
+    await this.refresh(contextId);
+    this.ask = ["signin", "away"].includes(this.problem?.kind);
   },
 
   async set(agent) {
     await this.call({ action: "set", agent, cwd: this.cwd }, true);
-    // a message held by the model setup gate can go out once an agent answers the chat
-    if (this.agent) document.dispatchEvent(new CustomEvent("model-setup-changed"));
-    if (this.agent) void this.loadOptions();
+    if (this.agent) void this.prepare();
+  },
+
+  // learn the agent's models; when it can answer, a message held by the model setup gate can go out
+  async prepare() {
+    const contextId = this.contextId;
+    await this.loadOptions();
+    if (contextId !== this.contextId) return;
+    this.ask = this.problem?.kind === "signin";
+    if (this.agent && !this.ask) document.dispatchEvent(new CustomEvent("model-setup-changed"));
+  },
+
+  async signIn(how) {
+    this.code = "";
+    await this.call({ action: "sign_in", how }, true);
+    void this.followSignIn();
+  },
+
+  async followSignIn() {
+    if (this.following) return;
+    this.following = true;
+    const contextId = this.contextId;
+    while (contextId === this.contextId && this.sign_in?.running) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (contextId === this.contextId) await this.call({ action: "get" }).catch(() => {});
+    }
+    this.following = false;
+    if (contextId === this.contextId && this.sign_in?.signed) {
+      await this.call({ action: "sign_in_stop" }).catch(() => {});
+      void this.prepare();
+    }
+  },
+
+  async sendCode() {
+    const code = this.code.trim();
+    this.code = "";
+    if (code) await this.call({ action: "sign_in_code", code }, true);
+  },
+
+  stopSignIn() {
+    return this.call({ action: "sign_in_stop" }, true);
+  },
+
+  // go on in the other place, with the session the agent has there
+  async move(host) {
+    await this.call({ action: "move", host }, true);
+    void this.prepare();
   },
 
   // whether a coding agent answers that chat
   async answers(contextId) {
     if (!this.enabled) return false;
-    if (contextId === this.contextId) return !!this.agent;
-    return !!(await api.callJsonApi(endpoint, { action: "get", context_id: contextId }).catch(() => ({}))).agent;
+    const chat = contextId === this.contextId ? this : await api.callJsonApi(endpoint, { action: "get", context_id: contextId }).catch(() => ({}));
+    return !!chat.agent && chat.problem?.kind !== "signin";
   },
 
   // the model or effort the user picks applies from the next message
@@ -69,8 +126,10 @@ const model = {
 
   async loadOptions() {
     this.loading = true;
+    const wait = setTimeout(() => (this.slow = true), 8000);
     await this.call({ action: "options" }).catch(() => {});
-    this.loading = false;
+    clearTimeout(wait);
+    this.loading = this.slow = false;
   },
 
   loadReady() {

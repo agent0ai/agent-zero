@@ -102,6 +102,12 @@ plan, so the chat needs no API key.
    and choose an agent. It lists the agents installed where they run: on your connected
    computer, or inside Agent Zero when none is connected.
 
+Claude Code is always on the list, even if you never installed it. If it needs
+a sign-in, a small window opens next to the picker: choose **Sign in with
+Claude** and use the Claude account and plan you already have. Being signed in
+to Claude Desktop is not enough, because that app does not share its sign-in.
+The first start inside Agent Zero downloads Claude Code, which takes a minute.
+
 From then on that chat is answered by the agent you picked:
 
 - Its messages stream in as replies, and its thoughts and actions appear as
@@ -114,6 +120,9 @@ From then on that chat is answered by the agent you picked:
   and an agent that returns continues its own session.
 - A new chat starts with your last choice. The settings can set Agent Zero or
   one agent for new chats instead.
+- A chat stays where it began: on your computer, with your files, or inside
+  Agent Zero. If your computer disconnects, reconnect it to go on, or choose
+  **Continue inside Agent Zero**.
 - The agent names the chat: first your opening words, then its own title.
 - Add an agent of your own in the settings: a name and the command that
   starts it in ACP mode, for example `gemini --acp`.

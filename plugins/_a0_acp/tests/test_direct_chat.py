@@ -1,5 +1,6 @@
 import asyncio
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -405,7 +406,7 @@ def test_an_agent_that_returns_continues_its_session_and_is_told_what_it_missed(
     context, data = _chat({chat.CONTEXT_KEY: {"agent": "fake", "cwd": "", "session": "s1", "seen": 20.0, "config": {"model": "large"}}})
 
     chat.hand(context, "", "")  # to Agent Zero
-    assert chat.state(context) == {} and data[chat.CONTEXT_KEY]["sessions"] == {"fake": {"session": "s1", "cwd": "", "seen": 20.0}}
+    assert chat.state(context) == {} and data[chat.CONTEXT_KEY]["sessions"] == {"fake@here": {"session": "s1", "cwd": "", "seen": 20.0}}
     chat.hand(context, "other", "")
     assert "session" not in chat.state(context)
     chat.hand(context, "fake", "")  # back: its own session, and when it last saw the chat
@@ -441,3 +442,140 @@ def test_an_empty_balance_and_a_plan_limit_say_what_to_do(chat_with):
     turn, answer = chat_with()
     assert turn.error == ("limit", "4000000000") and answer.startswith("Fake reached its plan limit.") and "It resets in about" in answer
     assert chat.explain("Fake", True, "limit")[2] == "The plan Fake is signed in with on your connected computer has no usage left for now. Wait for it, or choose another model or agent."
+
+
+_FAKE_CLI = r"""
+import json, os, sys
+home = os.environ["FAKE_HOME"]
+if sys.argv[1:] == ["status"]:
+    print(json.dumps({"loggedIn": os.path.exists(home + "/signed"), "own": os.environ.get("FAKE_EXECUTABLE")}))
+else:
+    print("Opening browser...\\nIf it did not open, visit:\\nhttps://vendor.example/authorize?code=true&state=s1", flush=True)
+    while True:
+        sys.stdout.write("Paste code here if prompted > "); sys.stdout.flush()
+        code = sys.stdin.readline().strip()
+        if not code: sys.exit(1)
+        if code == "good#code":
+            open(home + "/signed", "w").close(); print("Login successful."); break
+        print("That does not look like the full code.", flush=True)
+"""
+
+
+def _wait(until):
+    for _ in range(200):
+        if until():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_signing_in_from_the_chat_and_the_check_that_asks_for_it(tmp_path, monkeypatch):
+    from plugins._a0_acp.helpers import direct_chat_sign_in as sign_in
+
+    script = tmp_path / "cli.py"
+    script.write_text(_FAKE_CLI)
+    monkeypatch.setattr(chat, "_table", lambda: {"fake": ("Fake", [sys.executable, str(script)], {"FAKE_HOME": str(tmp_path)}, [])})
+    monkeypatch.setattr(chat, "SIGN_IN", {"fake": {"status": ["status"], "plan": ["login"], "console": ["login"]}})
+    monkeypatch.setattr(chat, "save_tmp_chat", lambda context: None)
+    context, data = _chat({chat.CONTEXT_KEY: {"agent": "fake", "cwd": str(tmp_path)}})
+    context.agent0 = SimpleNamespace(context=context)
+
+    asyncio.run(chat.options(context))  # picking the agent is enough to learn that nobody is signed in
+    assert data[chat.CONTEXT_KEY]["problem"] == ["signin", ""] and data[chat.CONTEXT_KEY]["where"] == "here"
+
+    try:
+        sign_in.start(context, "plan")
+        assert _wait(lambda: sign_in.report(context)["link"] == "https://vendor.example/authorize?code=true&state=s1")
+        sign_in.type(context, "wrong")
+        assert _wait(lambda: "full code" in sign_in.report(context)["note"]) and sign_in.report(context)["running"]
+        sign_in.type(context, "wrong again")  # a second mistake is answered too
+        assert not sign_in.report(context)["note"] and _wait(lambda: "full code" in sign_in.report(context)["note"])
+        sign_in.type(context, " good#code ")
+        assert _wait(lambda: not sign_in.report(context)["running"])
+        done = sign_in.report(context)
+        assert done["signed"] and not done["error"] and "good#code" not in str(done) + str(data)
+        sign_in.start(context, "plan")
+        assert _wait(lambda: sign_in.report(context)["link"])
+    finally:
+        sign_in.stop(context)
+    assert sign_in.report(context) is None
+
+
+def test_a_program_the_adapter_brings_along_need_not_be_installed(chat_with, monkeypatch):
+    chat_with.table["fake"] = ("Fake", chat_with.table["fake"][1], {"FAKE_EXECUTABLE": "not-installed-cli"}, ["not-installed-cli"])
+    assert chat_with()[0].error == ("missing", "not-installed-cli")
+    monkeypatch.setattr(chat, "_BUNDLED", {"not-installed-cli": "FAKE_EXECUTABLE"})
+    monkeypatch.setattr(chat, "_ready", {})
+    assert "Done with small/low" in chat_with()[1]
+    assert asyncio.run(chat.ready(SimpleNamespace(id="acp-chat-test", agent0=SimpleNamespace(context=SimpleNamespace(id="acp-chat-test"))))) == ["fake"]
+
+
+def test_a_chat_stays_where_its_agent_first_answered(monkeypatch):
+    connected, runs_there = [True], ["fake"]
+
+    async def ready(context):
+        return runs_there
+
+    monkeypatch.setattr(chat, "_table", lambda: {"fake": ("Fake", [], {}, [])})
+    monkeypatch.setattr(chat, "SIGN_IN", {"fake": {}})
+    monkeypatch.setattr(chat, "on_host", lambda context: connected[0])
+    monkeypatch.setattr(chat, "ready", ready)
+    context, data = _chat({chat.CONTEXT_KEY: {"agent": "fake", "cwd": ""}})
+    held = lambda: chat.state(context)
+
+    runs_there.clear()  # connected, but that computer cannot run it
+    asyncio.run(chat.settle(context))
+    assert held()["where"] == "here"
+    runs_there.append("fake")  # nothing was said yet, so it may still change
+    asyncio.run(chat.settle(context))
+    assert held()["where"] == "host" and chat.place(context)
+
+    chat._remember(context, held(), "on-host", [], seen=20.0)
+    connected[0] = False  # the computer goes: the chat waits for it instead of moving
+    asyncio.run(chat.settle(context))
+    assert held()["where"] == "host" and chat.away(context)
+    label, _, text = chat.explain("Fake", True, "away")
+    assert label == "Not connected" and "continue inside Agent Zero" in text
+
+    chat.move(context, False)  # the user's choice
+    assert not chat.away(context) and "session" not in held() and "seen" not in held()
+    chat._remember(context, held(), "inside", [], seen=30.0)
+    connected[0] = True
+    asyncio.run(chat.settle(context))
+    assert held()["session"] == "inside"  # and it does not jump back either
+    chat.move(context, True)
+    assert (held()["session"], held()["seen"]) == ("on-host", 20.0)
+    chat.hand(context, "", "")
+    chat.hand(context, "fake", "")  # an agent returns to the place where it was last
+    assert (held()["where"], held()["session"]) == ("here", "inside")
+
+
+def test_the_api_offers_the_sign_in_and_moves_a_chat_only_when_asked(monkeypatch):
+    from plugins._a0_acp.api import direct_chat as api
+
+    async def ready(context):
+        return ["other"]
+
+    done = []
+    monkeypatch.setattr(chat, "_table", lambda: {"fake": ("Fake", [], {}, []), "other": ("Other", [], {}, [])})
+    monkeypatch.setattr(chat, "SIGN_IN", {"fake": {}})
+    monkeypatch.setattr(chat, "ready", ready)
+    monkeypatch.setattr(chat, "note", lambda context: None)
+    monkeypatch.setattr(api, "save_tmp_chat", lambda context: None)
+    monkeypatch.setattr(api.sign_in, "start", lambda context, how: done.append(how))
+    monkeypatch.setattr(api.sign_in, "type", lambda context, code: done.append(code))
+    context, data = _chat({chat.CONTEXT_KEY: {"agent": "fake", "cwd": "", "where": "host", "seen": 20.0, "session": "s1", "problem": ["signin", ""]}})
+    context.agent0, context.is_running = SimpleNamespace(context=context), lambda: False
+    monkeypatch.setattr(api.AgentContext, "get", staticmethod(lambda id: context))
+    call = lambda **fields: asyncio.run(api.DirectChat.process(None, {"context_id": "x", **fields}, None))
+
+    found = call(action="ready")
+    assert found["ready"] == ["other", "fake"]  # always on offer
+    assert found["problem"]["kind"] == "away" and not found["problem"]["sign_in"] and found["place"] == "host"  # its computer is gone
+    assert call(action="move", host=True)["place"] == "here" and data[chat.CONTEXT_KEY]["sessions"]["fake@host"]["session"] == "s1"
+    data[chat.CONTEXT_KEY]["problem"] = ["signin", ""]
+    assert call(action="get")["problem"]["sign_in"] is True
+    call(action="sign_in", how="plan")
+    call(action="sign_in", how="--evil")
+    assert "a#b" not in str(call(action="sign_in_code", code="a#b"))
+    assert done == ["plan", "a#b"]

@@ -2,6 +2,7 @@ from agent import AgentContext
 from helpers.api import ApiHandler, Request, Response
 from helpers.persist_chat import save_tmp_chat
 from plugins._a0_acp.helpers import direct_chat as chat
+from plugins._a0_acp.helpers import direct_chat_sign_in as sign_in
 
 
 class DirectChat(ApiHandler):
@@ -26,12 +27,23 @@ class DirectChat(ApiHandler):
             context.set_data(chat.CONTEXT_KEY, {**chosen, "config": config})
         elif action == "options" and chosen and not context.is_running():
             await chat.options(context)
-        if action in ("set", "config", "options"):
+        elif action == "move" and chosen and not context.is_running():
+            chat.move(context, bool(input.get("host")) and chat.on_host(context))
+        elif action == "sign_in" and chosen.get("agent") in chat.SIGN_IN and input.get("how") in ("plan", "console"):
+            await chat.settle(context)
+            sign_in.start(context, input["how"])
+        elif action == "sign_in_code":
+            sign_in.type(context, str(input.get("code") or ""))
+        elif action == "sign_in_stop":
+            sign_in.stop(context)
+        if action in ("set", "config", "options", "move"):
             chat.note(context)
             save_tmp_chat(context)
         chosen = chat.state(context)
-        problem = chosen.get("problem") and chat.explain(
-            chat.agents()[chosen["agent"]], chat.on_host(context), *chosen["problem"], bridged=chosen["agent"] in chat.BRIDGED
+        offered = chosen.get("agent") in chat.SIGN_IN
+        stuck = ["away"] if chat.away(context) else chosen.get("problem")
+        problem = stuck and chat.explain(
+            chat.agents()[chosen["agent"]], chat.place(context), *stuck, bridged=chosen["agent"] in chat.BRIDGED, offered=offered
         )
         return {
             "agents": listed,
@@ -39,9 +51,13 @@ class DirectChat(ApiHandler):
             "cwd": (context.get_data(chat.CONTEXT_KEY) or {}).get("cwd", ""),
             "options": chosen.get("options") or [],
             "config": chosen.get("config") or {},
-            "problem": dict(zip(("label", "heading", "text"), problem)) if problem else None,
+            "problem": {**dict(zip(("label", "heading", "text"), problem)), "kind": stuck[0], "sign_in": offered and stuck[0] in ("signin", "billing")} if problem else None,
+            "sign_in": sign_in.report(context),
+            "place": ("host" if chat.place(context) else "here") if chosen else "",
+            "begun": bool(chosen.get("seen")),
             "via": chosen.get("via") or "",
             "usage": chat.usage(context),
             "host": chat.on_host(context),
-            **({"ready": await chat.ready(context)} if action == "ready" else {}),
+            # An agent the user can sign in to from here is always on offer: its adapter brings it along where it is not installed.
+            **({"ready": [*dict.fromkeys([*await chat.ready(context), *chat.SIGN_IN])]} if action == "ready" else {}),
         }
