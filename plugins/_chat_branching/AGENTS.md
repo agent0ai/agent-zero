@@ -20,6 +20,7 @@
   retaining structured output metadata needed for local replay.
 - Clear cached Context Window state after trimming each cloned agent.
 - Do not mutate the source chat while creating a branch.
+- After a successful branch, dispatch `chat-branched` on `document` with `ctxid` and `source_ctxid` before selecting the branch. Keep it separate from `chat-created`, which has other listeners.
 
 ## Work Guidance
 
@@ -28,6 +29,7 @@
 ## Verification
 
 - Run `conda run -n a0 pytest plugins/_chat_branching/tests`.
+- Run `node --test plugins/_chat_branching/tests/test_branch_buttons.mjs`.
 - Smoke-test branching from several message positions and confirm source chat remains unchanged.
 
 ## Child DOX Index

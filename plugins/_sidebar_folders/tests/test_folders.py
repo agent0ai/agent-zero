@@ -21,6 +21,17 @@ def test_layout_persists_independent_lists_and_rejects_bad_input(monkeypatch):
     for ids in (["a", "a"], [None], "a", ["x" * 513]):
         assert call(action="save", kind="chat", ids=ids).status_code == 400
     assert call(action="save", kind="invalid", ids=[]).status_code == 400
+    assert call(action="save", kind="task", ids=["t"])["ok"]
+    for chat_id in ("first", "second", "first"):
+        assert call(action="prepend_chat", chat_id=chat_id)["ok"]
+    expected = {"chat": ["second", "first", "c2", "c1"], "project": ["b", "", "a"], "task": ["t"]}
+    assert call()["order"] == expected
+    for invalid in (None, 42, "", "   ", "x" * 513):
+        assert call(action="prepend_chat", chat_id=invalid).status_code == 400
+    assert call()["order"] == expected
+    saved["chat"] = [str(i) for i in range(10000)]
+    assert call(action="prepend_chat", chat_id="extra").status_code == 400
+    assert len(saved["chat"]) == 10000
 
 
 def test_chat_moves_keep_parallel_family_and_restore_failed_moves(monkeypatch):
@@ -85,3 +96,29 @@ def test_chat_moves_keep_parallel_family_and_restore_failed_moves(monkeypatch):
     monkeypatch.setattr(move_chat.projects, "activate_project", failing_assign)
     assert move().status_code == 500
     assert all(item.data["project"] is None for item in [root, child, worker])
+
+
+def test_layout_inserts_branches_after_their_source(monkeypatch):
+    saved = {"project": ["p"], "chat": ["a", "b"], "task": ["t"]}
+    monkeypatch.setattr(layout.kvp, "get_persistent", lambda *args: saved)
+    monkeypatch.setattr(layout.kvp, "set_persistent", lambda key, value: saved.update(value))
+    handler = layout.Layout(None, None)
+
+    def insert(chat_id, after_id, ids):
+        data = {"action": "insert_chat_after", "chat_id": chat_id, "after_id": after_id, "ids": ids}
+        return asyncio.run(handler.process(data, None))
+
+    assert insert("a2", "a", ["a", "b"])["order"]["chat"] == ["a", "a2", "b"]
+    # Unranked chats keep their visible order when the source has no saved position.
+    assert insert("d2", "d", ["d2", "c", "d", "e", "a"])["order"]["chat"] == ["a", "a2", "b", "c", "d", "d2", "e"]
+    expected = list(saved["chat"])
+    assert insert("d2", "a", [])["order"]["chat"] == expected
+    for chat_id, after_id, ids in (
+        ("", "a", []), ("x", None, []), ("x", "x", []), ("x", "missing", []),
+        ("x", "a", "a"), ("x", "a", [None]), ("x", "a", ["y" * 513]),
+    ):
+        assert insert(chat_id, after_id, ids).status_code == 400
+    assert saved == {"project": ["p"], "chat": expected, "task": ["t"]}
+    saved["chat"] = [str(i) for i in range(10000)]
+    assert insert("extra", "1", []).status_code == 400
+    assert len(saved["chat"]) == 10000
