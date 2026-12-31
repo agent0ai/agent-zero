@@ -11,9 +11,9 @@ import tempfile
 
 # id: (title, command, extra environment, programs the adapter launches)
 AGENTS = {
-    "claude": ("Claude Code", ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.115.0"], {"CLAUDE_CODE_EXECUTABLE": "claude"}, ["claude"]),
-    "codex": ("Codex", ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"], {}, []),
-    "pi": ("Pi", ["npx", "-y", "pi-acp@0.0.35"], {}, ["pi"]),
+    "claude": ("Claude Code", ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.120.1"], {"CLAUDE_CODE_EXECUTABLE": "claude"}, ["claude"]),
+    "codex": ("Codex", ["npx", "-y", "@agentclientprotocol/codex-acp@2.18.0"], {}, []),
+    "pi": ("Pi", ["npx", "-y", "pi-acp@0.0.36"], {}, ["pi"]),
     "opencode": ("OpenCode", ["opencode", "acp"], {}, []),
     "copilot": ("GitHub Copilot", ["copilot", "--acp"], {}, []),
     "antigravity": ("Antigravity", ["agy", "acp"], {}, []),
