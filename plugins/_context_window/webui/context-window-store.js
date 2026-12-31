@@ -10,6 +10,7 @@ const ROWS = [
   { key: "skills", label: "Skills" },
   { key: "mcp_tools", label: "MCP tools" },
   { key: "system_prompt", label: "System prompt" },
+  { key: "protocol", label: "Protocol" },
   { key: "extras", label: "Extras" },
 ];
 
@@ -51,6 +52,7 @@ function buildProviderUsage(value = {}, display = {}, priceCurrency = {}) {
   const cached = optionalNumber(value, "cached_tokens");
   const output = optionalNumber(value, "output_tokens");
   const cost = optionalNumber(value, "cost");
+  const speed = optionalNumber(value, "output_tokens_per_second");
 
   const tokenSummary = display.show_tokens === false || (input === null && output === null)
     ? ""
@@ -61,7 +63,7 @@ function buildProviderUsage(value = {}, display = {}, priceCurrency = {}) {
     : null;
   return {
     get hasData() {
-      return this.price.hasData || this.cache.hasData || Boolean(this.tokens);
+      return this.price.hasData || this.cache.hasData || Boolean(this.tokens) || Boolean(this.speed);
     },
     price: {
       hasData: cost !== null && display.show_price !== false,
@@ -76,6 +78,7 @@ function buildProviderUsage(value = {}, display = {}, priceCurrency = {}) {
       label: cachePercent === null ? "" : `${Math.round(cachePercent)}%`,
     },
     tokens: tokenSummary,
+    speed: speed ? `${speed >= 100 ? Math.round(speed) : speed.toFixed(1)} tok/s` : "",
   };
 }
 
@@ -90,14 +93,14 @@ function buildUsage(data = {}) {
     const rowPercent = contextWindow > 0 ? (rowTokens / contextWindow) * 100 : 0;
     return {
       ...row,
+      tokens: rowTokens,
       tokensLabel: formatTokens(rowTokens),
       percentLabel: formatPercent(rowPercent),
     };
-  });
-  const hasBreakdown = display.show_breakdown !== false
-    && rows.some(row => Number(breakdown[row.key]) > 0);
+  }).filter(row => row.tokens > 0);
+  const hasBreakdown = display.show_breakdown !== false && rows.length > 0;
+  const freeTokens = Math.max(contextWindow - tokens, 0);
   if (hasBreakdown) {
-    const freeTokens = Math.max(contextWindow - tokens, 0);
     const freePercent = contextWindow > 0 ? (freeTokens / contextWindow) * 100 : 0;
     rows.push({
       key: "free_space",
@@ -105,6 +108,16 @@ function buildUsage(data = {}) {
       tokensLabel: formatTokens(freeTokens),
       percentLabel: formatPercent(freePercent),
     });
+    // the image count shares the percentage column and carries no token cost or percentage
+    const images = Math.max(Number(data.images) || 0, 0);
+    if (images > 0) {
+      rows.push({
+        key: "images",
+        label: "Images",
+        tokensLabel: "",
+        percentLabel: String(images),
+      });
+    }
   }
   const percentLabel = formatPercent(percent);
   return {

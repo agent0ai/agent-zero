@@ -7,6 +7,7 @@ import {
   toastFrontendError,
   toastFrontendInfo,
   toastFrontendSuccess,
+  toastFrontendNotice,
 } from "/components/notifications/notification-store.js";
 
 const MODEL_CONFIG_API = "/plugins/_model_config";
@@ -319,7 +320,7 @@ export const store = createStore("oauthConfig", {
       if (button) showButtonFeedback(button, true, "content_copy");
       void toastFrontendSuccess("Sign-in code copied.", "OAuth Connections");
     } catch {
-      void toastFrontendError("Could not copy the code. Select it and copy manually.", "OAuth Connections");
+      void toastFrontendNotice("error", "Could not copy the code. Select it and copy manually.", "OAuth Connections");
     }
   },
 
@@ -464,6 +465,13 @@ export const store = createStore("oauthConfig", {
     return `${value}%`;
   },
 
+  // plenty left reads green, then amber and red as the window runs out
+  usageLevel(window) {
+    const left = this.remainingPercent(window);
+    if (!Number.isFinite(left)) return "";
+    return left > 25 ? "" : left > 10 ? "low" : "out";
+  },
+
   remainingPercent(window) {
     const remaining = Number(window?.remaining_percent);
     if (Number.isFinite(remaining)) return remaining;
@@ -594,6 +602,11 @@ export const store = createStore("oauthConfig", {
   slotCanUseModels(key) {
     const providerId = this.modelSlot(key).provider;
     return this.isOauthProvider(providerId) && this.providerConnected(providerId);
+  },
+
+  // the connected account behind a slot, for its logo
+  slotProvider(key) {
+    return this.slotCanUseModels(key) ? this.providerStatus(this.modelSlot(key).provider) : {};
   },
 
   activeProviderModels() {
@@ -737,7 +750,7 @@ export const store = createStore("oauthConfig", {
     this.notifyModelSetupChanged(providerId);
   },
 
-  async loadStatus() {
+  async loadStatus({ silent = false } = {}) {
     if (this.loadingStatus) return;
     this.loadingStatus = true;
     try {
@@ -768,7 +781,7 @@ export const store = createStore("oauthConfig", {
       }
       this.applySoleConnectedProviderDefaults();
     } catch (error) {
-      void toastFrontendError(messageOf(error), "OAuth Connections");
+      if (!silent) void toastFrontendNotice("error", messageOf(error), "OAuth Connections");
     } finally {
       this.loadingStatus = false;
     }
@@ -878,7 +891,7 @@ export const store = createStore("oauthConfig", {
         if (this.connectingProvider === providerId) this.connectingProvider = "";
         this.connecting = Boolean(this.connectingProvider);
         this.stopPolling(providerId);
-        void toastFrontendError(messageOf(error), "OAuth Connections");
+        void toastFrontendNotice("error", messageOf(error), "OAuth Connections");
         return;
       }
       const expiresAt = Number(this.devices[providerId]?.expires_at || 0);
@@ -906,7 +919,7 @@ export const store = createStore("oauthConfig", {
     this.stopCallbackPolling(providerId);
     this.callbackPollStartedAt = { ...this.callbackPollStartedAt, [providerId]: Date.now() };
     const tick = async () => {
-      await this.loadStatus();
+      await this.loadStatus({ silent: true });
       if (this.providerConnected(providerId)) {
         await this.handleProviderConnected(providerId, { statusLoaded: true });
         this.clearProviderDevice(providerId);
@@ -985,7 +998,7 @@ export const store = createStore("oauthConfig", {
     if (!this.isOauthProvider(providerId)) return;
     const callback = String(this.providerUiFor(providerId).manualCallback || "").trim();
     if (!callback) {
-      void toastFrontendError("Paste callback URL, query string, or code.", "OAuth Connections");
+      void toastFrontendNotice("error", "Paste callback URL, query string, or code.", "OAuth Connections");
       return;
     }
     this.connectingProvider = providerId;

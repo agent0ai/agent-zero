@@ -16,7 +16,7 @@
   - `refresh_runtime_settings(self) -> None`
   - `register_http_routes(self) -> None`
   - `register_transport_handlers(self) -> None`
-  - `build_asgi_app(self, startup_monitor: StartupMonitor)`
+  - `build_asgi_app(self, startup_monitor: StartupMonitor, extra_routes=())`
   - `access_log_enabled(self) -> bool`
 - `UiRouteHandlers` (no explicit base class)
   - `async login_handler(self)`
@@ -32,14 +32,21 @@
 - Top-level functions:
 - `_positive_int_env(name: str, default: int) -> int`
 - `configure_process_environment() -> None`
+- `_run_async_view(func)`: Flask `ensure_sync` replacement for async views.
 - Notable constants/configuration names: `UPLOAD_LIMIT_BYTES`, `SOCKETIO_PING_INTERVAL_SECONDS`, `SOCKETIO_PING_TIMEOUT_SECONDS`, `GZIP_MINIMUM_RESPONSE_BYTES`, `GZIP_COMPRESSION_LEVEL`, `UI_INDEX_ASSET_URL`, `A0_SOCKETIO_PING_INTERVAL_SECONDS`, `A0_SOCKETIO_PING_TIMEOUT_SECONDS`, and the shared `A0_WS_MAX_PAYLOAD_BYTES` import.
 
 ## Runtime Contracts
 
+- `build_asgi_app(..., extra_routes=())` accepts gateway mounts before the core routes, allowing desktop/browser hooks to preserve the same core lifecycle and middleware.
+
+- MCP and A2A mounts import their implementations on first protocol request in a worker thread, then delegate to the existing singleton on the ASGI loop. WebUI startup does not initialize either proxy; their enabled checks, token checks and reconfiguration remain authoritative. First protocol use pays its import cost.
+
 - Helper modules own reusable framework APIs and must preserve public callers unless all callers, tests, and docs are updated together.
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Socket.IO heartbeat defaults are intentionally longer than Engine.IO's short defaults so CLI sessions survive long prompt/context work; environment overrides must remain positive integers and fall back to source defaults when invalid.
+- Async Flask views run through `_run_async_view` on the WSGI worker thread's own event loop. With the process-wide `nest_asyncio` patch, `asyncio.run` reuses that loop, so requests stay parallel across the worker pool without Flask's default new thread and unclosed loop per request.
 - Engine.IO's inbound buffer ceiling uses the shared WebSocket payload limit from `helpers.ws_limits`.
+- `build_asgi_app` composes the startup monitor lifespan with `socket_api.socket_lifespan`, starting the local Unix listener inside the framework process and closing it on shutdown or startup failure. POSIX bind/permission failures remain visible startup failures; HTTP authentication and Socket.IO behavior are unchanged.
 - Observed side-effect areas: filesystem reads, network calls, subprocess/runtime control, WebSocket state, plugin state, settings/state persistence, secret handling.
 - Imported dependency areas include: `asyncio`, `dataclasses`, `datetime`, `flask`, `helpers`, `helpers.api`, `helpers.extension`, `helpers.files`, `helpers.print_style`, `helpers.server_startup`, `helpers.ws`, `helpers.ws_manager`, `logging`, `os`, `secrets`, `socketio`, `starlette.middleware.gzip`.
 
@@ -61,7 +68,7 @@
 ## Verification
 
 - Run targeted tests for changed helper behavior; run security regressions for auth, filesystem, WebSocket, tunnel, upload, or secret-handling helpers.
-- No direct test reference was found by name search; choose the nearest behavioral test or perform a focused smoke check.
+- Run `tests/test_run_ui_config.py` for existing transport settings and `tests/test_socket_api.py` for the local socket lifecycle and protocol.
 
 ## Child DOX Index
 

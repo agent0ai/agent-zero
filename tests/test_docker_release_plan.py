@@ -3,6 +3,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import yaml
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = PROJECT_ROOT / ".github" / "scripts" / "docker_release_plan.py"
@@ -44,7 +46,8 @@ def test_docker_publish_workflow_tracks_branch_promotions():
     workflow_path = PROJECT_ROOT / ".github" / "workflows" / "docker-publish.yml"
     content = workflow_path.read_text(encoding="utf-8")
 
-    assert 'branches:\n      - "testing"\n      - "ready"\n      - "main"' in content
+    assert 'branches:\n      - "testing"\n      - "ready"\n      - "main"\n    tags:' in content
+    assert 'ALLOWED_BRANCHES: "testing ready main"' in content
     assert 'tags:\n      - "v*"' in content
     assert "workflow_dispatch:" in content
     assert "inputs:" in content
@@ -120,3 +123,11 @@ def test_plan_branch_push_builds_when_tag_reaches_allowed_branch(monkeypatch, tm
     assert main_candidates[0].mode == "push_promoted_tag"
     assert main_candidates[0].publish_version is True
     assert main_candidates[0].publish_branch_tag is True
+
+
+def test_v3_release_excludes_preview_tags():
+    workflow = yaml.load(
+        (PROJECT_ROOT / ".github/workflows/docker-publish.yml").read_text(), Loader=yaml.BaseLoader
+    )
+    assert workflow["on"]["push"]["tags"] == ["v*"]
+    assert not (PROJECT_ROOT / ".github/workflows/docker-v3.yml").exists()

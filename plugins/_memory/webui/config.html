@@ -60,7 +60,7 @@
                     <div class="field-label">
                         <div class="field-title">Memory auto-recall enabled</div>
                         <div class="field-description">Agent Zero will automatically recall memories based on
-                            convesation context.</div>
+                            conversation context.</div>
                     </div>
                     <div class="field-control">
                         <label class="toggle">
@@ -191,27 +191,16 @@
 
                 <div class="field">
                     <div class="field-label">
-                        <div class="field-title">Memory auto-recall max solutions to search</div>
+                        <div class="field-title">Memory auto-recall max episodes to use</div>
                         <div class="field-description">
-                            The maximum number of solutions returned by vector DB for further processing.
+                            The maximum number of related episodes, dated notes of past work, to inject into A0's
+                            context window. 0 turns episode recall off.
                         </div>
                     </div>
                     <div class="field-control">
-                        <input type="number"
-                            x-model.number="config.memory_recall_solutions_max_search" />
-                    </div>
-                </div>
-
-                <div class="field">
-                    <div class="field-label">
-                        <div class="field-title">Memory auto-recall max solutions to use</div>
-                        <div class="field-description">
-                            The maximum number of solutions to inject into A0's context window.
-                        </div>
-                    </div>
-                    <div class="field-control">
-                        <input type="number"
-                            x-model.number="config.memory_recall_solutions_max_result" />
+                        <input type="number" min="0"
+                            x-model.number="config.memory_recall_episodes_max_result"
+                            x-init="config.memory_recall_episodes_max_result ??= 3" />
                     </div>
                 </div>
 
@@ -219,7 +208,7 @@
                     <div class="field-label">
                         <div class="field-title">Auto-memorize enabled</div>
                         <div class="field-description">
-                            A0 will automatically memorize facts and solutions from conversation history.
+                            A0 will automatically memorize facts from conversation history.
                         </div>
                     </div>
                     <div class="field-control">
@@ -262,6 +251,55 @@
                             x-model.number="config.memory_memorize_replace_threshold" />
                         <span class="range-value"
                             x-text="config.memory_memorize_replace_threshold"></span>
+                    </div>
+                </div>
+
+                <div class="field">
+                    <div class="field-label">
+                        <div class="field-title">Episodes enabled</div>
+                        <div class="field-description">
+                            A0 will record a short dated note of what happened each time it responds. Adds about 1
+                            utility LLM call per turn.
+                        </div>
+                    </div>
+                    <div class="field-control">
+                        <label class="toggle">
+                            <input type="checkbox"
+                                x-model="config.memory_episodes_enabled"
+                                x-init="config.memory_episodes_enabled ??= true" />
+                            <span class="toggler"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="field">
+                    <div class="field-label">
+                        <div class="field-title">Episodes interval</div>
+                        <div class="field-description">
+                            During long work, record an episode every X messages instead of waiting for the response.
+                            Every tool call and every tool result is one message.
+                        </div>
+                    </div>
+                    <div class="field-control">
+                        <input type="number" min="2"
+                            x-model.number="config.memory_episodes_interval"
+                            x-init="config.memory_episodes_interval ??= 12" />
+                    </div>
+                </div>
+
+                <div class="field">
+                    <div class="field-label">
+                        <div class="field-title">Episodes detail days</div>
+                        <div class="field-description">
+                            Episodes older than this are merged five at a time into one summary, and old summaries
+                            again after five times as long. The merged episodes are deleted for good, so a longer
+                            period later does not bring them back.
+                        </div>
+                    </div>
+                    <div class="field-control">
+                        <input type="number" min="0"
+                            x-model.number="config.memory_episodes_detail_days"
+                            x-init="config.memory_episodes_detail_days ??= 10" />
                     </div>
                 </div>
             </div>

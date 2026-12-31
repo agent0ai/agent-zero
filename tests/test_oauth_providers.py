@@ -99,7 +99,12 @@ def test_registry_exposes_initial_oauth_providers(monkeypatch):
     assert registry[CODEX_PROVIDER_ID].metadata().display_name == "Codex/ChatGPT"
     assert registry[GITHUB_COPILOT_PROVIDER_ID].metadata().model_provider_id == GITHUB_COPILOT_PROVIDER_ID
     assert registry[GEMINI_API_PROVIDER_ID].metadata().supports_oauth_client_config is True
-    assert registry[XAI_GROK_PROVIDER_ID].metadata().auth_flow == "browser_pkce"
+    assert registry[XAI_GROK_PROVIDER_ID].metadata().auth_flow == "device_code"
+    root = Path(__file__).resolve().parents[1]
+    for provider in registry.values():
+        logo = provider.metadata().logo
+        assert logo.startswith("/plugins/_oauth/webui/assets/")
+        assert (root / logo.lstrip("/")).is_file()
 
 
 def test_get_provider_rejects_unknown_provider_id():
@@ -360,6 +365,7 @@ def test_oauth_status_summary_adds_accounts_and_usage_windows():
                 "provider_id": CODEX_PROVIDER_ID,
                 "display_name": "Codex/ChatGPT",
                 "short_name": "Codex",
+                "logo": "/plugins/_oauth/webui/assets/codex.svg",
                 "connected": True,
                 "account_label": "user@example.com",
                 "usage": {
@@ -377,6 +383,8 @@ def test_oauth_status_summary_adds_accounts_and_usage_windows():
     assert summary["routes_installed"] is True
     assert summary["connected_count"] == 1
     assert summary["oauth_accounts"]["connected"][0]["account_label"] == "user@example.com"
+    assert summary["oauth_accounts"]["connected"][0]["logo"] == "/plugins/_oauth/webui/assets/codex.svg"
+    assert summary["oauth_accounts"]["connected"][0]["logo_mono"] is False
     assert summary["provider_map"][CODEX_PROVIDER_ID]["usage_windows"] == [
         {"key": "primary", "title": "Session", "label": "5h", "remaining_percent": 91.0, "reset_at": 123},
         {"key": "secondary", "title": "Week", "label": "7d", "remaining_percent": 86.0, "reset_at": 456},
@@ -539,7 +547,7 @@ def test_start_login_provider_exception_returns_structured_error(monkeypatch):
     }
 
 
-def test_manual_callback_dispatches_to_xai_provider_without_active_attempt():
+def test_manual_callback_dispatches_to_xai_provider_which_uses_device_code():
     response = asyncio.run(
         manual_callback_api.ManualCallback(None, None).process(
             {"provider_id": XAI_GROK_PROVIDER_ID, "callback_url": "http://localhost/callback?code=abc"},
@@ -549,7 +557,7 @@ def test_manual_callback_dispatches_to_xai_provider_without_active_attempt():
 
     assert response["ok"] is False
     assert response["provider_id"] == XAI_GROK_PROVIDER_ID
-    assert "no active xai grok sign-in attempt" in response["error"].lower()
+    assert response["error"] == "Grok uses device-code sign-in."
 
 
 def test_start_device_login_wrapper_defaults_to_codex_provider(monkeypatch):
@@ -858,13 +866,14 @@ def test_usage_plan_catalog_covers_connectable_subscription_providers_only():
     assert catalog[GEMINI_API_PROVIDER_ID]["implemented"] is True
     assert {plan["id"] for plan in catalog[XAI_GROK_PROVIDER_ID]["plans"]} >= {
         "free",
-        "supergrok_lite",
-        "supergrok",
-        "supergrok_heavy",
-        "business",
-        "enterprise",
+        "plus",
+        "premium",
+        "super",
+        "ultra",
+        "legacy",
         "api_credits",
     }
+    assert "supergrok" not in {plan["id"] for plan in catalog[XAI_GROK_PROVIDER_ID]["plans"]}
 
 
 def test_disconnect_api_returns_provider_result_contract(monkeypatch):

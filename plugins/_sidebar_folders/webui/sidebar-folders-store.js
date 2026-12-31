@@ -1,6 +1,6 @@
 import { createStore } from "/js/AlpineStore.js";
 import { callJsonApi } from "/js/api.js";
-import { toastFrontendError } from "/components/notifications/notification-store.js";
+import { toastFrontendNotice } from "/components/notifications/notification-store.js";
 import { store as sidebar } from "/components/sidebar/sidebar-store.js";
 import { store as chats } from "/components/sidebar/chats/chats-store.js";
 import { store as tasks } from "/plugins/_scheduler/webui/sidebar/tasks-store.js";
@@ -79,7 +79,7 @@ export const store = createStore("sidebarFolders", {
       if (JSON.stringify(config) !== JSON.stringify(this.config)) this.config = config;
       if (config.search_mode === "none") this.clearSearch();
     } catch (error) {
-      this.report(error);
+      console.error("Could not refresh sidebar folder settings", error);
     }
   },
 
@@ -88,7 +88,7 @@ export const store = createStore("sidebarFolders", {
       const result = await callJsonApi(`/plugins/${PLUGIN}/layout`, {});
       if (JSON.stringify(result.order) !== JSON.stringify(this.order)) this.order = result.order;
     } catch (error) {
-      this.report(error);
+      console.error("Could not refresh sidebar folder order", error);
     }
   },
 
@@ -113,6 +113,12 @@ export const store = createStore("sidebarFolders", {
 
   get searchActive() { return this.config.search_mode !== "none" && Boolean(this.searchQuery.trim()); },
   get searchPending() { return this.searchActive && (this.searching || this.searchedQuery !== this.searchQuery.trim()); },
+
+  emptyMessage(kind) {
+    if (this.searchPending) return "Searching…";
+    if (this.searchActive) return kind === "chat" ? "No matching chats." : "No matching tasks.";
+    return kind === "chat" ? "No chats to list." : "No tasks to list.";
+  },
 
   clearSearch() {
     this.searchRequest++;
@@ -326,6 +332,7 @@ export const store = createStore("sidebarFolders", {
     this.menu = menu;
     this.menuProject = project;
     this.menuTrigger = trigger;
+    this._menuViewportWidth = window.innerWidth;
     const rect = trigger.getBoundingClientRect();
     this.menuStyle = {
       left: `${Math.max(8, Math.min(rect.right - 232, window.innerWidth - 240))}px`,
@@ -363,6 +370,15 @@ export const store = createStore("sidebarFolders", {
   cancelMenuExit() {
     clearTimeout(menuExitTimer);
     menuExitTimer = null;
+  },
+
+  // a phone keyboard shrinks the viewport height only, so an open search popover survives it
+  menuResize() {
+    const width = window.innerWidth;
+    const previous = this._menuViewportWidth;
+    this._menuViewportWidth = width;
+    if (this.menu === "search" && previous === width) return;
+    this.dismissMenus();
   },
 
   dismissMenus() {
@@ -530,7 +546,8 @@ export const store = createStore("sidebarFolders", {
         if (drag.id !== project) await this.reorder("project", drag.id, project, target.side === "after", this.groups(kind));
       } else {
         if (drag.kind === "chat" && drag.project !== project) await this.moveChat(drag.id, project);
-        if (item?.id !== drag.id && (item || !drag.pinned)) {
+        // A folder-header drop only moves the chat; it takes the top slot when manual order is already shown.
+        if (item?.id !== drag.id && (item || (!drag.pinned && this.config.sort_by === "manual"))) {
           const rows = this.roots(kind);
           const anchor = item || rows.find((row) => row.id !== drag.id && (row.project?.name || "") === project && !this.isPinnedRow(kind, row));
           await this.reorder(kind, drag.id, anchor?.id, !!item && target.side === "after", rows);
@@ -550,7 +567,7 @@ export const store = createStore("sidebarFolders", {
     ids.splice(index < 0 ? ids.length : index + Number(after), 0, id);
     const result = await callJsonApi(`/plugins/${PLUGIN}/layout`, { action: "save", kind, ids });
     this.order = result.order;
-    if (this.config.sort_by !== "manual") {
+    if (kind !== "project" && this.config.sort_by !== "manual") {
       const config = { ...this.config, sort_by: "manual" };
       const saved = await callJsonApi("plugins", { action: "save_config", plugin_name: PLUGIN, settings: config });
       if (!saved.ok) throw new Error(saved.error || "Could not save manual sorting");
@@ -567,6 +584,6 @@ export const store = createStore("sidebarFolders", {
   },
 
   report(error) {
-    void toastFrontendError(error?.message || "Could not update sidebar folders", "Sidebar Folders");
+    void toastFrontendNotice("error", error?.message || "Could not update sidebar folders", "Sidebar Folders");
   },
 });

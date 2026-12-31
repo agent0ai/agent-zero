@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import importlib
+import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from mcp.types import ResourceLink
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -118,6 +120,7 @@ def mcp_handler_module(monkeypatch, tmp_path):
     mcp_types = ModuleType("mcp.types")
     mcp_types.CallToolResult = _FakeCallToolResult
     mcp_types.ListToolsResult = type("ListToolsResult", (), {})
+    mcp_types.PaginatedRequestParams = SimpleNamespace
     monkeypatch.setitem(sys.modules, "mcp.types", mcp_types)
 
     module = importlib.import_module("helpers.mcp_handler")
@@ -502,6 +505,77 @@ def test_mcp_isolated_operation_timeout_returns_control(mcp_handler_module):
     assert "operation did not finish" in client.error
 
 
+def _structured_result_history(module, monkeypatch, payload, *texts):
+    agent, log, tool_results, _, _, warnings = _agent_recorder()
+
+    class _FakeConfig:
+        async def call_tool(self, name, kwargs):
+            return _FakeCallToolResult(
+                content=[_FakeContent(type="text", text=text) for text in texts],
+                structuredContent=payload,
+                isError=False,
+            )
+
+    monkeypatch.setattr(module.MCPConfig, "get_for_agent", lambda agent: _FakeConfig())
+    tool = module.MCPTool(
+        agent=agent, name="search", method=None, args={}, message="", loop_data=None
+    )
+    tool.log = log
+    response = asyncio.run(tool.execute())
+    asyncio.run(tool.after_execution(response))
+    assert warnings == []
+    return tool_results[0][0][1]
+
+
+@pytest.mark.parametrize(
+    ("texts", "payload"),
+    [
+        ([], {"items": ["茶", "coffee"]}),
+        (["2 matches"], {"items": ["茶", "coffee"]}),
+        (["{no matches}"], {}),
+        (['{"value": 1}'], {"value": True}),
+        ([], {"result": "sunny"}),
+        (["Created"], {"result": {"id": 7}}),
+    ],
+)
+def test_mcp_structured_result_reaches_history(mcp_handler_module, monkeypatch, texts, payload):
+    module, _ = mcp_handler_module
+    message = _structured_result_history(module, monkeypatch, payload, *texts)
+    *prefix, rendered = message.split("\n\n")
+    assert prefix == texts
+    assert json.loads(rendered) == payload
+
+
+@pytest.mark.parametrize(
+    ("texts", "payload"),
+    [
+        (["sunny"], {"result": "sunny"}),
+        (["42"], {"result": 42}),
+        (["a", "b"], {"result": ["a", "b"]}),
+    ],
+)
+def test_mcp_wrapped_plain_result_is_not_repeated(mcp_handler_module, monkeypatch, texts, payload):
+    module, _ = mcp_handler_module
+    message = _structured_result_history(module, monkeypatch, payload, *texts)
+    assert message == "\n\n".join(texts)
+
+
+def test_mcp_structured_result_keeps_the_servers_json_copy(mcp_handler_module, monkeypatch):
+    module, _ = mcp_handler_module
+    payload = {"items": ["茶"], "count": 1}
+    rendered = json.dumps(payload, indent=2, sort_keys=True)
+    message = _structured_result_history(module, monkeypatch, payload, "Found", rendered)
+    assert message == "Found\n\n" + rendered
+
+
+def test_mcp_structured_result_uses_the_resource_text_limit(mcp_handler_module, monkeypatch):
+    module, _ = mcp_handler_module
+    limit = module.MAX_MCP_RESOURCE_TEXT_CHARS
+    message = _structured_result_history(module, monkeypatch, {"data": "x" * (limit * 2)})
+    assert message.endswith("\n...[truncated]")
+    assert len(message.splitlines()[0]) == limit
+
+
 def test_mcp_image_content_becomes_history_image_attachment(mcp_handler_module, monkeypatch):
     module, tmp_path = mcp_handler_module
     agent, log, tool_results, messages, updates, warnings = _agent_recorder()
@@ -592,6 +666,23 @@ def test_mcp_audio_content_is_saved_instead_of_discarded(mcp_handler_module, mon
     assert messages == []
     assert updates[-1]["content"] == response.message
     assert warnings == []
+
+
+def test_mcp_resource_link_preserves_sibling_text_and_uri(mcp_handler_module):
+    module, _ = mcp_handler_module
+    uri = "file:///reports/summary.csv"
+    link = ResourceLink.model_validate(
+        {"type": "resource_link", "name": "summary", "uri": uri}
+    )
+    result = _FakeCallToolResult(
+        content=[_FakeContent(type="text", text="Report ready"), link]
+    )
+
+    message, additional = module.MCPTool()._format_tool_result(result)
+
+    assert "Report ready" in message
+    assert uri in message
+    assert additional is None
 
 
 def test_mcp_image_resource_blob_becomes_history_image_attachment(mcp_handler_module, monkeypatch):

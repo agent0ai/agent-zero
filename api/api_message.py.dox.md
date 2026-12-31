@@ -26,6 +26,7 @@
 - `ApiMessage` defines `requires_auth(...)`.
 - `ApiMessage` defines `requires_csrf(...)`.
 - `ApiMessage` defines `requires_api_key(...)`.
+- A new chat activates `project_name` once. When activation fails the request returns 500 and the chat it created is removed.
 - Observed side-effect areas: filesystem reads, filesystem writes, settings/state persistence, secret handling, scheduler state.
 - Imported dependency areas include: `agent`, `base64`, `datetime`, `helpers`, `helpers.api`, `helpers.print_style`, `helpers.projects`, `helpers.security`, `initialize`, `os`, `uuid`.
 

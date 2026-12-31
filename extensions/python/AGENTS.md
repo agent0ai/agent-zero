@@ -9,7 +9,7 @@
 
 - Each direct subdirectory is one named extension point.
 - Python files inside an extension point are loaded in deterministic filename order.
-- Implicit `@extensible` hook implementations use `_functions/<module>/<qualname>/<start|end>/` layout when present.
+- Implicit `@extensible` hook implementations use `_functions/<module>/<qualname>/<start|end|wrap>/` layout when present.
 
 ## Local Contracts
 

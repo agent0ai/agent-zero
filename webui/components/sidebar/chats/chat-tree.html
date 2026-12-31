@@ -13,11 +13,14 @@
         <x-icon
           :name="$store.chats.isExpanded(context.id) ? 'keyboard_arrow_down' : 'keyboard_arrow_right'"></x-icon>
       </button>
-      <div class="chat-list-button">
-        <span :class="{'project-color-ball': true, 'heartbeat': context.running}"
-          :style="context.project?.color ? { backgroundColor: context.project.color } : { border: '1px solid var(--color-border)' }"></span>
-        <span class="chat-name"
-          x-text="$store.chats.displayName(context)"></span>
+      <div class="chat-row-label">
+        <div class="chat-list-button">
+          <span :class="{'project-color-ball': true, 'heartbeat': context.running}"
+            :style="context.project?.color ? { backgroundColor: context.project.color } : { border: '1px solid var(--color-border)' }"></span>
+          <span class="chat-name"
+            x-text="$store.chats.displayName(context)"></span>
+        </div>
+        <x-extension id="chat-row-metadata"></x-extension>
       </div>
       <button class="btn-icon-action chat-list-action-btn" title="Close chat" @click.stop="$confirmClick($event, () => $store.chats.killChat(context.id))">
         <x-icon name="close"></x-icon>

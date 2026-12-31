@@ -276,7 +276,10 @@ class BackupService:
                 if not os.path.exists(base_real_path):
                     continue
 
+                usr_only = include_patterns == [os.path.join(base_pattern_path, "usr", "**")]
                 for root, dirs, files_list in os.walk(base_real_path):
+                    if usr_only and root == base_real_path:
+                        dirs[:] = [name for name in dirs if name == "usr"]
                     # Filter hidden directories if not included, BUT allow explicit ones
                     if not include_hidden:
                         dirs_to_keep = []
@@ -340,7 +343,8 @@ class BackupService:
         include_patterns: List[str],
         exclude_patterns: List[str],
         include_hidden: bool = True,
-        backup_name: str = "agent-zero-backup"
+        backup_name: str = "agent-zero-backup",
+        output_path: Optional[str] = None,
     ) -> str:
         """Create backup archive and return path to created file"""
 
@@ -360,11 +364,14 @@ class BackupService:
             raise Exception("No files matched the backup patterns")
 
         # Create temporary zip file
-        temp_dir = tempfile.mkdtemp()
-        zip_path = os.path.join(temp_dir, f"{backup_name}.zip")
+        if output_path is None:
+            temp_dir = tempfile.mkdtemp()
+            zip_path = os.path.join(temp_dir, f"{backup_name}.zip")
+        else:
+            zip_path = output_path
 
         try:
-            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
+            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, strict_timestamps=False) as zipf:
                 # Add comprehensive metadata
                 metadata = {
                     # Basic backup information
@@ -501,6 +508,20 @@ class BackupService:
                 archive_files = [name for name in zipf.namelist()
                                  if name not in ["metadata.json", "checksums.json"]]
 
+                # Files removed by clean_before_restore are gone by the time the
+                # real restore loop reaches them, so the conflict policy must not
+                # be evaluated against them here.
+                files_to_delete = []
+                deleted_target_paths = set()
+                if clean_before_restore:
+                    # Use user-edited metadata for clean operations so patterns from ACE editor are used
+                    files_to_delete = await self._find_files_to_clean_with_user_metadata(backup_metadata, original_backup_metadata)
+                    deleted_target_paths = {
+                        os.path.realpath(delete_info["real_path"])
+                        for delete_info in files_to_delete
+                        if delete_info.get("real_path")
+                    }
+
                 # Create pathspec for restore patterns if provided
                 restore_spec = None
                 if restore_include_patterns or restore_exclude_patterns:
@@ -544,8 +565,11 @@ class BackupService:
                         })
                         continue
 
-                    # Check file conflict policy for existing files
-                    if os.path.exists(target_path):
+                    # Check file conflict policy for existing files. A target the
+                    # clean step removes does not conflict, because the real
+                    # restore reaches it after the delete has happened.
+                    target_survives_clean = os.path.realpath(target_path) not in deleted_target_paths
+                    if os.path.exists(target_path) and target_survives_clean:
                         if overwrite_policy == "skip":
                             skipped_files.append({
                                 "archive_path": archive_path,
@@ -561,12 +585,6 @@ class BackupService:
                         "target_path": target_path,
                         "action": "restore"
                     })
-
-                # Handle clean before restore if requested
-                files_to_delete = []
-                if clean_before_restore:
-                    # Use user-edited metadata for clean operations so patterns from ACE editor are used
-                    files_to_delete = await self._find_files_to_clean_with_user_metadata(backup_metadata, original_backup_metadata)
 
                 # Combine delete and restore operations for preview
                 all_operations = files_to_delete + files_to_restore

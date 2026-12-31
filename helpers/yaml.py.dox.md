@@ -22,10 +22,11 @@
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem writes, settings/state persistence.
 - Imported dependency areas include: `json`, `yaml`.
+- `loads` uses PyYAML's libyaml-backed `CSafeLoader` when the installed build provides it, falling back to `SafeLoader`. Both share the safe constructor, so results match; only parse-error wording differs. Keep it: plugin manifests, profiles and configs are re-parsed on cache misses, and the pure-Python loader is several times slower.
 
 ## Key Concepts
 
-- Important called helpers/classes observed in the source: `yaml.safe_load`, `yaml.safe_dump`, `dumps`, `loads`, `json.dumps`, `json.loads`.
+- Important called helpers/classes observed in the source: `yaml.load` with `CSafeLoader`, `yaml.safe_dump`, `dumps`, `loads`, `json.dumps`, `json.loads`.
 - Keep request/response, tool, or helper semantics documented here at the same time as source changes.
 
 ## Work Guidance

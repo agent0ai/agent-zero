@@ -2,7 +2,7 @@ export const slides = [
   {
     id: "a0-cleaner",
     eyebrow: "New built-in plugin",
-    title: "Free up space with AOCleaner",
+    title: "Free up space with A0Cleaner",
     summary: "Clear old caches, screenshots, and leftovers that build up as you use Agent Zero.",
     mediaType: "image",
     media: "/plugins/_whats_new/webui/assets/a0-cleaner.png",
@@ -18,7 +18,7 @@ export const slides = [
       },
       {
         title: "Find it",
-        text: "in Plugins → Builtin → AOCleaner → Open for the plugin screen.",
+        text: "in Plugins → Builtin → A0Cleaner → Open for the plugin screen.",
       },
     ],
   },

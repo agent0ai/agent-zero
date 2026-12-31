@@ -11,13 +11,15 @@
 - `strings.py` owns the runtime implementation.
 - `strings.py.dox.md` owns durable notes about responsibilities, contracts, side effects, and verification for that implementation.
 - Top-level functions:
+- `bounded_terminal_output(text)` keeps the head and tail of terminal text within one million characters, including the omission notice.
+- `clean_string(input_string: str) -> str` strips terminal escapes, prompt prefixes and overwritten carriage-return text for local and sandbox sessions.
 - `sanitize_string(s: str, encoding: str=...) -> str`
 - `calculate_valid_match_lengths(first: bytes | str, second: bytes | str, deviation_threshold: int=..., deviation_reset: int=..., ignore_patterns: list[bytes | str]=..., debug: bool=...) -> tuple[int, int]`
 - `format_key(key: str) -> str`: Format a key string to be more readable.
 - `dict_to_text(d: dict) -> str`
 - `truncate_text(text: str, length: int, at_end: bool=..., replacement: str=...) -> str`
 - `truncate_text_by_ratio(text: str, threshold: int, replacement: str=..., ratio: float=...) -> str`: Truncate text with replacement at a specified ratio position.
-- `replace_file_includes(text: str, placeholder_pattern: str=...) -> str`
+- `replace_file_includes(text: str, placeholder_pattern: str=..., allow=...) -> str`: a file the optional `allow(path)` predicate refuses keeps its placeholder, like an unreadable one.
 
 ## Runtime Contracts
 

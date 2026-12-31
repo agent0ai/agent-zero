@@ -1,10 +1,10 @@
 import secrets
+from flask import jsonify
 from helpers.api import (
     ApiHandler,
     Input,
     Output,
     Request,
-    Response,
     session,
 )
 from helpers import runtime, dotenv, login
@@ -38,12 +38,14 @@ class GetCsrfToken(ApiHandler):
         if "csrf_token" not in session:
             session["csrf_token"] = secrets.token_urlsafe(32)
 
-        # return the csrf token and runtime id
-        return {
-            "ok": True,
-            "token": session["csrf_token"],
-            "runtime_id": runtime.get_runtime_id(),
-        }
+        runtime_id = runtime.get_runtime_id()
+        token = session["csrf_token"]
+        response = jsonify(ok=True, token=token, runtime_id=runtime_id)
+        response.cache_control.no_store = True
+        # The embedded Web UI needs a server-set cookie for its socket handshake.
+        response.set_cookie(f"csrf_token_{runtime_id}", token, httponly=True,
+                            secure=request.is_secure, samesite="Lax")
+        return response
 
     async def check_allowed_origin(self, request: Request):
         # if login is required, this check is unnecessary
@@ -98,17 +100,8 @@ class GetCsrfToken(ApiHandler):
         if not allowed_origins:
             allowed_origins = self.get_default_allowed_origins()
 
-        # always allow tunnel url if running
-        try:
-            from api.tunnel_proxy import process as tunnel_api_process
-
-            tunnel = await tunnel_api_process({"action": "get"})
-            if tunnel and isinstance(tunnel, dict) and tunnel.get("success"):
-                tunnel_origin = origin_from_url(tunnel.get("tunnel_url"))
-                if tunnel_origin:
-                    allowed_origins.append(tunnel_origin)
-        except Exception:
-            pass
+        from helpers.tunnel_origins import get_active_tunnel_origins
+        allowed_origins.extend(get_active_tunnel_origins())
 
         return allowed_origins
 

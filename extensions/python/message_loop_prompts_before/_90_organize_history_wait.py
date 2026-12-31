@@ -17,26 +17,26 @@ class OrganizeHistoryWait(Extension):
         # sync action only required if the history is too large, otherwise leave it in background
         passes = 0
         while self.agent.history.is_over_limit():
-            passes += 1
-            before_tokens = self.agent.history.get_tokens()
-
             # get task
             task: DeferredTask | None = self.agent.get_data(DATA_NAME_TASK)
 
-            # Check if the task is already done
+            # A background task judged older history: let it finish, then re-check
             if task:
                 if not task.is_ready():
                     self.agent.context.log.set_progress("Compressing history...")
 
                 # Wait for the task to complete
-                compressed = bool(await task.result())
+                await task.result()
 
                 # Clear the coroutine data after it's done
                 self.agent.set_data(DATA_NAME_TASK, None)
-            else:
-                # no task was running, start and wait
-                self.agent.context.log.set_progress("Compressing history...")
-                compressed = await compress_history(self.agent)
+                continue
+
+            # no task was running, start and wait
+            passes += 1
+            before_tokens = self.agent.history.get_tokens()
+            self.agent.context.log.set_progress("Compressing history...")
+            compressed = await compress_history(self.agent)
 
             after_tokens = self.agent.history.get_tokens()
             if not compressed or after_tokens >= before_tokens:

@@ -812,47 +812,21 @@ def test_mcp_prompt_and_native_schema_omit_blocked_tool(
 
 
 @pytest.mark.asyncio
-async def test_browser_context_follows_profile_tool_policy(
-    monkeypatch, tmp_path: Path
-) -> None:
+async def test_browser_prompt_hooks_leave_open_tabs_on_demand(monkeypatch, tmp_path):
     from agent import LoopData
-    from plugins._browser.extensions.python.message_loop_prompts_after import _20_browser_context
+    from helpers import extension
+    from plugins._browser.helpers import runtime
 
-    runtime = SimpleNamespace(
-        call=AsyncMock(
-            return_value={
-                "browsers": [
-                    {
-                        "id": "browser-1",
-                        "currentUrl": "https://example.com",
-                        "title": "Example",
-                    }
-                ]
-            }
-        )
-    )
-    allowed = False
+    get_runtime = AsyncMock()
+    monkeypatch.setattr(runtime, "get_runtime", get_runtime)
     agent = _Agent(tmp_path)
     agent.context.id = "ctx"
-    monkeypatch.setattr(
-        tool_policy,
-        "resolve_tool",
-        lambda *_args, **_kwargs: SimpleNamespace(allowed=allowed),
-    )
-    monkeypatch.setattr(
-        _20_browser_context, "get_runtime", AsyncMock(return_value=runtime)
-    )
+    loop = LoopData()
+    for hook in extension._get_extensions("plugins/_browser/extensions/python/message_loop_prompts_after"):
+        await hook(agent).execute(loop_data=loop)
 
-    loop_data = LoopData()
-    extension = _20_browser_context.BrowserContextExtras(agent)
-    await extension.execute(loop_data=loop_data)
-    assert "browser_context" not in loop_data.extras_temporary
-    runtime.call.assert_not_awaited()
-
-    allowed = True
-    await extension.execute(loop_data=loop_data)
-    assert "currently open web browsers" in loop_data.extras_temporary["browser_context"]
-    runtime.call.assert_awaited_once_with("list")
+    get_runtime.assert_not_awaited()
+    assert "browser_context" not in loop.extras_temporary
 
 
 @pytest.mark.asyncio
@@ -1084,9 +1058,13 @@ def memory_policy_agent(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("default,allowed,blocked,expected", [
     ("block", ["plugin:_memory:memory_load"], [], ["load"]),
-    ("allow", [], ["plugin:_memory:memory_delete", "plugin:_memory:memory_forget"], ["load", "save"]),
-    ("block", ["plugin:_memory:memory"], [], ["load", "save", "delete", "forget"]),
-    ("allow", ["plugin:_memory:memory"], ["plugin:_memory:memory_delete"], ["load", "save", "forget"]),
+    ("allow", [], ["plugin:_memory:memory_delete"], ["load", "save"]),
+    ("block", ["plugin:_memory:memory"], [], ["load", "save", "delete"]),
+    ("allow", ["plugin:_memory:memory"], ["plugin:_memory:memory_delete"], ["load", "save"]),
+    # the retired forget permission governs delete: a profile that blocked forget finds delete blocked
+    ("allow", [], ["plugin:_memory:memory_forget"], ["load", "save"]),
+    ("allow", ["plugin:_memory:memory_delete"], ["plugin:_memory:memory_forget"], ["load", "save"]),
+    ("block", ["plugin:_memory:memory_forget"], [], ["delete"]),
     ("allow", ["plugin:_memory:memory_load"], ["plugin:_memory:memory"], []),
     ("block", [], [], []),
 ])
@@ -1101,7 +1079,7 @@ async def test_unified_memory_preserves_action_permissions_in_discovery_and_exec
     assert set(names) == ({"memory"} if expected else set())
     if expected:
         assert schemas[0]["parameters"]["properties"]["action"]["enum"] == expected
-        if len(expected) < 4:
+        if len(expected) < len(tool_policy.MEMORY_ACTIONS):
             assert "Permitted memory actions for this agent: " + ", ".join(expected) in schemas[0]["description"]
     for action in tool_policy.MEMORY_ACTIONS:
         for name, args in (("memory", {"action": f" {action.upper()} "}), (f"memory_{action}", {"action": "delete"})):
@@ -1137,7 +1115,7 @@ def test_moved_tool_legacy_policy_stays_editable(monkeypatch, tmp_path):
     monkeypatch.setattr(tool_policy.subagents, "get_paths", lambda _agent, *parts, **kwargs: [str(root.joinpath(*parts))])
     monkeypatch.setattr(tool_policy, "get_policy", lambda _agent: _custom_policy(default="allow", blocked=["local:search_engine"]))
     monkeypatch.setattr(mcp_handler.MCPConfig, "get_for_agent", lambda _agent: _NoMCPTools())
-    catalog = tool_policy.get_tool_catalog(_Agent(root / "prompts"))
+    catalog = tool_policy.get_tool_catalog(_Agent(root / "prompts", profile="search-engine-legacy"))
     legacy = next(item for item in catalog if item["id"] == "local:search_engine")
     assert legacy["available"] is True
     assert legacy["name"] == "search_engine"

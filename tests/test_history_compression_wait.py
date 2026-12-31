@@ -128,3 +128,31 @@ async def test_history_compression_clears_active_responses_state():
     assert "response_id" not in state
     assert "previous_response_id" not in state
     assert state["response_ids"] == ["resp_previous", "resp_current"]
+
+
+class _ReadyTask:
+    def __init__(self, result):
+        self._result = result
+
+    def is_ready(self):
+        return True
+
+    async def result(self):
+        return self._result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stale_result", [False, True])
+async def test_history_wait_recompresses_after_stale_background_result(stale_result):
+    from extensions.python.message_loop_end._10_organize_history import DATA_NAME_TASK
+
+    history = _CompressOnceHistory()
+    agent = _FakeAgent(history)
+    # Started last turn, when the history was still under budget.
+    agent.data[DATA_NAME_TASK] = _ReadyTask(stale_result)
+
+    await OrganizeHistoryWait(agent).execute()
+
+    assert history.compress_calls == 1
+    assert agent.data[DATA_NAME_TASK] is None
+    assert not agent.context.log.entries

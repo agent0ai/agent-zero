@@ -10,16 +10,13 @@
       <div class="pref-section">
         <span>
           <h3 class="pref-header" 
-              data-bs-toggle="collapse"
               @click="$store.sidebar.toggleSection('preferences')"
               x-effect="!$store.sidebar.isSectionOpen('preferences') ? $el.classList.add('collapsed') : $el.classList.remove('collapsed')">
             Preferences
-            <svg class="arrow-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <path d="M8 4l8 8-8 8" />
-            </svg>
+            <x-icon class="arrow-icon" name="chevron_right"></x-icon>
           </h3>
           <ul class="config-list collapse" id="preferences-collapse"
-              x-effect="(() => { const c = bootstrap.Collapse.getOrCreateInstance($el, { toggle: false }); $store.sidebar.isSectionOpen('preferences') ? c.show() : c.hide(); })()">
+              x-effect="$store.sidebar.syncSection('preferences', $el)">
             <li x-data>
               <span class="switch-label">Dark mode</span>
               <label class="switch">

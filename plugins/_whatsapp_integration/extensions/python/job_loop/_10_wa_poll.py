@@ -76,14 +76,16 @@ async def _poll_loop() -> None:
                 "allow_group": allow_group,
             }
             running = bridge_manager.get_running_config()
-            if bridge_started and bridge_manager.is_process_alive() and running != desired:
+            # The liveness check is a blocking worker request; keep it off the job loop.
+            alive = bridge_started and await asyncio.to_thread(bridge_manager.is_process_alive)
+            if alive and running != desired:
                 PrintStyle.info(f"WhatsApp: config changed, restarting bridge")
                 await bridge_manager.stop_bridge()
                 bridge_started = False
                 consecutive_failures = 0
 
             # Start bridge if needed
-            if not bridge_started or not bridge_manager.is_process_alive():
+            if not bridge_started or not alive:
                 try:
                     bridge_started = await bridge_manager.start_bridge(
                         port, session_dir, cache_dir, mode=mode,

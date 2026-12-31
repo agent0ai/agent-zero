@@ -1,10 +1,4 @@
-## Environment
-live in kali linux docker container use debian kali packages
-agent zero framework is python project in /a0 folder
-linux fully root accessible via terminal
-
-Python runtimes:
-- /opt/venv/bin/python: task code and task dependencies
-- /opt/venv-a0/bin/python: Agent Zero framework, backend, plugins/hooks and import checks
-do not use one runtime as proof for the other
-before Agent Zero framework development or WebUI API calls, load a0-development and read relevant references
+## environment
+Agent Zero runs as root in /a0 on Debian Trixie slim (official Python image).
+Use a sandbox for development, builds, tests, experiments and one-off commands; install dependencies there. If unavailable, report the blocker. Use local execution only for work requiring this running framework or its OS.
+Before framework development or WebUI API calls, load a0-development and read the relevant references. Preserve authentication and CSRF protections. Keep plugin dependencies in their sandbox. Framework hooks use /usr/local/bin/python; keep them lightweight and justify any required global dependency.

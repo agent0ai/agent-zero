@@ -1,0 +1,31 @@
+<html>
+<head><title>Editor</title></head>
+<body>
+  <div x-data>
+    <template x-if="config">
+      <div>
+        <div class="section-title">Editor</div>
+        <div class="section-description">
+          Configure what the agent sees about the Editor in this project and agent profile.
+        </div>
+
+        <div class="field">
+          <div class="field-label">
+            <div class="field-title">Share open files with the agent</div>
+            <div class="field-description">
+              List the paths of files open in the Editor in the agent's context, without their content.
+            </div>
+          </div>
+          <div class="field-control">
+            <label class="toggle">
+              <input type="checkbox" x-model="config.open_files_in_extras"
+                x-init="if (config.open_files_in_extras == null) config.open_files_in_extras = true">
+              <span class="toggler"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+</body>
+</html>

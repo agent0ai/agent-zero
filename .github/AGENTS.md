@@ -13,7 +13,8 @@
 
 ## Local Contracts
 
-- Docker publishing lives in `workflows/docker-publish.yml` and delegates planning to `scripts/docker_release_plan.py`.
+- Stable Docker publishing lives in `workflows/docker-publish.yml` and delegates planning to `scripts/docker_release_plan.py`.
+- The root `Dockerfile` builds the published image and bundles the sandbox OCI image for each architecture. Buildx publishes AMD64 and ARM64 OCI layers with zstd level 10.
 - Releasable tags are `vX.Y` tags at or above `v1.0`, matching the workflow environment.
 - On `main`, the newest eligible tag publishes both the version tag and `latest`, then creates or updates its GitHub release after the image push succeeds; other allowed branches publish only their branch tag.
 - Manual dispatch without a tag backfills missing Docker Hub tags. Manual dispatch with a tag rebuilds that target and refreshes `latest` and the GitHub release only when it remains the newest eligible tag on `main`.

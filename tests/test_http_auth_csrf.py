@@ -35,8 +35,28 @@ def _set_csrf_cookie(client, token: str) -> None:
     client.set_cookie(cookie_name, token)
 
 
+def test_csrf_endpoint_sets_the_websocket_cookie(monkeypatch) -> None:
+    from flask import request
+    from api.csrf_token import GetCsrfToken
+
+    monkeypatch.setattr("helpers.login.is_login_required", lambda: True)
+    app = _make_app()
+    handler = GetCsrfToken(app, None)
+
+    @app.get("/csrf")
+    async def csrf():
+        return await handler.handle_request(request)
+
+    response = app.test_client().get("/csrf", base_url="https://a0.example")
+    payload = response.json
+    cookie = response.headers.get("Set-Cookie", "")
+    assert f"csrf_token_{payload['runtime_id']}={payload['token']}" in cookie
+    assert all(attribute in cookie for attribute in ("Secure", "HttpOnly", "SameSite=Lax"))
+    assert response.cache_control.no_store
+
+
 def test_http_auth_enforced_when_configured(monkeypatch) -> None:
-    from run_ui import csrf_protect, requires_auth
+    from helpers.api import csrf_protect, requires_auth
 
     monkeypatch.setattr("helpers.login.get_credentials_hash", lambda: "hash")
 
@@ -54,7 +74,7 @@ def test_http_auth_enforced_when_configured(monkeypatch) -> None:
 
 
 def test_http_csrf_required_even_when_auth_not_configured(monkeypatch) -> None:
-    from run_ui import csrf_protect, requires_auth
+    from helpers.api import csrf_protect, requires_auth
 
     monkeypatch.setattr("helpers.login.get_credentials_hash", lambda: None)
 
@@ -73,7 +93,7 @@ def test_http_csrf_required_even_when_auth_not_configured(monkeypatch) -> None:
 
 
 def test_http_csrf_rejects_missing_token(monkeypatch) -> None:
-    from run_ui import csrf_protect, requires_auth
+    from helpers.api import csrf_protect, requires_auth
 
     monkeypatch.setattr("helpers.login.get_credentials_hash", lambda: "hash")
 
@@ -92,7 +112,7 @@ def test_http_csrf_rejects_missing_token(monkeypatch) -> None:
 
 
 def test_http_csrf_accepts_valid_header_without_cookie(monkeypatch) -> None:
-    from run_ui import csrf_protect, requires_auth
+    from helpers.api import csrf_protect, requires_auth
 
     monkeypatch.setattr("helpers.login.get_credentials_hash", lambda: "hash")
 
@@ -111,7 +131,7 @@ def test_http_csrf_accepts_valid_header_without_cookie(monkeypatch) -> None:
 
 
 def test_http_csrf_accepts_valid_cookie(monkeypatch) -> None:
-    from run_ui import csrf_protect, requires_auth
+    from helpers.api import csrf_protect, requires_auth
 
     monkeypatch.setattr("helpers.login.get_credentials_hash", lambda: "hash")
 
@@ -160,7 +180,7 @@ def test_safe_next_url_rejects_external_and_protocol_relative_urls() -> None:
 
 
 def test_auth_redirect_includes_original_path_and_query(monkeypatch) -> None:
-    from run_ui import requires_auth
+    from helpers.api import requires_auth
 
     monkeypatch.setattr("helpers.login.get_credentials_hash", lambda: "hash")
 
@@ -199,3 +219,41 @@ def test_is_safe_next_url_rejects_backslash_open_redirects() -> None:
 
     # Sanity: a legitimate relative path still passes
     assert is_safe_next_url("/plugins/a0_voqualizer/webui/voqualizer.html") is True
+
+
+@pytest.mark.parametrize(("headers", "body", "status"), [
+    ({"X-API-KEY": "secret-key"}, None, 200),
+    ({}, {"api_key": "secret-key"}, 200),
+    ({"X-API-KEY": "wrong-key"}, None, 401),
+    ({"X-API-KEY": "sécret-key"}, None, 401),
+    ({}, {"api_key": 12345}, 401),
+    ({}, {}, 401),
+])
+def test_api_key_check(monkeypatch, headers, body, status) -> None:
+    from helpers.api import requires_api_key
+
+    monkeypatch.setattr("helpers.settings.get_settings", lambda: {"mcp_server_token": "secret-key"})
+    app = _make_app()
+
+    @app.post("/api")
+    @requires_api_key
+    async def api():
+        return Response("ok", status=200)
+
+    assert app.test_client().post("/api", headers=headers, json=body).status_code == status
+
+
+def test_api_key_must_be_a_string(monkeypatch) -> None:
+    from helpers.api import requires_api_key
+
+    monkeypatch.setattr("helpers.settings.get_settings", lambda: {"mcp_server_token": "12345"})
+    app = _make_app()
+
+    @app.post("/api")
+    @requires_api_key
+    async def api():
+        return Response("ok", status=200)
+
+    client = app.test_client()
+    assert client.post("/api", json={"api_key": "12345"}).status_code == 200
+    assert client.post("/api", json={"api_key": 12345}).status_code == 401

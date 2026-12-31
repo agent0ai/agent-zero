@@ -111,6 +111,10 @@
             <x-icon name="key"></x-icon>
             API Keys
           </button>
+          <button type="button" class="text-button" @click="$store.modelConfig.openAccountsFromSummary()">
+            <x-icon name="account_circle"></x-icon>
+            AI Accounts
+          </button>
           <button type="button" class="text-button"
                   @click="$confirmClick($event, () => resetPresets())">
             <x-icon name="restart_alt"></x-icon>

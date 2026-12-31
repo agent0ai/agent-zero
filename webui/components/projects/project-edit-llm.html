@@ -11,20 +11,22 @@
     <div x-data>
         <template x-if="$store.projects && $store.projects.selectedProject && $store.projects.selectedProject.llm">
             <div class="project-llm-preset-row">
-                <div class="projects-form-group project-llm-preset-field">
-                    <label class="projects-form-label">Model preset</label>
+                <div class="projects-form-group">
+                    <label class="projects-form-label" for="project-model-preset">Model preset</label>
                     <div class="projects-input-with-button-wrapper project-llm-preset-controls">
-                        <select class="projects-form-select"
+                        <select id="project-model-preset" class="projects-form-select"
                             x-model="$store.projects.selectedProject.llm.preset_key"
                             @change="$store.projects.applySelectedLlmPreset()">
                             <template x-for="preset in $store.projects.selectedProject.llm.global_presets" :key="$store.projects.getLlmPresetKey(preset)">
-                                <option :value="$store.projects.getLlmPresetKey(preset)" x-text="preset.name"></option>
+                                <option :value="$store.projects.getLlmPresetKey(preset)"
+                                    :selected="$store.projects.selectedProject.llm.preset_key === $store.projects.getLlmPresetKey(preset)"
+                                    x-text="preset.name"></option>
                             </template>
                         </select>
                         <button type="button" class="button icon-button project-llm-edit-presets"
                             @click="$store.projects.editSelectedProjectPresets()">
                             <x-icon class="icon" name="tune"></x-icon>
-                            <span>Edit Presets</span>
+                            <span>Presets</span>
                         </button>
                     </div>
                 </div>
@@ -35,10 +37,6 @@
 <style>
     .project-llm-preset-row {
         max-width: 100%;
-    }
-
-    .project-llm-preset-field {
-        margin-bottom: 0;
     }
 
     .project-llm-preset-controls {

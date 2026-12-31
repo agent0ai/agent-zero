@@ -1,4 +1,5 @@
 from abc import abstractmethod
+import hmac
 import json
 import threading
 from urllib.parse import urlsplit, unquote
@@ -148,15 +149,13 @@ def requires_api_key(f):
 
         valid_api_key = get_settings()["mcp_server_token"]
 
-        if api_key := request.headers.get("X-API-KEY"):
-            if api_key != valid_api_key:
-                return Response("Invalid API key", 401)
-        elif request.json and request.json.get("api_key"):
+        api_key = request.headers.get("X-API-KEY")
+        if not api_key and request.json:
             api_key = request.json.get("api_key")
-            if api_key != valid_api_key:
-                return Response("Invalid API key", 401)
-        else:
+        if not api_key:
             return Response("API key required", 401)
+        if not isinstance(api_key, str) or not hmac.compare_digest(api_key.encode(), valid_api_key.encode()):
+            return Response("Invalid API key", 401)
         return await f(*args, **kwargs)
 
     return decorated

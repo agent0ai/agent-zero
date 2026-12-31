@@ -39,6 +39,7 @@ export class Scroller {
       parseFloat(getComputedStyle(document.documentElement).fontSize);
     this.wasAtBottom = this.isAtBottom();
     this._scrollListener = null;
+    this._lastScrollTop = null;
 
     this._resizeObserver = null;
     this._lastClientHeight = null;
@@ -101,6 +102,7 @@ export class Scroller {
 
   _setScrollingTo(target) {
     this.element.dataset.scrollingTo = String(target);
+    this._lastScrollTop = this.element.scrollTop;
 
     if (this._scrollListener) return;
 
@@ -113,7 +115,9 @@ export class Scroller {
         return;
       }
 
-      if (current >= activeTarget - 1) this._clearScrollingTo();
+      // a reader scrolling away interrupts the smooth follow, so its target no longer counts as the position
+      if (current >= activeTarget - 1 || current < this._lastScrollTop - 1) this._clearScrollingTo();
+      this._lastScrollTop = current;
     };
 
     this.element.addEventListener("scroll", this._scrollListener, {

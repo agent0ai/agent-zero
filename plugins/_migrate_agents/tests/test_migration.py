@@ -5,6 +5,7 @@ import io
 import json
 import sqlite3
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -139,6 +140,61 @@ class MigrationTests(unittest.TestCase):
             db.close()
         bundle = migration.parse_bundle("hermes", [migration.Upload("state.db", data)])
         self.assertEqual(bundle.conversations[0].title, "SQLite chat")
+        self.assertIsNone(migration.preview(bundle)["kanban"])
+
+    def test_detects_populated_hermes_boards_without_importing_their_artifacts(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, created_at INTEGER)")
+            empty = db.serialize()
+            db.execute("INSERT INTO tasks VALUES ('t_1', 'Private card title', 'todo', 1)")
+            populated = db.serialize()
+        snapshot = migration.Upload("kanban.db", populated)
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as board_archive:
+            for name, data in {
+                "work/kanban.db": populated,
+                "work/board.json": b'{"name":"Release planning"}',
+                "work/attachments/t_1/AGENTS.md": b"Attachment content",
+                "work/attachments/t_1/session.jsonl": jsonl({
+                    "id": "attached-session", "messages": [{"role": "user", "content": "Attachment transcript"}],
+                }),
+            }.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                board_archive.addfile(member, io.BytesIO(data))
+        other_archive = io.BytesIO()
+        with zipfile.ZipFile(other_archive, "w") as board_archive:
+            board_archive.writestr("work/kanban.db", populated)
+            board_archive.writestr("work/board.json", '{"name":"Documentation backlog"}')
+        result = migration.preview(migration.parse_bundle("hermes", [
+            snapshot,
+            migration.Upload("work.tar.gz", archive.getvalue()),
+            migration.Upload("docs.zip", other_archive.getvalue()),
+            migration.Upload("kanban/boards/empty/kanban.db", empty),
+            migration.Upload("kanban/attachments/t_1/SKILL.md", b"Attachment skill"),
+        ]))
+        self.assertEqual(result["kanban"], {
+            "boards": 3, "cards": 3, "titles": ["Hermes Kanban", "Release planning", "Documentation backlog"],
+        })
+        self.assertFalse(result["warnings"])
+        self.assertFalse(result["chats"] or result["instructions"] or result["skills"])
+        self.assertNotIn("Private card title", json.dumps(result))
+        self.assertIsNone(migration.preview(migration.parse_bundle("codex", [snapshot]))["kanban"])
+        empty_board = migration.Upload("kanban.db", empty)
+        self.assertIsNone(migration.preview(migration.parse_bundle("hermes", [empty_board]))["kanban"])
+
+    def test_hermes_kanban_requires_a_task_table_with_kanban_columns(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE tasks (unrelated TEXT)")
+            db.execute("INSERT INTO tasks VALUES ('example')")
+            unrelated = db.serialize()
+            db.execute("DROP TABLE tasks")
+            db.execute("CREATE VIEW tasks AS SELECT 'id' AS id, 'title' AS title, 'todo' AS status, 1 AS created_at")
+            view = db.serialize()
+        for data in (unrelated, view):
+            with self.subTest(data=data[:16]):
+                result = migration.preview(migration.parse_bundle("hermes", [migration.Upload("kanban.db", data)]))
+                self.assertIsNone(result["kanban"])
 
     def test_openclaw_sqlite(self):
         with tempfile.NamedTemporaryFile(suffix=".sqlite") as handle:

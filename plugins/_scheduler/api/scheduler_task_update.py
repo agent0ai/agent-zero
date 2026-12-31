@@ -1,6 +1,6 @@
 from helpers.api import ApiHandler, Input, Output, Request
 from helpers.task_scheduler import (
-    TaskScheduler, ScheduledTask, AdHocTask, PlannedTask, TaskState,
+    TaskScheduler, ScheduledTask, AdHocTask, PlannedTask, TaskState, InvalidCronSchedule,
     serialize_task, parse_task_schedule, parse_task_plan
 )
 from helpers.localization import Localization
@@ -79,7 +79,10 @@ class SchedulerTaskUpdate(ApiHandler):
                 return {"error": f"Invalid plan format: {str(e)}"}
 
         # Use atomic update method to apply changes
-        updated_task = await scheduler.update_task(task_id, **update_params)
+        try:
+            updated_task = await scheduler.update_task(task_id, **update_params)
+        except InvalidCronSchedule as exc:
+            return {"error": str(exc)}
 
         if not updated_task:
             return {"error": f"Task with ID {task_id} not found or could not be updated"}

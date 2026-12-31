@@ -619,7 +619,10 @@ class WebSocketClient {
     this.socket = io(this.namespace, {
       autoConnect: false,
       reconnection: true,
-      transports: ["websocket", "polling"],
+      // In a frame of an extension page, Chrome sends cookies with HTTP requests
+      // but not with a WebSocket handshake, so authenticated handlers need polling.
+      transports: location.ancestorOrigins?.[0]?.startsWith("chrome-extension://")
+        ? ["polling"] : ["websocket", "polling"],
       withCredentials: true,
       auth: (cb) => {
         const handlers = [...this._handlers];

@@ -19,12 +19,11 @@
 
 ## Local Contracts
 
-- The six used-token buckets are `messages`, `system_tools`, `skills`,
-  `mcp_tools`, `system_prompt`, and `extras`.
+- The seven used-token buckets are `messages`, `system_tools`, `skills`, `mcp_tools`, `system_prompt`, `protocol`, and `extras`.
 - Tools, MCP tools, and the available-skills catalog are measured from their
   extensible prompt builders, never inferred from rendered headings.
 - Loaded skill instructions are removed from Messages and added to Skills.
-- Protocol and prompt extras are reported together as Extras.
+- Protocol and prompt extras are reported as separate Protocol and Extras rows.
 - Messages reuse the history record token ledger; independently rendered
   fragments use a bounded, content-addressed, runtime-only cache.
 - Bucket totals reconcile to the already-stored prompt token total; the
@@ -34,10 +33,14 @@
   keep the fast ledger path.
 - The prompt estimate never guesses provider-specific image token costs or
   counts embedded image bytes as text.
-- Provider price, cache hit, and input/output tokens form a flat summary without
-  diagnostic detail rows and share the same regular-weight typography.
+- Breakdown rows are listed only for buckets with nonzero token use, while the Free space row always stays with the breakdown; a breakdown with no used bucket shows the explanatory empty state.
+- The Images row is the last breakdown row and shows only the count of image parts in the history output, in the percentage column, with no token cost or percentage.
+- Provider price, cache hit, input/output tokens, and output speed form a flat
+  summary without diagnostic detail rows and share the same regular-weight
+  typography.
 - Provider rows are exposed only when the provider or transport reports their
   values; unavailable price and cache data render no row.
+- Accept DeepSeek `prompt_cache_hit_tokens` as a fallback after standard provider cache counters, including explicit zero. The popover percentage still uses reported total input as denominator.
 - Global `show_breakdown`, `show_price`, `show_cache_hit`, and `show_tokens`
   settings default to true and apply on each usage refresh or popover opening.
   Hiding the breakdown also hides its empty state; hiding all provider rows
@@ -54,6 +57,11 @@
   callback still runs normally; only an actual Chat Completions result
   restores the accepted response after the accounting tail is drained.
 - Responses API turns keep their native result and callback behavior unchanged.
+- Output speed is the last main call's output tokens minus one over the time
+  from its first to last streamed chunk, timed by wrapping the stream callbacks
+  without changing their results. Reasoning the provider did not stream counts
+  neither its tokens nor its wait. No speed is stored, rather than guessed,
+  without reported output tokens, after a pause, or for windows under 1 s.
 - Older chats without a stored breakdown show the explanatory empty state.
 - The indicator refreshes once per new Agent 0 generation, after four root-agent
   tool calls without another refresh, when the final response completes the run,

@@ -72,6 +72,7 @@ DATA_URL_RE = re.compile(r"data:[^;,\s]+;base64,[A-Za-z0-9+/=_-]+")
 class Upload:
     name: str
     data: bytes
+    archive_index: int | None = None
 
 
 @dataclass(slots=True)
@@ -108,6 +109,13 @@ class Project:
 
 
 @dataclass(slots=True)
+class KanbanBoard:
+    title: str
+    cards: int
+    snapshot: bytes
+
+
+@dataclass(slots=True)
 class Bundle:
     source: str
     conversations: list[Conversation] = field(default_factory=list)
@@ -118,6 +126,7 @@ class Bundle:
     excluded: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     redactions: int = 0
+    kanban_boards: list[KanbanBoard] = field(default_factory=list)
 
     @property
     def knowledge(self) -> list[Asset]:
@@ -149,7 +158,7 @@ def expand_uploads(uploads: Iterable[Upload]) -> list[Upload]:
     result: list[Upload] = []
     total = 0
 
-    def add(name: str, data: bytes) -> None:
+    def add(name: str, data: bytes, archive_index: int | None = None) -> None:
         nonlocal total
         clean = _safe_name(name)
         if not clean or clean.endswith("/"):
@@ -159,11 +168,11 @@ def expand_uploads(uploads: Iterable[Upload]) -> list[Upload]:
         total += len(data)
         if total > MAX_TOTAL_BYTES:
             raise ValueError("Expanded upload exceeds the 256 MiB limit")
-        result.append(Upload(clean, data))
+        result.append(Upload(clean, data, archive_index))
         if len(result) > MAX_FILES:
             raise ValueError(f"Upload contains more than {MAX_FILES} files")
 
-    for upload in uploads:
+    for index, upload in enumerate(uploads):
         lower = upload.name.lower()
         if lower.endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(upload.data)) as archive:
@@ -173,7 +182,7 @@ def expand_uploads(uploads: Iterable[Upload]) -> list[Upload]:
                         raise ValueError(f"Archive symlinks are not accepted: {member.filename}")
                     if member.is_dir():
                         continue
-                    add(member.filename, archive.read(member))
+                    add(member.filename, archive.read(member), index)
         elif lower.endswith((".tar", ".tar.gz", ".tgz")):
             with tarfile.open(fileobj=io.BytesIO(upload.data), mode="r:*") as archive:
                 for member in archive.getmembers():
@@ -183,7 +192,7 @@ def expand_uploads(uploads: Iterable[Upload]) -> list[Upload]:
                         continue
                     source = archive.extractfile(member)
                     if source is not None:
-                        add(member.name, source.read(MAX_FILE_BYTES + 1))
+                        add(member.name, source.read(MAX_FILE_BYTES + 1), index)
         else:
             add(upload.name, upload.data)
     return result
@@ -725,6 +734,33 @@ def _parse_hermes_db(asset: Upload) -> list[Conversation]:
         _close_sqlite(connection, path)
 
 
+def _count_hermes_kanban_cards(asset: Upload) -> int:
+    connection, path = _sqlite(asset)
+    try:
+        connection.execute("PRAGMA trusted_schema = OFF")
+        table = connection.execute("PRAGMA main.table_list('tasks')").fetchone()
+        if not table or table["type"] != "table":
+            return 0
+        columns = {row["name"] for row in connection.execute("PRAGMA main.table_xinfo('tasks')") if not row["hidden"]}
+        if not {"id", "title", "status", "created_at"} <= columns:
+            return 0
+        return connection.execute("SELECT COUNT(*) FROM main.tasks").fetchone()[0]
+    finally:
+        _close_sqlite(connection, path)
+
+
+def _hermes_board_title(directory: PurePosixPath, board: Upload | None) -> str:
+    title = directory.name if directory.name not in {"", "hermes", ".hermes"} else "Hermes Kanban"
+    if board and len(board.data) <= 65536:
+        try:
+            header = json.loads(_text(board))
+        except (ValueError, RecursionError):
+            header = None
+        if isinstance(header, dict) and isinstance(header.get("name"), str) and header["name"].strip():
+            title = header["name"]
+    return _one_line(_redact(title)[0], 96)
+
+
 def _parse_openclaw_db(asset: Upload) -> list[Conversation]:
     connection, path = _sqlite(asset)
     try:
@@ -763,6 +799,22 @@ def _parse_openclaw_db(asset: Upload) -> list[Conversation]:
 
 def _is_sqlite(asset: Upload) -> bool:
     return asset.data.startswith(b"SQLite format 3\x00")
+
+
+def _exclude_hermes_kanban_artifacts(files: list[Upload]) -> list[Upload]:
+    paths = {PurePosixPath(asset.name) for asset in files}
+    board_dirs = {
+        PurePosixPath(asset.name).parent for asset in files
+        if _is_sqlite(asset) and PurePosixPath(asset.name).name.lower() == "kanban.db"
+    }
+    # The default board keeps artifacts in kanban/. Named boards and exports keep them next to the DB.
+    roots = {directory / "kanban" for directory in board_dirs}
+    roots.update(
+        directory for directory in board_dirs
+        if directory / "board.json" in paths or directory.parent.parts[-2:] == ("kanban", "boards")
+    )
+    sidecar_dirs = {root / name for root in roots for name in ("attachments", "logs", "workspaces")}
+    return [asset for asset in files if sidecar_dirs.isdisjoint(PurePosixPath(asset.name).parents)]
 
 
 def _discover_assets(files: list[Upload], bundle: Bundle) -> None:
@@ -825,6 +877,11 @@ def parse_bundle(source: str, uploads: Iterable[Upload]) -> Bundle:
         raise ValueError("Choose a supported source harness")
     files = expand_uploads(uploads)
     bundle = Bundle(source)
+    board_metadata = {}
+    if source == "hermes":
+        files = _exclude_hermes_kanban_artifacts(files)
+        board_metadata = {(asset.archive_index, PurePosixPath(asset.name).parent): asset for asset in files
+                          if PurePosixPath(asset.name).name == "board.json"}
     _discover_assets(files, bundle)
     seen: set[str] = set()
     pi_expanded_bytes = 0
@@ -833,7 +890,19 @@ def parse_bundle(source: str, uploads: Iterable[Upload]) -> Bundle:
         conversations: list[Conversation] = []
         try:
             if _is_sqlite(asset):
-                conversations = _parse_hermes_db(asset) if source == "hermes" else _parse_openclaw_db(asset) if source == "openclaw" else []
+                if source == "hermes":
+                    if PurePosixPath(lower).name == "kanban.db":
+                        cards = _count_hermes_kanban_cards(asset)
+                        if cards:
+                            directory = PurePosixPath(asset.name).parent
+                            metadata = board_metadata.get((asset.archive_index, directory))
+                            bundle.kanban_boards.append(KanbanBoard(
+                                _hermes_board_title(directory, metadata), cards, asset.data,
+                            ))
+                    else:
+                        conversations = _parse_hermes_db(asset)
+                elif source == "openclaw":
+                    conversations = _parse_openclaw_db(asset)
             elif source == "codex" and lower.endswith(".jsonl"):
                 conversations = _parse_codex(asset)
             elif source == "claude" and lower.endswith(".jsonl") and "/history.jsonl" not in f"/{lower}":
@@ -886,7 +955,7 @@ def parse_bundle(source: str, uploads: Iterable[Upload]) -> Bundle:
                 text, count = _redact(_text(asset))
                 bundle.redactions += count
                 asset.data = text.encode()
-    if not bundle.conversations and not bundle.knowledge and not bundle.skills:
+    if not bundle.conversations and not bundle.knowledge and not bundle.skills and not bundle.kanban_boards:
         bundle.warnings.append("No supported chats, memories, instructions, or skills were found in this upload")
     return bundle
 
@@ -1025,6 +1094,11 @@ def preview(bundle: Bundle) -> dict[str, Any]:
         "ok": True,
         "source": bundle.source,
         "summary": bundle.summary(),
+        "kanban": {
+            "boards": len(bundle.kanban_boards),
+            "cards": sum(board.cards for board in bundle.kanban_boards),
+            "titles": [board.title for board in bundle.kanban_boards],
+        } if bundle.kanban_boards else None,
         "chats": [
             {
                 "id": item.source_id,

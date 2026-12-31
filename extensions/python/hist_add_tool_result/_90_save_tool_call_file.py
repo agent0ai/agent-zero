@@ -2,7 +2,7 @@ from typing import Any
 from agent import AgentContextType
 from helpers.extension import Extension
 from helpers import files, persist_chat
-import os, re
+import json, os, re
 
 LEN_MIN = 500
 
@@ -37,7 +37,7 @@ class SaveToolCallFile(Extension):
         new_file = files.get_abs_path(msgs_folder, f"{last_num+1}.txt")
         files.write_file(
             new_file,
-            result,
+            result if isinstance(result, str) else json.dumps(result, ensure_ascii=False),
         )
 
         # add the path to the history

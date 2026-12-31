@@ -13,6 +13,13 @@ except ImportError:
 _PRINTER = PrintStyle(italic=True, font_color="cyan", padding=False)
 
 
+def error_text(error: Exception) -> str:
+    """Say what went wrong. Timeouts and dropped connections carry no text of their own."""
+    if isinstance(error, httpx.TimeoutException):
+        return "The agent did not answer in time; it may be busy."
+    return str(error) or type(error).__name__
+
+
 class AgentConnection:
     """Helper class for connecting to and communicating with other Agent Zero instances via FastA2A."""
 
@@ -38,7 +45,7 @@ class AgentConnection:
             headers["Authorization"] = f"Bearer {token}"
             headers["X-API-KEY"] = token
         self._http_client = httpx.AsyncClient(timeout=timeout, headers=headers)  # type: ignore
-        self._a2a_client = A2AClient(base_url=self.agent_url, http_client=self._http_client)  # type: ignore
+        self._a2a_client = A2AClient(self.agent_url, http_client=self._http_client)  # type: ignore
         self._agent_card: Optional[Dict[str, Any]] = None
         # Track conversation context automatically
         self._context_id: Optional[str] = None
@@ -47,7 +54,7 @@ class AgentConnection:
         """Retrieve the agent card from the remote agent."""
         if self._agent_card is None:
             try:
-                response = await self._http_client.get(f"{self.agent_url}/.well-known/agent.json")
+                response = await self._http_client.get(f"{self.agent_url}/.well-known/agent-card.json")
                 response.raise_for_status()
                 self._agent_card = response.json()
                 _PRINTER.print(f"Retrieved agent card from {self.agent_url}")
@@ -58,14 +65,14 @@ class AgentConnection:
                 if "/a2a" in self.agent_url:
                     root_url = self.agent_url.split("/a2a", 1)[0]
                     try:
-                        response = await self._http_client.get(f"{root_url}/.well-known/agent.json")
+                        response = await self._http_client.get(f"{root_url}/.well-known/agent-card.json")
                         response.raise_for_status()
                         self._agent_card = response.json()
                         _PRINTER.print(f"Retrieved agent card from {root_url}")
                     except Exception:
                         pass  # swallow, will re-raise below
-                _PRINTER.print(f"[!] Could not connect to {self.agent_url}\n    → Ensure the server is running and reachable.\n    → Full error: {e}")
-                raise RuntimeError(f"Could not retrieve agent card: {e}")
+                _PRINTER.print(f"[!] Could not connect to {self.agent_url}\n    → Ensure the server is running and reachable.\n    → Full error: {error_text(e)}")
+                raise RuntimeError(f"Could not retrieve agent card: {error_text(e)}")
 
         return self._agent_card  # type: ignore
 
@@ -85,18 +92,13 @@ class AgentConnection:
             context_id = self._context_id
 
         # Build message parts
-        parts = [{'kind': 'text', 'text': message}]
-
-        if attachments:
-            for attachment in attachments:
-                file_part = {'kind': 'file', 'file': {'uri': attachment}}
-                parts.append(file_part)  # type: ignore
+        parts = [{'text': message}]
+        parts.extend({'url': attachment} for attachment in attachments or [])
 
         # Construct A2A message
         a2a_message = {
             'role': 'user',
             'parts': parts,
-            'kind': 'message',
             'message_id': str(uuid.uuid4())
         }
 
@@ -113,14 +115,14 @@ class AgentConnection:
 
             # Persist context id for subsequent calls
             try:
-                ctx = response.get('result', {}).get('context_id')  # type: ignore[index]
+                ctx = response.get('result', {}).get('task', {}).get('context_id')  # type: ignore[index]
                 if isinstance(ctx, str):
                     self._context_id = ctx
             except Exception:
                 pass  # ignore if structure differs
             return response  # type: ignore
         except Exception as e:
-            _PRINTER.print(f"[A2A] Error sending message: {e}")
+            _PRINTER.print(f"[A2A] Error sending message: {error_text(e)}")
             raise
 
     async def get_task(self, task_id: str) -> Dict[str, Any]:
@@ -136,8 +138,8 @@ class AgentConnection:
             response = await self._a2a_client.get_task(task_id)  # type: ignore
             return response  # type: ignore
         except Exception as e:
-            _PRINTER.print(f"Failed to get task {task_id}: {e}")
-            raise RuntimeError(f"Failed to get task: {e}")
+            _PRINTER.print(f"Failed to get task {task_id}: {error_text(e)}")
+            raise RuntimeError(f"Failed to get task: {error_text(e)}")
 
     async def wait_for_completion(self, task_id: str, poll_interval: int = 2, max_wait: int = 300) -> Dict[str, Any]:
         """Wait for a task to complete and return the final result.

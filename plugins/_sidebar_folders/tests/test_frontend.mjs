@@ -30,7 +30,7 @@ const header = `
 const { chats, tasks, projects, pins, sidebar } = globalThis.__foldersTest;
 const createStore = (_name, model) => model;
 const callJsonApi = (...args) => globalThis.__folderApi(...args);
-const toastFrontendError = (message) => { throw new Error(message); };
+const toastFrontendNotice = (_type, message) => { throw new Error(message); };
 `;
 const { store } = await import(`data:text/javascript;base64,${Buffer.from(header + source.slice(source.indexOf("const PLUGIN"))).toString("base64")}`);
 globalThis.__folderApi = async (url, data) => {
@@ -103,11 +103,11 @@ pins.project.add("beta");
 assert.equal(store.groups("chat")[0].id, "beta");
 pins.project.clear();
 store.config.sort_by = "created";
+const beforeFolderMove = apiCalls.length;
 await store.reorder("project", "beta", "alpha", false, store.groups("chat"));
-assert.equal(store.config.sort_by, "manual", "reordering folders switches creation sorting to manual");
-assert.equal(apiCalls.at(-1)[1].settings.sort_by, "manual", "folder reorders persist manual sorting");
+assert.equal(store.config.sort_by, "created", "reordering folders preserves thread sorting");
+assert.deepEqual(apiCalls.slice(beforeFolderMove).map(([url]) => url), ["/plugins/_sidebar_folders/layout"]);
 assert.deepEqual(store.groups("chat").map((g) => g.id), ["beta", "alpha", ""]);
-store.config.sort_by = "created";
 await store.reorder("chat", "b", "a", false, chats.topLevelContexts());
 assert.equal(store.config.sort_by, "manual");
 assert.deepEqual(store.groups("chat").find((g) => g.id === "alpha").rows.map((row) => row.id), ["b", "a"]);
@@ -149,6 +149,20 @@ store.dragOver(event, "chat", "beta");
 await store.drop(event, "chat", "beta");
 assert.equal(contexts[1].project.name, "beta");
 assert.deepEqual(store.groups("chat").find((group) => group.id === "beta").rows.map((row) => row.id), ["b", "a"], "dropping on a folder inserts before its existing chats");
+store.config.sort_by = "created";
+const orderBeforeHeaderDrop = [...store.order.chat];
+const callsBeforeHeaderDrop = apiCalls.length;
+store.drag = { kind: "chat", id: "b", project: "beta" };
+store.dragOver(event, "chat", "alpha");
+await store.drop(event, "chat", "alpha");
+assert.equal(contexts[1].project.name, "alpha");
+assert.equal(store.config.sort_by, "created", "moving a chat to a folder keeps the chosen sorting");
+assert.deepEqual(store.order.chat, orderBeforeHeaderDrop, "a folder move outside manual sorting saves no order");
+assert.deepEqual(apiCalls.slice(callsBeforeHeaderDrop).map(([url]) => url.split("/").pop()), ["move_chat"]);
+store.config.sort_by = "manual";
+store.drag = { kind: "chat", id: "b", project: "alpha" };
+store.dragOver(event, "chat", "beta");
+await store.drop(event, "chat", "beta");
 for (const [id, targetId, clientY, side, expected] of [
   ["b", "a", 10, "after", ["a", "b"]],
   ["a", "b", 20, "after", ["b", "a"]],
@@ -186,7 +200,7 @@ for (const [dragKind, kind, project, ids] of [
   const rows = () => dragKind === "project" ? store.groups(kind) : store.roots(kind);
   const hover = (index) => dragKind === "project"
     ? [kind, ids[index]] : [kind, project, rows().find((row) => row.id === ids[index])];
-  for (const sort of ["created", "recent", "manual"]) {
+  for (const sort of ["created", "recent", "name", "manual"]) {
     for (const [from, to] of [[0, 1], [1, 0], [1, 2], [2, 1]]) {
       for (const clientY of [1, 39]) {
         store.order[dragKind] = [...ids];
@@ -201,7 +215,7 @@ for (const [dragKind, kind, project, ids] of [
         const expected = [...before];
         expected.splice(to, 0, expected.splice(from, 1)[0]);
         assert.deepEqual(rows().map((row) => row.id), expected, `${dragKind}: either half of a neighbor swaps once from ${sort} sorting`);
-        assert.equal(store.config.sort_by, "manual");
+        assert.equal(store.config.sort_by, dragKind === "project" ? sort : "manual");
       }
     }
   }
@@ -271,7 +285,7 @@ for (const [id, hovered, clientY, expected] of [
   if (!expected) assert.equal(store.dropTarget, null, "pinned-folder boundaries do not advertise invalid insertion lines");
   await store.drop(dropEvent, "chat", hovered);
   assert.deepEqual(store.groups("chat").map((group) => group.id), expected || folderOrder);
-  assert.equal(store.config.sort_by, expected ? "manual" : "created");
+  assert.equal(store.config.sort_by, "created");
   if (!expected) assert.equal(apiCalls.length, callsBefore, "rejected folder drops never save an order or change sorting");
   assert.deepEqual([...pins.project], folderOrder.slice(0, 3), "folder reordering never changes pin state");
 }
@@ -429,6 +443,13 @@ assert.equal(store.order, unchangedOrder, "an unchanged focus refresh retains or
 savedOrder.chat.push("new-chat");
 await store.loadOrder();
 assert.notEqual(store.order, unchangedOrder, "changed ordering is still applied");
+
+const loudError = console.error;
+console.error = () => {};
+globalThis.__folderApi = async () => { throw new TypeError("Failed to fetch"); };
+await Promise.all([store.loadConfig(), store.loadOrder()]);
+console.error = loudError;
+assert.equal(store.config, unchangedConfig, "a failed background refresh keeps the config and shows no toast");
 
 const originalContexts = chats.contexts;
 let parentReads = 0;

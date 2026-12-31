@@ -270,14 +270,6 @@ def xai_grok_health():
     )
 
 
-def xai_grok_callback():
-    provider = get_provider(XAI_GROK_PROVIDER_ID)
-    result = provider.complete_callback(dict(request.args), request)
-    if result.ok:
-        return _html_page("xAI Grok Connected", result.account_label or "Connected")
-    return _html_page("xAI Grok Sign-In Failed", result.error or "The OAuth callback failed."), 400
-
-
 def xai_grok_models():
     if request.method == "OPTIONS":
         return _options_response()
@@ -390,7 +382,7 @@ def _xai_grok_json_proxy(path: str):
     return _oauth_json_proxy(
         XAI_GROK_PROVIDER_ID,
         path,
-        "xAI Grok OAuth is not connected.",
+        "Grok is not connected.",
         lambda auth: safe_api_base_url(auth.get("base_url")),
         lambda auth, access: {
             "Accept": "application/json",

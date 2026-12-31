@@ -22,6 +22,10 @@ class Projects(ApiHandler):
                 data = self.create_project(input.get("project", None))
             elif action == "clone":
                 data = self.clone_project(input.get("project", None))
+            elif action == "connect_git":
+                data = projects.connect_project_git(input.get("name"), input.get("git_url"), input.get("git_token", ""))
+            elif action == "switch_git_branch":
+                data = projects.switch_project_git_branch(input.get("name"), input.get("branch"))
             elif action == "update":
                 data = self.update_project(input.get("project", None))
             elif action == "delete":

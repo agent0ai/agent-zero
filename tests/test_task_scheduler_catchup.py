@@ -7,6 +7,9 @@ import pytest
 
 from agent import AgentContext
 from helpers import plugins, task_scheduler as scheduler
+from helpers.state_snapshot import build_snapshot
+from plugins._scheduler.api.scheduler_task_create import SchedulerTaskCreate
+from plugins._scheduler.api.scheduler_task_update import SchedulerTaskUpdate
 from test_task_scheduler_recovery import runtime
 
 UTC = timezone.utc
@@ -130,6 +133,66 @@ def test_tick_catches_up_after_reload_once_for_agents_and_plugins(runtime, monke
         assert context.agent0.call_chat_model_turn.await_count == 1
 
 
+@pytest.mark.parametrize("file_format", ["json", "yaml"])
+def test_invalid_saved_cron_is_visible_and_does_not_block_due_tasks(runtime, monkeypatch, file_format):
+    engine = runtime.engine
+    valid = recurring(created_at=runtime.now - timedelta(days=30))
+    invalid = recurring(schedule=valid.schedule.model_copy(update={"day": "100"}), last_result="Previous result")
+    AgentContext(scheduler.initialize_agent(), id=invalid.uuid, name=invalid.name)
+    chat = AgentContext(scheduler.initialize_agent(), name="Unrelated chat")
+    path = Path(scheduler.SCHEDULER_FOLDER, "tasks.json")
+    if file_format == "yaml":
+        path.rename(path.with_suffix(".yaml"))
+        path = path.with_suffix(".yaml")
+    engine._tasks.tasks.extend((invalid, valid))
+    asyncio.run(engine.save())
+    saved_data = path.read_text()
+
+    asyncio.run(engine.reload())
+    broken, healthy = engine.serialize_all_tasks()
+    assert broken["next_run"] is None
+    assert "out of range" in broken["schedule_error"]
+    assert broken["schedule"]["day"] == "100"
+    assert broken["state"] == scheduler.TaskState.IDLE
+    assert broken["last_result"] == "Previous result"
+    assert healthy["next_run"] and healthy["schedule_error"] is None
+    snapshot = asyncio.run(build_snapshot(context=None, log_from=0, notifications_from=0, timezone=None))
+    assert any(row["id"] == chat.id for row in snapshot["contexts"])
+    row = next(row for row in snapshot["tasks"] if row["uuid"] == invalid.uuid)
+    assert row["schedule_error"] == broken["schedule_error"]
+    assert path.read_text() == saved_data
+
+    create = SchedulerTaskCreate(None, None)
+    for bad_schedule in ("0 9 100 * *", {"day": "100"}):
+        response = asyncio.run(create.process({
+            "name": "Bad cron", "prompt": "Run once", "schedule": bad_schedule,
+        }, None))
+        assert "out of range" in response["error"]
+    update = SchedulerTaskUpdate(None, None)
+    response = asyncio.run(update.process({
+        "task_id": valid.uuid, "name": "Rejected edit", "schedule": {"day": "100"},
+    }, None))
+    assert "out of range" in response["error"]
+    assert path.read_text() == saved_data
+
+    monkeypatch.setattr(plugins, "get_toggle_state", lambda name: "enabled")
+    monkeypatch.setattr(plugins, "call_plugin_hook", lambda *args, **kwargs: "Done")
+    asyncio.run(engine.tick())
+    assert len(runtime.deferred) == 1
+    runtime.deferred[0].result_sync(timeout=5)
+    asyncio.run(engine.reload())
+    assert engine.get_task_by_uuid(valid.uuid).last_result == "Done"
+    assert engine.get_task_by_uuid(invalid.uuid).last_result == "Previous result"
+
+    repaired = asyncio.run(update.process({
+        "task_id": invalid.uuid, "schedule": valid.schedule.model_dump(),
+    }, None))["task"]
+    assert repaired["state"] == scheduler.TaskState.IDLE
+    assert repaired["next_run"] and repaired["schedule_error"] is None
+    snapshot = asyncio.run(build_snapshot(context=None, log_from=0, notifications_from=0, timezone=None))
+    assert next(row for row in snapshot["tasks"] if row["uuid"] == invalid.uuid)["schedule_error"] is None
+
+
 @pytest.mark.parametrize('change', ['disable', 'reschedule', 'manual_run', 'delete'])
 def test_delayed_dispatch_rechecks_disabled_or_rescheduled_tasks(runtime, monkeypatch, change):
     pending = []
@@ -194,9 +257,48 @@ def test_run_consumes_slots_while_it_was_busy(monkeypatch, finish):
     assert task.get_next_run() == MONDAY + timedelta(days=7)
 
 
-@pytest.mark.parametrize('state', [scheduler.TaskState.DISABLED, scheduler.TaskState.RUNNING, scheduler.TaskState.ERROR])
+@pytest.mark.parametrize('state', [scheduler.TaskState.DISABLED, scheduler.TaskState.RUNNING])
 def test_non_idle_tasks_do_not_catch_up(runtime, state):
     task = recurring(created_at=runtime.now-timedelta(days=30), state=state)
+    asyncio.run(runtime.engine.add_task(task))
+    asyncio.run(runtime.engine.tick())
+    assert not runtime.deferred
+
+
+def test_failed_recurring_task_runs_again_at_each_next_occurrence(runtime, monkeypatch):
+    now = MONDAY
+    monkeypatch.setattr(scheduler, '_now', lambda: now)
+    monkeypatch.setattr(plugins, 'get_toggle_state', lambda name: 'enabled')
+    outcomes = [RuntimeError('model down'), RuntimeError('still down'), 'Done']
+
+    def run(*args, **kwargs):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(plugins, 'call_plugin_hook', run)
+    task = recurring()
+    asyncio.run(runtime.engine.add_task(task))
+
+    for week, state in enumerate([scheduler.TaskState.ERROR, scheduler.TaskState.ERROR, scheduler.TaskState.IDLE]):
+        now = MONDAY + timedelta(days=7 * week)
+        asyncio.run(runtime.engine.tick())
+        assert len(runtime.deferred) == week + 1
+        runtime.deferred[-1].result_sync(timeout=5)
+        asyncio.run(runtime.engine.reload())
+        assert runtime.engine.get_task_by_uuid(task.uuid).state == state
+        # The failed occurrence itself is never replayed.
+        now += timedelta(days=6, hours=23)
+        asyncio.run(runtime.engine.tick())
+        assert len(runtime.deferred) == week + 1
+
+
+def test_failed_planned_task_still_requires_explicit_recovery(runtime):
+    task = scheduler.PlannedTask(
+        name='Once', system_prompt='', prompt='Run once', state=scheduler.TaskState.ERROR,
+        plan=scheduler.TaskPlan(todo=[runtime.now - timedelta(minutes=1)]),
+    )
     asyncio.run(runtime.engine.add_task(task))
     asyncio.run(runtime.engine.tick())
     assert not runtime.deferred

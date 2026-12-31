@@ -33,18 +33,16 @@
                         placeholder="Enter project instructions"></textarea>
                 </div>
 
-                <div class="projects-setting-row" style="padding: 1rem 0;">
-                    <div class="projects-setting-text">
-                        <label class="projects-form-label">Include top-level AGENTS.md</label>
-                        <span class="projects-form-description">When turned on, Agent Zero will include the project's
-                            top-level AGENTS.md file in the active project instructions when that file exists.</span>
-                    </div>
-                    <div class="projects-setting-control">
-                        <label class="toggle">
-                            <input type="checkbox" x-model="$store.projects.selectedProject.include_agents_md">
-                            <span class="toggler"></span>
-                        </label>
-                    </div>
+                <div class="projects-form-group">
+                    <label class="projects-form-label" for="project-include-agents-md">Include top-level AGENTS.md</label>
+                    <span class="projects-form-description" id="project-include-agents-md-description">When turned on,
+                        Agent Zero will include the project's top-level AGENTS.md file in the active project instructions
+                        when that file exists.</span>
+                    <label class="toggle">
+                        <input type="checkbox" id="project-include-agents-md" aria-describedby="project-include-agents-md-description"
+                            x-model="$store.projects.selectedProject.include_agents_md">
+                        <span class="toggler"></span>
+                    </label>
                 </div>
 
                 <div class="projects-form-group">

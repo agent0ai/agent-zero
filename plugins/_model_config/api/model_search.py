@@ -200,6 +200,9 @@ class ModelSearch(ApiHandler):
     def _litellm_fallback(self, provider: str, cfg: dict | None) -> list[str]:
         if (cfg or {}).get("api_key_mode") == "oauth":
             return []
+        # OpenAI-compatible endpoints share LiteLLM's openai route, not OpenAI's models.
+        if (cfg or {}).get("litellm_provider", provider) == "openai" and provider != "openai":
+            return []
         try:
             import litellm
 

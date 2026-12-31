@@ -39,7 +39,7 @@ def test_whats_new_introduces_a0_cleaner_first():
     )
 
     assert slide_data.split("id:", 1)[1].lstrip().startswith('"a0-cleaner"')
-    assert 'title: "Free up space with AOCleaner"' in slide_data
+    assert 'title: "Free up space with A0Cleaner"' in slide_data
     assert 'mediaType: "image"' in slide_data
     assert "/plugins/_whats_new/webui/assets/a0-cleaner.png" in slide_data
     assert (WHATS_NEW_PLUGIN / "webui/assets/a0-cleaner.png").is_file()
@@ -49,7 +49,7 @@ def test_whats_new_introduces_a0_cleaner_first():
     assert 'title: "Review files"' in slide_data
     assert "before a manual cleanup. You can add custom folders." in slide_data
     assert 'title: "Find it"' in slide_data
-    assert "in Plugins → Builtin → AOCleaner → Open for the plugin screen." in slide_data
+    assert "in Plugins → Builtin → A0Cleaner → Open for the plugin screen." in slide_data
 
     html = (WHATS_NEW_PLUGIN / "webui/main.html").read_text(encoding="utf-8")
     assert '<strong x-text="item.title"></strong>' in html

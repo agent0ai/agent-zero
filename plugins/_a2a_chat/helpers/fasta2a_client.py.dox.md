@@ -19,6 +19,7 @@
   - `async close(self)`
 - Top-level functions:
 - `async connect_to_agent(agent_url: str, timeout: int=...) -> AgentConnection`: Create a connection to a remote agent.
+- `error_text(error: Exception) -> str`: Describe a failure for logs and the agent; never empty, and never includes the URL, which may carry a token.
 - `is_client_available() -> bool`: Check if FastA2A client is available.
 - Notable constants/configuration names: `_PRINTER`.
 
@@ -28,6 +29,7 @@
 - Update this file whenever public functions, classes, persistence behavior, path/security assumptions, side effects, or cross-module contracts change.
 - Observed side-effect areas: filesystem writes, network calls, WebSocket state, settings/state persistence, secret handling, scheduler state.
 - Connections send authentication headers only when a caller explicitly supplies `token`; the ambient `A2A_TOKEN` environment variable is never attached automatically to a model-selected URL. Agent Zero peers can instead use the token-bearing `/a2a/t-<token>` connection URL already provided in Settings.
+- The client speaks A2A 1.0 (`fasta2a` 2.x): it reads the card at `/.well-known/agent-card.json`, sends 1.0 parts (`text`, `url`), and reads the task from the send result's `task` field. Pre-1.0 Agent Zero peers are not compatible.
 - Imported dependency areas include: `helpers.print_style`, `typing`, `uuid`.
 
 ## Key Concepts

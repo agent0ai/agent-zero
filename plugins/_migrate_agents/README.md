@@ -39,6 +39,8 @@ confirm it.
 
 To export only selected Hermes sessions, use `hermes sessions list` to find their IDs, then `hermes sessions export chat.jsonl --session-id SESSION_ID --redact`. Use a different filename for each session. Claude Code custom chat titles are retained when present; tool results remain attached to historical tools instead of becoming extra user messages.
 
+If you use Hermes Kanban, add an archive from `hermes kanban boards export <board>` or a `kanban.db` snapshot. The preview counts cards in populated boards. With **Welcome Kanban** installed, click **Import Kanban boards** to create a new Agent Zero project for each board using the checked snapshots. Find the boards in Welcome Kanban's project selector. If the plugin is missing, the preview links to its Plugin Hub card.
+
 ## Pi sessions and branches
 
 Choose the original JSONL sessions, not `pi --export` HTML output. Pi session
