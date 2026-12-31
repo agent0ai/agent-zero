@@ -276,7 +276,7 @@ def test_native_repeat_compares_complete_public_turn(
 @pytest.mark.parametrize("change", ["same", "changed", "removed", "added"])
 def test_chat_repeat_includes_public_planning_fields(field, change):
     previous = {"thoughts": ["Wait"], "headline": "Checking", "tool_name": "code_execution_tool",
-                "tool_args": {"runtime": "output", "session": 0}}
+                "tool_args": {"action": "output", "session": 0}}
     current = dict(previous)
     if change == "changed":
         current[field] = ["Still waiting"] if field == "thoughts" else "Checking again"

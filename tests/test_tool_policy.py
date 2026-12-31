@@ -1132,3 +1132,36 @@ def test_legacy_behavior_call_cannot_bypass_policy(blocked, tmp_path):
         _policy=_custom_policy(default="allow", blocked=[blocked]),
     )
     assert decision.allowed is False
+
+
+
+def test_retired_host_tool_ids_stay_out_of_tool_catalog(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from helpers.tool_policy import ensure_retired_host_tool_allowed
+
+    tool_root = tmp_path / "tools"
+    tool_root.mkdir()
+    monkeypatch.setattr("helpers.tool_policy.subagents.get_paths", lambda *args, **kwargs: [str(tool_root)])
+    monkeypatch.setattr(mcp_handler.MCPConfig, "get_for_agent", lambda agent: _NoMCPTools())
+    monkeypatch.setattr(
+        tool_policy,
+        "get_policy",
+        lambda agent: {
+            "mode": "custom",
+            "default": "allow",
+            "allowed": [],
+            "blocked": [
+                "plugin:_a0_connector:code_execution_remote",
+                "plugin:_a0_connector:code_execution_remote:python",
+                "plugin:_a0_connector:text_editor_remote:write",
+                "plugin:_a0_connector:input_remote",
+            ],
+        },
+    )
+
+    catalog_ids = {item["id"] for item in tool_policy.get_tool_catalog(_Agent(tmp_path))}
+    assert not {cid for cid in catalog_ids if "_remote" in cid}
+
+    with pytest.raises(RepairableException, match="blocks code_execution_remote"):
+        ensure_retired_host_tool_allowed(
+            _Agent(tmp_path), "code_execution_remote", tool_args={"action": "python"}
+        )

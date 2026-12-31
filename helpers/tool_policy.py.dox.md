@@ -54,7 +54,10 @@
   not by independently parsing repository-relative path strings.
 - Each executable local tool has its own policy identity, including tools that
   share one Markdown prompt.
-- Bundled `input` requires the bundled `code_execution_tool:terminal` permission. Resolve the dependency by canonical ID for discovery and execution. Connected-host dispatch also honors explicit denials saved for retired remote tool IDs, and the connector independently enforces its active permissions.
+- Terminal input runs through `code_execution_tool` `action=input` and checks action ID `plugin:_code_execution:code_execution_tool:input` along with legacy IDs `plugin:_code_execution:input` and `plugin:_a0_connector:input_remote` under explicit-block precedence.
+- The catalog hides those legacy IDs from standalone entries via `legacy_action_ids` while honoring saved rules. Legacy whole-tool resolution of `plugin:_a0_connector:input_remote` still checks `code_execution_remote` terminal permission, and the connector enforces its active permissions.
+- Retired `RETIRED_HOST_TOOL_IDS` (`code_execution_remote`, `text_editor_remote`, `input_remote` under `plugin:_a0_connector:`) and their action IDs are filtered out of `get_tool_catalog` even when present in saved allowed/blocked lists. They never dispatch as tool instances because their modules do not exist.
+- `tool_policy` consults them only through explicit `ensure_retired_host_tool_allowed` calls from `code_execution_tool` on `destination=host` and `text_editor` on `destination=host` so explicit denials saved on pre-unification profiles still protect host execution.
 - Catalog descriptions call the supplied agent's prompt loader instead of
   opening prompt files through a parallel path; the editor agent intentionally
   keeps its existing raw, no-processor implementation.

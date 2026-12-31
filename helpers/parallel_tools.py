@@ -31,7 +31,7 @@ DEFAULT_MAX_CALLS = 8
 DEFAULT_TIMEOUT_SECONDS = 300
 QUICK_RESULT_GRACE_SECONDS = 3
 POLL_INTERVAL_SECONDS = 0.5
-DISALLOWED_PARALLEL_TOOLS = {"document_query", "response", "goal", "input", "input_remote"}
+DISALLOWED_PARALLEL_TOOLS = {"document_query", "response", "goal"}
 
 TERMINAL_STATES = {"success", "error", "cancelled"}
 JobState = Literal["pending", "running", "success", "error", "cancelled"]
@@ -119,8 +119,8 @@ def _ensure_parallel_tool_allowed(
     if tool_name == "parallel":
         raise ValueError("`parallel` cannot be nested inside another `parallel` call.")
     if (
-        tool_name in {"code_execution_tool", "code_execution_remote"}
-        and str(tool_args.get("runtime", "")).strip().lower() in {"output", "reset"}
+        tool_name == "code_execution_tool"
+        and str(tool_args.get("action", "")).strip().lower() in {"output", "input"}
     ):
         raise ValueError(
             "Use `parallel` with job_ids to await/cancel a running code job; "

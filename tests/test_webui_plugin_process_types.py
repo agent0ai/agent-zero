@@ -348,7 +348,7 @@ def test_code_execution_copy_restores_command_without_expanding_preview(page, pr
       await msgs.setMessages([row(1, 'code_exe', {
         heading: 'icon://terminal code_execution_tool',
         content: prompt + preview + '\\n\\n',
-        kvps: {runtime: 'terminal', session: 0, code: command},
+        kvps: {action: 'terminal', session: 0, code: command},
       })]);
     }""", {"command": command, "prompt": prompt, "preview": preview})
     try:
@@ -357,7 +357,7 @@ def test_code_execution_copy_restores_command_without_expanding_preview(page, pr
             page.evaluate("""async ({command, content}) => {
               await msgs.setMessage(row(1, 'code_exe', {
                 heading: 'icon://terminal code_execution_tool', content,
-                kvps: {runtime: 'terminal', session: 0, code: command},
+                kvps: {action: 'terminal', session: 0, code: command},
               }));
             }""", {"command": command, "content": content})
             assert page.locator(".terminal-output").text_content() == content
@@ -388,7 +388,7 @@ def test_code_execution_malformed_code_does_not_block_following_response(page, c
       prefs.detailMode = 'expanded';
       const logs = [row(0, 'user'), row(1, 'code_exe', {
         heading: 'icon://terminal code_execution_tool - terminal',
-        content: '', kvps: {runtime: 'terminal', session: 0, code},
+        content: '', kvps: {action: 'terminal', session: 0, code},
       }), row(2, 'warning', {content: 'code must be a string'}),
       row(3, 'response', {content: 'Recovered successfully', kvps: {finished: true}})];
       if (replay) await msgs.setMessages(logs);
@@ -407,7 +407,7 @@ def test_code_execution_detail_shows_destination_and_session(page):
       window.originalOpenModal = window.openModal;
       window.openModal = () => {};
       await msgs.setMessages([row(1, 'code_exe', {
-        kvps: {runtime: 'terminal', execution_destination: 'Sandbox work', session: 0},
+        kvps: {action: 'terminal', execution_destination: 'Sandbox work', session: 0},
       })]);
     }""")
     try:

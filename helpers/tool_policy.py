@@ -18,7 +18,7 @@ PLUGIN_NAME = "_tool_access"
 PROMPT_PREFIX = "agent.system.tool."
 PROMPT_SUFFIX = ".md"
 NON_CONFIGURABLE_TOOLS = frozenset({"response", "vision_load"})
-LEGACY_TOOL_IDS = {
+LEGACY_TOOL_IDS: dict[str, tuple[str, ...]] = {
     f"plugin:_{name}:{name}": (f"local:{name}",)
     for name in ("a2a_chat", "notify_user", "scheduler", "search_engine", "wait")
 }
@@ -26,8 +26,15 @@ LEGACY_TOOL_IDS["plugin:_behavior_adjustment:behavior_adjustment"] = (
     "plugin:_memory:behaviour_adjustment",
     "plugin:_behavior_adjustment:behaviour_adjustment",
 )
-# Forget is retired: its saved permission now governs delete, the action that replaced it.
 LEGACY_TOOL_IDS[action_policy_id(MEMORY_TOOL_ID, "delete")] = (action_policy_id(MEMORY_TOOL_ID, "forget"),)
+LEGACY_TOOL_IDS[action_policy_id("plugin:_code_execution:code_execution_tool", "input")] = (
+    "plugin:_code_execution:input", "plugin:_a0_connector:input_remote",
+)
+RETIRED_HOST_TOOL_IDS = (
+    "plugin:_a0_connector:code_execution_remote",
+    "plugin:_a0_connector:text_editor_remote",
+    "plugin:_a0_connector:input_remote",
+)
 
 
 @dataclass(frozen=True)
@@ -164,9 +171,11 @@ def get_tool_catalog(agent: Any) -> list[dict[str, Any]]:
         for legacy_id in LEGACY_TOOL_IDS.get(item["id"], ())
     }
     policy = get_policy(agent)
+    legacy_action_ids = {lid for aid in action_ids for lid in LEGACY_TOOL_IDS.get(aid, ())}
     for tool_id in [*policy["allowed"], *policy["blocked"]]:
         if (
-            tool_id in seen or tool_id in action_ids
+            tool_id in seen or tool_id in action_ids or tool_id in legacy_action_ids
+            or any(tool_id == rid or tool_id.startswith(f"{rid}:") for rid in RETIRED_HOST_TOOL_IDS)
             or _tool_name_from_id(tool_id) in NON_CONFIGURABLE_TOOLS
         ):
             continue
@@ -292,10 +301,9 @@ def resolve_tool(
     if policy["mode"] != "custom":
         return ToolPolicyDecision(True, tool_id, "inherited", "inherit", skill_definition=definition)
 
-    if tool_id in {"plugin:_a0_connector:input_remote", "plugin:_code_execution:input"}:
-        local_input = tool_id == "plugin:_code_execution:input"
-        execution_name = "code_execution_tool" if local_input else "code_execution_remote"
-        execution_id = "plugin:_code_execution:code_execution_tool" if local_input else "plugin:_a0_connector:code_execution_remote"
+    if tool_id == "plugin:_a0_connector:input_remote":
+        execution_name = "code_execution_remote"
+        execution_id = "plugin:_a0_connector:code_execution_remote"
         execution = resolve_tool(
             agent, execution_name,
             canonical_id=execution_id,

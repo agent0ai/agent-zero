@@ -6,15 +6,17 @@ class CodeExecutionStep(Extension):
         if not isinstance(ctx, dict) or ctx.get("tool_name") != "code_execution_tool":
             return
         args = ctx.get("tool_args")
-        if not isinstance(args, dict) or "runtime" not in args:
+        if not isinstance(args, dict) or "action" not in args:
             return
         code = args.get("code")
         if isinstance(code, str):
             ctx["step"] = "Writing code..."
-        runtime = args["runtime"]
-        if runtime == "python":
+        action = args["action"]
+        if action == "python":
             ctx["step"] = "Writing Python code..."
-        elif runtime == "nodejs":
+        elif action == "nodejs":
             ctx["step"] = "Writing Node.js code..."
-        elif runtime == "terminal":
+        elif action == "terminal":
             ctx["step"] = "Writing terminal command..."
+        elif action == "input":
+            ctx["step"] = "Typing input..."

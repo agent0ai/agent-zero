@@ -29,21 +29,18 @@ function drawMessageCodeExe({
   const commandText = String(kvps?.code ?? "");
   let title = "Code Execution";
   if (kvps?.title) {
-    // a backend extension named what this code does
     title = cleanStepTitle(kvps.title);
   } else if (commandText && /done_all|code_execution_tool/.test(heading || "")) {
-    // show command at the start and end
     const destination = kvps.destination || "default";
-    title = `[${destination}/${kvps.session ?? 0}] ${kvps.runtime || "bash"}> ${commandText.trim()}`;
+    title = `[${destination}/${kvps.session ?? 0}] ${kvps.action || "bash"}> ${commandText.trim()}`;
   } else {
-    // during execution show the original heading (current step)
     title = cleanStepTitle(heading);
   }
 
   const displayKvps = {};
 
   const headerLabels = [
-    kvps?.runtime && { label: kvps.runtime, class: "tool-name-badge" },
+    (kvps?.action && { label: kvps.action, class: "tool-name-badge" }),
     kvps?.execution_destination && {
       label: kvps.execution_destination,
       class: "header-label",

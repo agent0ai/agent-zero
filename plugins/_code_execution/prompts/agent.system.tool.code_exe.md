@@ -1,9 +1,13 @@
 ### code_execution_tool
-Run string `code` with `runtime` terminal, python or nodejs. Honor assigned destinations; otherwise:
-- `destination` defaults to `default` for routine work (including reading `/a0/usr`) and automatically targets the active project's own sandbox. For heavy one-offs or conflicting packages, never reuse an existing guest: pick a `destination` name absent from EXTRAS; first use creates it. Reuse it for that task.
-- For the running framework or its OS only, set `destination=local` (`/usr/local/bin/python`). Match the editor destination when executing or verifying: editor defaults to `local`, shell to `default`. Connected computer: load `host-code-execution`; `host` requires permission.
-- Sandboxes separate dependencies, not secrets. Write project files in `default`, not a side guest. Each guest has its own `/workspace`; transfer via unique paths in `/shared`. `mktemp -d` creates a private directory: the creator must `chmod 770` it before handoff. `/a0/usr` is real user data, writable from every guest; `/a0/plugins` is read-only. Simulated root: `chmod`/`chown` silently fail on unowned files; copy first. For guest failures load `sandboxing`.
-- Batch checks with `&&`; confirm silent success. Shell persists: scope settings/traps to subshells. Keep destination and `session` (default 0) for `input`, `runtime=output` polls and `reset=true` (kills stuck session). Redirect long jobs to logs; poll without resending code. Trailing `[SYSTEM: ...]` is status, not stdout. Check logs/processes after timeout. Stop stale jobs you started.
+run commands, scripts, interactive input, or output polls in execution destinations. pass `action` and its parameters in `tool_args`
+
+- `action` is `terminal`, `python`, or `nodejs` to run string `code`, `input` to type string `code` into a running program, or `output` to poll running work without `code`. `input` skips shell command wrapping and is never for browser input
+- `reset` boolean (default `false`). pass `reset=true` to kill busy or stuck session before action runs
+- `session` (default `0`) and `destination` (default `default`) stay the same across one session. honor assigned destinations, otherwise use `default` for routine work (automatically targets active project sandbox) and a fresh name absent from EXTRAS for heavy or conflicting packages (first use creates it, later use reuses it)
+- `local` is only for running framework or its OS (`/usr/local/bin/python`). match editor destination when running or verifying (editor defaults to `local`, shell to `default`). for connected computer load `host-code-execution` (`host` requires permission)
+- sandboxes separate dependencies, not secrets. write project files in `default`, not a side guest. each guest has its own `/workspace`, `/a0/usr` is shared writable user data, and `/a0/plugins` is read-only. move files between guests through unique paths in `/shared`. creator of `mktemp -d` handoff directory must `chmod 770` it first. simulated root makes `chmod` or `chown` silently fail on unowned files so copy first. for guest failures load `sandboxing`
+- batch checks with `&&` and confirm silent success. shell persists so scope settings and traps to subshells. redirect long jobs to logs, check logs and processes after timeout, and stop stale jobs you started. trailing `[SYSTEM: ...]` is status, not stdout
+
 ~~~json
-{"tool_name": "code_execution_tool", "tool_args": {"runtime": "terminal", "code": "pwd; git status --short"}}
+{"tool_name":"code_execution_tool","tool_args":{"action":"terminal","session":0,"reset":true,"code":"pwd && git status --short"}}
 ~~~

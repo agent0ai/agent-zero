@@ -1,1 +1,1 @@
-Terminal session {{session}} might be still running. Check previous outputs and decide whether to reset and continue or wait for more output is needed.
+Session {{session}} is still busy with an earlier command. Your new command was not run because reset was not set.

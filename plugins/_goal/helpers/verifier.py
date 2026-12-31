@@ -5,11 +5,10 @@ import re
 import time
 from typing import TYPE_CHECKING, Any
 
-from langchain_core.messages import HumanMessage, SystemMessage
-
 from helpers import history as history_helpers
 from helpers import plugins
 from helpers.errors import HandledException, InterventionException
+from langchain_core.messages import HumanMessage, SystemMessage
 
 if TYPE_CHECKING:
     from agent import Agent, LoopData
@@ -95,15 +94,15 @@ async def run_check_command(
     """Run command in the agent's own terminal destination; None means it did not finish."""
     deadline = time.monotonic() + max(1, timeout)
     script = f"( {command}\n); echo \"{_EXIT_MARK}$?\""
-    outputs = [await _terminal(agent, loop_data, runtime="terminal", code=script, title=command)]
+    outputs = [await _terminal(agent, loop_data, action="terminal", code=script, title=command)]
     while not _EXIT_RE.search(outputs[-1]) and time.monotonic() < deadline:
-        outputs.append(await _terminal(agent, loop_data, runtime="output", title=command))
+        outputs.append(await _terminal(agent, loop_data, action="output", title=command))
     match = None
     for match in _EXIT_RE.finditer("\n".join(outputs)):
         pass
     if match:
         return int(match.group(1)), _EXIT_RE.sub("", outputs[-1]).strip()
-    await _terminal(agent, loop_data, runtime="reset", title=command)
+    await _terminal(agent, loop_data, action="terminal", code="true", reset=True, title=command)
     return None, outputs[-1].strip()
 
 

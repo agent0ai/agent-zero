@@ -6,6 +6,7 @@ code execution tool: without user input they block forever and spin at 100% CPU.
 
 import asyncio
 from types import SimpleNamespace
+from typing import Any
 
 from helpers.strings import clean_string
 from plugins._code_execution.helpers import shell_local
@@ -115,11 +116,12 @@ def test_code_execution_returns_immediately_when_shell_exits():
         state = State(
             shells={0: ShellWrap(id=0, session=session, running=True)},
         )
+        call_args: dict[str, Any] = {"action": "terminal", "session": 0}
         tool = CodeExecution(
             FakeAgent(),
             "code_execution_tool",
             "",
-            {"runtime": "terminal", "session": 0},
+            call_args,
             "",
             None,
         )

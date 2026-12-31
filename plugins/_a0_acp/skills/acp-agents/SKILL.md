@@ -21,17 +21,10 @@ allowed_tools:
 
 # ACP agents
 
-Run external coding agents over the Agent Client Protocol with `scripts/acp_agent.py`. Include it in a `code_execution_tool` Python call and call `run`; Agent Zero expands the include before the code runs, so never retype the script.
+Run external coding agents over the Agent Client Protocol with `scripts/acp_agent.py`. Include it in a `code_execution_tool` Python call and call `run`. Agent Zero expands the include before the code runs, so never retype the script.
 
 ~~~json
-{
-  "tool_name": "code_execution_tool",
-  "tool_args": {
-    "runtime": "python",
-    "destination": "host",
-    "code": "§§include(/a0/plugins/_a0_acp/skills/acp-agents/scripts/acp_agent.py)\n\nrun(\"claude\", \"\"\"In this repository, make the parser accept trailing commas and run its tests. Report the files you changed.\"\"\", cwd=\"/home/me/project\")"
-  }
-}
+{"tool_name":"code_execution_tool","tool_args":{"action":"python","destination":"host","code":"§§include(/a0/plugins/_a0_acp/skills/acp-agents/scripts/acp_agent.py)\n\nrun(\"claude\", \"\"\"In this repository, make the parser accept trailing commas and run its tests. Report the files you changed.\"\"\", cwd=\"/home/me/project\")"}}
 ~~~
 
 - `destination: host` runs the agent on the user's computer through A0 CLI or A0 Launcher, with the user's own installation and sign-in. Prefer it. Omit it only when the user wants the agent installed in this container.
@@ -42,7 +35,7 @@ Run external coding agents over the Agent Client Protocol with `scripts/acp_agen
   - `cwd` is the absolute project directory. It defaults to the shell's directory.
   - `session` continues a previous session: pass the id from the last line the script printed for that agent in this chat.
   - `permissions` defaults to `all`: the agent works like it does in its own terminal. Pass `edits` only when the user asks to limit it to reads and edits inside `cwd`.
-- The script prints the agent's messages and each tool it uses as they happen, ending with `[<agent> session <id>, stop reason: <reason>]`. Long tasks keep running; poll with `runtime: output` on the same session and destination.
+- The script prints the agent's messages and each tool it uses as they happen, ending with `[<agent> session <id>, stop reason: <reason>]`. Long tasks keep running. Poll with `action` set to `output` on the same session and destination.
 - Review the result before reporting it. The agent edits files directly.
 - If the host destination is unavailable, ask the user to open A0 Launcher, or run `a0` in a terminal, and connect it to this Agent Zero.
 

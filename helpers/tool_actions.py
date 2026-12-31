@@ -14,6 +14,7 @@ class ToolActions:
     argument: str = "action"
     default: str = ""
     aliases: dict[str, str] = field(default_factory=dict)
+    supports_reset: bool = False
 
     def normalize(self, value: Any) -> str:
         action = str(value or "").strip().lower().replace("-", "_")
@@ -21,7 +22,7 @@ class ToolActions:
 
 
 _EDITOR = ToolActions(("read", "write", "patch"))
-_CODE = ToolActions(("terminal", "python", "nodejs", "output", "reset"), argument="runtime")
+_CODE = ToolActions(("terminal", "python", "nodejs", "input", "output"), supports_reset=True)
 BUNDLED_ACTIONS = {
     MEMORY_TOOL_ID: ToolActions(MEMORY_ACTIONS),
     "plugin:_text_editor:text_editor": _EDITOR,
@@ -65,7 +66,7 @@ def requested_actions(tool_id: str, args: dict[str, Any]) -> list[str]:
     action = spec.normalize(value or spec.default)
     result = [action]
 
-    if spec.argument == "runtime":
+    if spec.supports_reset:
         from helpers.tool import coerce_bool
 
         if coerce_bool(args.get("reset"), False):

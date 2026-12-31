@@ -4,13 +4,12 @@ import asyncio
 import shlex
 import sys
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
-
 from helpers import runtime
 from plugins._code_execution.helpers import destinations as destination_helper
 from plugins._code_execution.helpers.destinations import ExecutionDestination
-from plugins._code_execution.tools import input as input_tool_module
 from plugins._code_execution.tools.code_execution_tool import CodeExecution, State
 from plugins._sandboxing.extensions.python.code_execution_destinations import (
     _10_sandboxes as sandbox_extension,
@@ -150,41 +149,125 @@ def test_python_execution_uses_destination_interpreter(
     ) + ["--no-term-title", "-c", "import flask"]
 
 
-def test_host_input_reuses_terminal_transport_without_model_supplied_override(
+def test_host_input_sends_terminal_wire_transport_with_allow_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    captured: dict[str, object] = {}
+    from plugins._a0_connector.helpers import host_execution, ws_runtime
 
-    class FakeCodeExecution:
-        def __init__(self, agent, name, method, args, message, loop_data):
-            captured["args"] = args
-            self.log = None
+    sent: list[dict[str, Any]] = []
 
-        async def execute(self, **kwargs):
-            captured["kwargs"] = kwargs
-            captured["allow_running"] = self.allow_running
-            return SimpleNamespace(message="ok")
+    class FakeManager:
+        async def emit_to(
+            self, _namespace: str, sid: str, _event: str, payload: dict[str, Any], **_kwargs: object
+        ) -> None:
+            sent.append(payload)
+            ws_runtime.resolve_pending_exec_op(
+                payload["op_id"], sid=sid,
+                payload={"ok": True, "result": {"output": "ok"}},
+            )
 
-    monkeypatch.setattr(input_tool_module, "CodeExecution", FakeCodeExecution)
-    tool = object.__new__(input_tool_module.Input)
-    tool.args = {"destination": "host", "session": 4}
-    from helpers import tool_policy
-    monkeypatch.setattr(tool_policy, "ensure_tool_allowed", lambda *args, **kwargs: None)
-    monkeypatch.setattr(tool_policy, "ensure_retired_host_tool_allowed", lambda *args, **kwargs: None)
-    tool.agent = SimpleNamespace()
-    tool.message = None
-    tool.loop_data = None
-    tool.log = None
+    context_id, sid = "ctx-input-test", "sid-input-test"
+    monkeypatch.setattr(host_execution, "get_shared_ws_manager", lambda: FakeManager())
+    context = SimpleNamespace(id=context_id, get_data=lambda *_args, **_kwargs: None)
+    agent = SimpleNamespace(config=SimpleNamespace(profile="test-profile"), context=context, get_data=lambda _key: None)
+    ws_runtime.register_sid(sid)
+    ws_runtime.subscribe_sid_to_context(sid, context_id)
+    ws_runtime.store_sid_remote_exec_metadata(sid, {"enabled": True})
+    ws_runtime.store_sid_remote_file_metadata(sid, {"enabled": True, "write_enabled": True})
+    try:
+        result = asyncio.run(host_execution.HostExecution(
+            agent,
+            {"action": "input", "code": "Y", "session": 4, "reset": True},
+        ).execute())
+    finally:
+        ws_runtime.unregister_sid(sid)
 
-    asyncio.run(tool.execute(keyboard="Y"))
+    assert result.message == "ok"
+    [payload] = sent
+    assert payload["runtime"] == "terminal"
+    assert payload["code"] == "Y"
+    assert payload["session"] == 4
+    assert payload["allow_running"] is True
+    assert payload["reset"] is True
 
-    assert captured["args"] == {
-        "runtime": "terminal",
-        "code": "Y",
-        "session": 4,
-        "destination": "host",
-    }
-    assert captured["allow_running"] is True
+
+def test_host_input_errors_and_timeouts_report_input_action(monkeypatch: pytest.MonkeyPatch) -> None:
+    from plugins._a0_connector.helpers import host_execution, ws_runtime
+
+    mode = {"kind": "error"}
+    sent: list[dict[str, Any]] = []
+
+    class FakeManager:
+        async def emit_to(
+            self, _namespace: str, sid: str, _event: str, payload: dict[str, Any], **_kwargs: object
+        ) -> None:
+            sent.append(payload)
+            if mode["kind"] == "error":
+                ws_runtime.resolve_pending_exec_op(
+                    payload["op_id"], sid=sid,
+                    payload={"ok": False, "error": "stdin closed"},
+                )
+
+    context_id, sid = "ctx-input-err", "sid-input-err"
+    monkeypatch.setattr(host_execution, "get_shared_ws_manager", lambda: FakeManager())
+    monkeypatch.setattr(host_execution.HostExecution, "_wait_timeout_for_runtime", staticmethod(lambda *_a: 0.05))
+    context = SimpleNamespace(id=context_id, get_data=lambda *_args, **_kwargs: None)
+    agent = SimpleNamespace(config=SimpleNamespace(profile="test-profile"), context=context, get_data=lambda _key: None)
+    ws_runtime.register_sid(sid)
+    ws_runtime.subscribe_sid_to_context(sid, context_id)
+    ws_runtime.store_sid_remote_exec_metadata(sid, {"enabled": True})
+    ws_runtime.store_sid_remote_file_metadata(sid, {"enabled": True, "write_enabled": True})
+    try:
+        err = asyncio.run(host_execution.HostExecution(
+            agent, {"action": "input", "code": "Y", "session": 4},
+        ).execute())
+        mode["kind"] = "timeout"
+        timeout = asyncio.run(host_execution.HostExecution(
+            agent, {"action": "input", "code": "Y", "session": 4},
+        ).execute())
+    finally:
+        ws_runtime.unregister_sid(sid)
+
+    assert "action='input'" in err.message
+    assert "action='terminal'" not in err.message
+    assert "action='input'" in timeout.message
+    assert "action='terminal'" not in timeout.message
+    assert all(p["runtime"] == "terminal" for p in sent)
+
+
+def test_host_reset_session_sends_wire_reset_without_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    from plugins._a0_connector.helpers import host_execution, ws_runtime
+
+    sent: list[dict[str, Any]] = []
+
+    class FakeManager:
+        async def emit_to(
+            self, _namespace: str, sid: str, _event: str, payload: dict[str, Any], **_kwargs: object
+        ) -> None:
+            sent.append(payload)
+            ws_runtime.resolve_pending_exec_op(
+                payload["op_id"], sid=sid,
+                payload={"ok": True, "result": {"output": ""}},
+            )
+
+    context_id, sid = "ctx-reset-test", "sid-reset-test"
+    monkeypatch.setattr(host_execution, "get_shared_ws_manager", lambda: FakeManager())
+    context = SimpleNamespace(id=context_id, get_data=lambda *_args, **_kwargs: None)
+    agent = SimpleNamespace(config=SimpleNamespace(profile="test-profile"), context=context, get_data=lambda _key: None)
+    ws_runtime.register_sid(sid)
+    ws_runtime.subscribe_sid_to_context(sid, context_id)
+    ws_runtime.store_sid_remote_exec_metadata(sid, {"enabled": True})
+    ws_runtime.store_sid_remote_file_metadata(sid, {"enabled": True, "write_enabled": True})
+    try:
+        asyncio.run(host_execution.HostExecution(
+            agent, {},
+        ).reset_session(7))
+    finally:
+        ws_runtime.unregister_sid(sid)
+
+    [payload] = sent
+    assert payload["runtime"] == "reset"
+    assert "code" not in payload
 
 
 @pytest.mark.parametrize(
@@ -208,7 +291,7 @@ def test_execution_logs_resolved_destination_and_session(monkeypatch, destinatio
     agent = SimpleNamespace(handle_intervention=lambda: asyncio.sleep(0))
     tool = object.__new__(CodeExecution)
     tool.agent = agent
-    tool.args = {"runtime": "terminal", "code": "echo test"}
+    tool.args = {"action": "terminal", "code": "echo test"}
     if session is not None:
         tool.args["session"] = session
     tool.log = Log().log(type="code_exe", kvps=tool.args)
@@ -228,11 +311,11 @@ def test_heading_prefixes_every_step_with_destination_and_session():
 
     tool = object.__new__(code_execution_tool.CodeExecution)
     tool.name = "code_execution_tool"
-    tool.args = {"runtime": "terminal", "code": "pwd"}
+    tool.args = {"action": "terminal", "code": "pwd"}
 
     assert tool.get_heading() == "icon://terminal [default/0] code_execution_tool - terminal"
 
-    tool.args = {"runtime": "terminal", "session": 1042, "destination": "local", "code": "ls"}
+    tool.args = {"action": "terminal", "session": 1042, "destination": "local", "code": "ls"}
 
     assert tool.get_heading() == "icon://terminal [local/1042] code_execution_tool - terminal"
     assert tool.get_heading("output line") == "icon://terminal [local/1042] output line"
@@ -262,7 +345,7 @@ def test_host_execution_output_reaches_the_step_log(monkeypatch):
     tool.name = "code_execution_tool"
     tool.set_progress = lambda output: asyncio.sleep(0)
     tool.agent = SimpleNamespace(handle_intervention=lambda: asyncio.sleep(0))
-    tool.args = {"runtime": "python", "code": "print(1)", "destination": "host"}
+    tool.args = {"action": "python", "code": "print(1)", "destination": "host"}
     tool.allow_running = False
     tool.log = Log().log(type="code_exe", kvps=tool.args)
     monkeypatch.setattr(code_execution_tool, "resolve_code_execution_destination", resolve)

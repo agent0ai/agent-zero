@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 
 import pytest
-
 from agent import LoopData
 from extensions.python._functions.agent.Agent.hist_add_ai_response.end._10_log_plain_responses import (
     LogPlainResponses,
@@ -194,14 +193,12 @@ async def test_live_response_renders_legacy_message_argument():
             "Using code execution tool...",
         ),
         (
-            '{"tool_name":"code_execution_tool","tool_args":'
-            '{"runtime":"python","code":',
-            "Writing Python code... (32)",
+            '{"tool_name":"code_execution_tool","tool_args":{"action":"python","code":',
+            "Writing Python code... (31)",
         ),
         (
-            '{"tool_name":"code_execution_tool","tool_args":'
-            '{"runtime":"python","code":"pri',
-            "Writing Python code... (33)",
+            '{"tool_name":"code_execution_tool","tool_args":{"action":"python","code":"pri',
+            "Writing Python code... (32)",
         ),
     ],
 )
@@ -229,12 +226,13 @@ async def test_stream_log_tolerates_partial_tool_arguments(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_request", [
-    {"tool": "code_execution_tool", "args": {"runtime": "python", "code": "print(1)"}},
-    {"actions": [{"tool": "code_execution_tool", "args": {"runtime": "python", "code": "print(1)"}}]},
-    {"type": "function", "name": "code_execution_tool", "parameters": {"runtime": "python", "code": "print(1)"}},
+    {"tool": "code_execution_tool", "args": {"action": "python", "code": "print(1)"}},
+    {"actions": [{"tool": "code_execution_tool", "args": {"action": "python", "code": "print(1)"}}]},
+    {"type": "function", "name": "code_execution_tool", "parameters": {"action": "python", "code": "print(1)"}},
 ])
 async def test_stream_aliases_reach_all_consumers_canonically(monkeypatch, tool_request):
     import json
+
     from agent import Agent
     from helpers import extension
     from test_tool_step_description import pin_bundled_plugins
@@ -257,13 +255,13 @@ async def test_stream_aliases_reach_all_consumers_canonically(monkeypatch, tool_
             return await real_call_extensions_async(name, _agent, **kwargs)
         assert name == "response_stream"
         assert kwargs["parsed"]["tool_name"] == "code_execution_tool"
-        assert kwargs["parsed"]["tool_args"] == {"runtime": "python", "code": "print(1)"}
+        assert kwargs["parsed"]["tool_args"] == {"action": "python", "code": "print(1)"}
         await StreamLog(agent=agent).execute(**kwargs)
 
     agent.handle_intervention = no_intervention
     monkeypatch.setattr(extension, "call_extensions_async", consume)
     await agent.handle_response_stream(json.dumps(tool_request))
-    assert agent.loop_data.params_temporary["log_item_generating"].kvps["step"] == "Writing Python code... (38)"
+    assert agent.loop_data.params_temporary["log_item_generating"].kvps["step"] == "Writing Python code... (37)"
 
 
 def test_native_tool_commentary_keeps_generating_step():

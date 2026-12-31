@@ -1,26 +1,28 @@
 import asyncio
 import errno
-from dataclasses import dataclass
 import re
 import shlex
 import sys
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from agent import Agent
-from helpers.tool import Tool, Response, coerce_bool
+from helpers import files, plugins, projects, runtime, secrets, settings
 from helpers.errors import RepairableException
-from helpers.tool_policy import ensure_retired_host_tool_allowed
-from helpers import files, projects, runtime, secrets, settings
+from helpers.messages import truncate_text as truncate_text_agent
 from helpers.print_style import PrintStyle
 from helpers.strings import truncate_text as truncate_text_string
-from helpers.messages import truncate_text as truncate_text_agent
-from helpers import plugins
-
-from plugins._code_execution.helpers.shell_local import LocalInteractiveSession, bash_script
+from helpers.tool import Response, Tool, coerce_bool
+from helpers.tool_actions import BUNDLED_ACTIONS
+from helpers.tool_policy import ensure_retired_host_tool_allowed
 from plugins._code_execution.helpers.destinations import (
     ExecutionDestination,
     resolve_code_execution_destination,
+)
+from plugins._code_execution.helpers.shell_local import (
+    LocalInteractiveSession,
+    bash_script,
 )
 
 
@@ -85,16 +87,30 @@ class CodeExecution(Tool):
                     await shell.session.close()
 
     async def _execute(self, job) -> Response:
-        await self.agent.handle_intervention()  # wait for intervention and handle it, if paused
+        await self.agent.handle_intervention()
 
-        runtime_arg = str(self.args.get("runtime", "")).lower().strip()
-        if runtime_arg in {"terminal", "python", "nodejs"} and not isinstance(self.args.get("code"), str):
+        action_arg = str(self.args.get("action", "")).lower().strip()
+        allowed_actions = BUNDLED_ACTIONS["plugin:_code_execution:code_execution_tool"].actions
+        if action_arg not in allowed_actions:
+            raise RepairableException(
+                self.agent.read_prompt(
+                    "fw.code.action_wrong.md", action=action_arg, allowed=", ".join(allowed_actions)
+                )
+            )
+        if action_arg != "output" and not isinstance(self.args.get("code"), str):
             received = type(self.args["code"]).__name__ if "code" in self.args else "missing"
             raise RepairableException(
-                f"code_execution_tool requires code to be a string for runtime {runtime_arg}; received {received}"
+                f"code_execution_tool requires code to be a string for action {action_arg}, received {received}"
             )
-        session = int(self.args.get("session", 0))
-        reset = coerce_bool(self.args.get("reset", False), False) or runtime_arg == "reset"
+        raw_session = self.args.get("session", 0)
+        try:
+            session = int(raw_session)
+        except (TypeError, ValueError):
+            return Response(
+                message=f"session must be an integer, received {raw_session!r}",
+                break_loop=False,
+            )
+        reset = coerce_bool(self.args.get("reset", False), False)
 
         requested_destination = str(self.args.get("destination", "default") or "default")
         try:
@@ -117,6 +133,8 @@ class CodeExecution(Tool):
             from plugins._a0_connector.helpers.host_execution import HostExecution
 
             ensure_retired_host_tool_allowed(self.agent, "code_execution_remote", tool_args=self.args)
+            if action_arg == "input":
+                ensure_retired_host_tool_allowed(self.agent, "input_remote")
             async def show(output: str, done=False):
                 if getattr(self, "log", None):
                     self.log.update(content=output, heading=self.get_heading_from_output(output, done=done))
@@ -146,30 +164,33 @@ class CodeExecution(Tool):
 
         cfg = _parse_config(config)
 
-        if runtime_arg == "python":
+        if action_arg == "python":
             response = await self.execute_python_code(
                 cfg, code=self.args["code"], session=session, reset=reset
             )
-        elif runtime_arg == "nodejs":
+        elif action_arg == "nodejs":
             response = await self.execute_nodejs_code(
                 cfg, code=self.args["code"], session=session, reset=reset
             )
-        elif runtime_arg == "terminal":
+        elif action_arg == "terminal":
             response = await self.execute_terminal_command(
                 cfg, command=self.args["code"], session=session, reset=reset
             )
-        elif runtime_arg == "output":
+        elif action_arg == "input":
+            allow_running = self.allow_running
+            self.allow_running = True
+            try:
+                response = await self.execute_terminal_command(
+                    cfg, command=self.args["code"], session=session, reset=reset
+                )
+            finally:
+                self.allow_running = allow_running
+        else:
             response = await self.get_terminal_output(
                 cfg, session=session, timeouts=cfg["output_timeouts"]
             )
-        elif runtime_arg == "reset":
-            response = await self.reset_terminal(session=session)
-        else:
-            response = self.agent.read_prompt(
-                "fw.code.runtime_wrong.md", runtime=runtime_arg
-            )
 
-        if job and runtime_arg in {"terminal", "python", "nodejs"}:
+        if job and action_arg in {"terminal", "python", "nodejs"}:
             while self._shell_wrap(session).running:
                 job.result = response
                 response = await self.get_terminal_output(
@@ -195,7 +216,7 @@ class CodeExecution(Tool):
 
     def get_heading(self, text: str = ""):
         if not text:
-            text = f"{self.name} - {self.args['runtime'] if 'runtime' in self.args else 'unknown'}"
+            text = f"{self.name} - {self.args.get('action') or 'unknown'}"
         destination = str(self.args.get("destination", "default") or "default")
         session = self.args.get("session", 0)
         session_text = f"[{destination}/{0 if session is None else session}] "
@@ -609,23 +630,6 @@ class CodeExecution(Tool):
         key = self._session_key(session)
         if self.state and key in self.state.shells:
             self.state.shells[key].running = False
-
-    async def reset_terminal(self, session=0, reason: str | None = None):
-        if reason:
-            PrintStyle(font_color="#FFA500", bold=True).print(
-                f"Resetting terminal session {session}... Reason: {reason}"
-            )
-        else:
-            PrintStyle(font_color="#FFA500", bold=True).print(
-                f"Resetting terminal session {session}..."
-            )
-
-        await self.prepare_state(reset=True, session=session)
-        response = self.agent.read_prompt(
-            "fw.code.info.md", info=self.agent.read_prompt("fw.code.reset.md")
-        )
-        self.log.update(content=response)
-        return response
 
     def get_heading_from_output(self, output: str, skip_lines=0, done=False):
         done_icon = " icon://done_all" if done else ""

@@ -17,7 +17,7 @@ async def test_code_job_keeps_polling_after_output_timeout_without_reexecuting(m
     agent = SimpleNamespace(handle_intervention=AsyncMock())
     tool = object.__new__(code.CodeExecution)
     tool.agent = agent
-    tool.args = {"destination": destination, "runtime": "terminal", "session": 0, "code": "long command"}
+    tool.args = {"destination": destination, "action": "terminal", "session": 0, "code": "long command"}
     resolved = code.ExecutionDestination(destination, "local" if destination == "local" else "sandbox", destination, destination, target=destination)
     tool.destination = resolved
     tool.state = SimpleNamespace(shells={tool._session_key(0): shell})
@@ -54,12 +54,8 @@ async def test_code_job_keeps_polling_after_output_timeout_without_reexecuting(m
 
 
 @pytest.mark.parametrize("tool_name,args", [
-    ("input", {"session": 0, "keyboard": "yes"}),
-    ("input_remote", {"session": 0, "keyboard": "yes"}),
-    ("code_execution_remote", {"runtime": "output", "session": 0}),
-    ("code_execution_remote", {"runtime": "reset", "session": 0}),
-    ("code_execution_tool", {"runtime": "output", "session": 0}),
-    ("code_execution_tool", {"runtime": " RESET ", "session": 0}),
+    ("code_execution_tool", {"action": "input", "session": 0, "code": "yes"}),
+    ("code_execution_tool", {"action": "output", "session": 0}),
 ])
 def test_parallel_session_followups_cannot_open_unrelated_workers(tool_name, args):
     with pytest.raises(ValueError, match="sequentially"):

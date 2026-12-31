@@ -13,15 +13,8 @@ class TimeTravelCodeExecutionSnapshot(Extension):
 
         tool = getattr(getattr(self.agent, "loop_data", None), "current_tool", None)
         args = getattr(tool, "args", {}) if tool else {}
-        runtime = str(args.get("runtime") or "") if isinstance(args, dict) else ""
-        if runtime == "output":
+        action = str(args.get("action") or "") if isinstance(args, dict) else ""
+        if action == "output":
             return
 
-        snapshot_for_agent(
-            self.agent,
-            trigger="code_execution",
-            metadata={
-                "tool_name": tool_name,
-                "runtime": runtime,
-            },
-        )
+        snapshot_for_agent(self.agent, trigger="code_execution")

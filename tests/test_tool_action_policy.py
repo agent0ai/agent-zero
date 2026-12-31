@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-
 from agent import Agent
 from helpers import parallel_tools, responses_tools, skills, tool_policy
 from helpers.errors import RepairableException
@@ -16,13 +15,13 @@ from plugins._agent_editor.helpers import editor
 from plugins._browser.helpers.browser_handler import Browser
 from plugins._browser.helpers.skill_access import _LEGACY_ACTION_IDS
 from plugins._document_query.helpers.query_handler import DocumentQueryTool
+from plugins._tool_access.extensions.python.tool_execute_before._10_enforce_tool_policy import (
+    EnforceToolPolicy,
+)
 from tools.skills_tool import SkillsTool
 from tools.unknown import Unknown
-from plugins._tool_access.extensions.python.tool_execute_before._10_enforce_tool_policy import EnforceToolPolicy
-
 
 ROOT = Path(__file__).resolve().parents[1]
-# The retired connector IDs still describe saved host permissions.
 RETIRED_HOST_TOOLS = {
     "plugin:_a0_connector:text_editor_remote", "plugin:_a0_connector:code_execution_remote",
 }
@@ -430,7 +429,7 @@ async def test_aliases_cannot_bypass_action_blocks(monkeypatch, action_agent, to
     ("goal", {}, "get"),
     ("skills_tool", {}, "list"),
     ("skills_tool", {"action": "", "method": "load"}, "load"),
-    ("code_execution_tool", {"runtime": "terminal", "reset": "true"}, "reset"),
+    ("code_execution_tool", {"action": "terminal", "reset": "true"}, "reset"),
     ("parallel", {"action": "collect", "tool_calls": []}, "start"),
     ("parallel", {"action": "await", "calls": "[]"}, "start"),
     ("parallel", {"items": []}, "start"),
@@ -470,7 +469,7 @@ async def test_host_editor_enforces_saved_permissions_before_dispatch(monkeypatc
 async def test_non_reset_code_call_does_not_require_reset_permission(monkeypatch, action_agent, value):
     policy(monkeypatch, blocked=["plugin:_code_execution:code_execution_tool:reset"])
     await EnforceToolPolicy(action_agent).execute(
-        tool_name="code_execution_tool", tool_args={"runtime": "python", "reset": value},
+        tool_name="code_execution_tool", tool_args={"action": "python", "reset": value},
     )
 
 

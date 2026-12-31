@@ -9,7 +9,6 @@ from typing import Any
 
 from helpers import extract_tools, files, skill_tools, subagents, tool_policy
 
-
 FUNCTION_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TOOL_NAME_EXAMPLE_PATTERN = re.compile(
     r"""["']tool_name["']\s*:\s*["']([A-Za-z0-9_-]{1,64})["']"""
@@ -72,16 +71,10 @@ BUNDLED_TOOL_PARAMETERS: dict[str, dict[str, Any]] = {
     },
     "plugins/_code_execution/tools/code_execution_tool.py": {
         "destination": {"type": "string"},
-        "reason": {"type": "string"},
-        "runtime": {"type": "string", "enum": ["terminal", "python", "nodejs", "output", "reset"]},
+        "action": {"type": "string", "enum": ["terminal", "python", "nodejs", "input", "output"]},
         "code": {"type": "string"},
         "session": {"type": "integer"},
         "reset": {"type": "boolean"},
-    },
-    "plugins/_code_execution/tools/input.py": {
-        "destination": {"type": "string"},
-        "keyboard": {"type": "string"},
-        "session": {"type": "integer"},
     },
     "plugins/_text_editor/tools/text_editor.py": {
         "action": {"type": "string", "enum": ["read", "write", "patch"]},
@@ -359,6 +352,11 @@ def _tool_name_from_heading(heading: str) -> str:
     return ""
 
 
+BUNDLED_TOOL_REQUIRED: dict[str, tuple[str, ...]] = {
+    "plugins/_code_execution/tools/code_execution_tool.py": ("action",),
+}
+
+
 def _native_tool_name(tool_name: str) -> str:
     if FUNCTION_NAME_PATTERN.fullmatch(tool_name):
         return tool_name
@@ -391,11 +389,15 @@ def _schema_for_tool(agent: Any, tool_name: str, prompt: str) -> dict[str, Any]:
         relative = os.path.relpath(os.path.realpath(path), files.get_abs_path())
         properties = BUNDLED_TOOL_PARAMETERS.get(relative)
         if properties is not None:
-            return {
+            schema = {
                 "type": "object",
                 "properties": deepcopy(properties),
                 "additionalProperties": True,
             }
+            required = BUNDLED_TOOL_REQUIRED.get(relative)
+            if required:
+                schema["required"] = list(required)
+            return schema
         break  # A custom implementation shadows the bundled contract.
     return _schema_from_prompt(prompt)
 
