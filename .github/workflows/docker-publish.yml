@@ -138,6 +138,7 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_ORG }}
           password: ${{ secrets.DOCKERHUB_OAT_TOKEN }}
+          scope: agent0ai/agent-zero@push
 
       - name: Re-resolve Docker tags for this build
         id: resolve
@@ -169,7 +170,9 @@ jobs:
           platforms: ${{ env.DOCKER_PLATFORMS }}
           outputs: ${{ env.IMAGE_OUTPUT }}
           tags: ${{ steps.resolve.outputs.tags }}
-          build-args: BRANCH=${{ matrix.branch }}
+          build-args: |
+            BRANCH=${{ matrix.branch }}
+            SOURCE_COMMIT=${{ steps.resolve.outputs.source_commit }}
 
       - name: Resolve GitHub release target
         if: steps.resolve.outputs.should_build == 'true'

@@ -815,6 +815,7 @@ def resolve_build_command() -> None:
         return
 
     write_output("should_build", "true")
+    write_output("source_commit", commit)
     write_output("tags", "\n".join(tags_to_push))
     write_output("display_tags", ", ".join(tag.rsplit(":", 1)[1] for tag in tags_to_push))
     print("\n".join(tags_to_push))
