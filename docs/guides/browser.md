@@ -228,6 +228,11 @@ browser or Bring Your Own Browser when you need those.
 
 Browser can load Chrome extensions into the Docker browser.
 
+All projects share the same Docker browser, so extensions are turned on for all
+of them at once. If the settings opened for a project, choose **Global** in the
+**Project** menu to see the **Extensions** section. The proxy server and keyboard
+layout work the same way.
+
 Only enable extensions you trust. They run inside the Docker browser, but they
 can still change what happens in that browser.
 

@@ -21,6 +21,11 @@
             Choose where the Browser tool runs.
           </div>
 
+          <div class="browser-config-note" x-show="context.projectName">
+            <x-icon name="info"></x-icon>
+            <span>All projects share one Docker browser. To change its extensions, proxy or keyboard layout, choose Global in the Project menu above.</span>
+          </div>
+
           <label class="browser-config-field">
             <span class="browser-config-field-label">Browser location</span>
             <select x-model="$store.browserConfig.config.runtime_backend">
@@ -55,7 +60,7 @@
 
           <details
             class="browser-config-proxy"
-            x-show="$store.browserConfig.config.runtime_backend === 'container'"
+            x-show="$store.browserConfig.config.runtime_backend === 'container' && !context.projectName"
           >
             <summary>Proxy server</summary>
             <div class="browser-config-proxy-body">
@@ -283,7 +288,7 @@
             </span>
           </label>
 
-          <label class="browser-config-field">
+          <label class="browser-config-field" x-show="!context.projectName">
             <span class="browser-config-field-label">Keyboard layout</span>
             <input
               type="text"
@@ -299,7 +304,7 @@
 
           <label
             class="browser-config-field"
-            x-show="$store.browserConfig.config.keyboard_layout"
+            x-show="$store.browserConfig.config.keyboard_layout && !context.projectName"
           >
             <span class="browser-config-field-label">Keyboard variant</span>
             <input
@@ -347,7 +352,7 @@
           </label>
         </div>
 
-        <div class="browser-config-card browser-config-management">
+        <div class="browser-config-card browser-config-management" x-show="!context.projectName">
           <div class="section-title">Extensions</div>
           <div class="section-description">
             Choose which installed Chrome extensions Browser loads.

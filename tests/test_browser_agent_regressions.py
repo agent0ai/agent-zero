@@ -570,6 +570,10 @@ def test_browser_extension_storage_uses_plugin_user_path(monkeypatch, tmp_path):
     )
 
     assert get_extensions_root() == tmp_path / "usr" / "_browser" / "extensions"
+    guide = (
+        PROJECT_ROOT / "plugins/_browser/skills/browser-automation/references/browser-extension-control.md"
+    ).read_text(encoding="utf-8")
+    assert "Create `/a0/usr/_browser/extensions/<slug>/manifest.json`" in guide
 
 
 def test_browser_extension_manager_uninstalls_only_managed_extensions(monkeypatch, tmp_path):
@@ -2572,6 +2576,20 @@ def test_browser_save_plugin_config_restarts_runtimes_on_change(monkeypatch):
     assert restarted == [True]
 
 
+def test_browser_project_config_never_restarts_the_shared_runtime(monkeypatch):
+    monkeypatch.setattr(browser_hooks_module, "_load_saved_browser_config", lambda **kwargs: {})
+    monkeypatch.setattr(
+        browser_hooks_module,
+        "close_all_runtimes_sync",
+        lambda: pytest.fail("Chromium launches from the global settings only"),
+    )
+
+    browser_hooks_module.save_plugin_config(
+        {"extension_paths": ["/project/extension"], "proxy_server": "http://proxy.example:3128"},
+        project_name="my-project",
+    )
+
+
 def test_browser_save_plugin_config_does_not_restart_runtimes_for_preset_only(monkeypatch):
     restarted = []
 
@@ -4248,6 +4266,27 @@ async def test_annotation_screenshots_require_saved_opt_in_and_explicit_capture(
     assert normalize_browser_config({"annotation_screenshots": "false"})["annotation_screenshots"] is False
 
 
+def test_browser_payload_shows_the_settings_the_project_uses(monkeypatch):
+    from plugins._browser.api import extensions as api
+
+    agent = SimpleNamespace(context=SimpleNamespace())
+    monkeypatch.setattr(api, "get_browser_config", lambda agent=None: normalize_browser_config(
+        {"model_preset": "Project", "autofocus_active_page": False, "extension_paths": ["/project"]}
+        if agent else {"model_preset": "Global", "extension_paths": ["/global"]}
+    ))
+    monkeypatch.setattr(api, "list_browser_extensions", lambda: [])
+    monkeypatch.setattr(api, "get_browser_main_model_summary", lambda agent=None: "")
+    monkeypatch.setattr(api, "get_browser_model_preset_options", lambda agent=None, settings=None: [settings["model_preset"]])
+    monkeypatch.setattr(api.projects, "get_context_project_name", lambda context: "my-project")
+
+    payload = api.Extensions(SimpleNamespace(), threading.RLock())._browser_extension_payload(agent=agent)
+
+    assert payload["model_preset"] == "Project"
+    assert payload["model_preset_options"] == ["Project"]
+    assert payload["autofocus_active_page"] is False
+    assert payload["extension_paths"] == ["/global"]
+
+
 @pytest.mark.anyio
 async def test_quick_browser_location_saves_current_project_and_validates_input(monkeypatch):
     from plugins._browser.api import extensions as api
@@ -4264,6 +4303,10 @@ async def test_quick_browser_location_saves_current_project_and_validates_input(
     for value in ("host_required", "container"):
         assert await handler.process({"action": "set_runtime_backend", "context_id": "ctx", "runtime_backend": value}, None) == {"ok": True}
         assert saved[-1] == ("_browser", "my-project", "", {"runtime_backend": value, "proxy_server": "http://proxy.test"})
+    monkeypatch.setattr(api, "get_browser_model_preset_options", lambda agent=None: [{"name": "Research"}])
+    preset = {"action": "set_model_preset", "context_id": "ctx", "model_preset": "Research"}
+    assert await handler.process(preset, None) == {"ok": True}
+    assert saved.pop()[1] == "my-project"
     for value in ("wrong", [], None):
         result = await handler.process({"action": "set_runtime_backend", "runtime_backend": value}, None)
         assert result["ok"] is False

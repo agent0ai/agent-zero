@@ -36,13 +36,7 @@ class Extensions(ApiHandler):
             backend = input.get(RUNTIME_BACKEND_KEY)
             if not isinstance(backend, str) or backend not in RUNTIME_BACKENDS:
                 return {"ok": False, "error": "Choose Host or Container browser."}
-            if input.get("context_id") and agent is None:
-                return {"ok": False, "error": "The selected chat is no longer available."}
-            config = get_browser_config(agent=agent)
-            config[RUNTIME_BACKEND_KEY] = backend
-            project_name = projects.get_context_project_name(agent.context) if agent else ""
-            plugins.save_plugin_config(PLUGIN_NAME, project_name or "", "", config)
-            return self._browser_extension_payload(agent=agent)
+            return self._save_scoped_setting(input, agent, RUNTIME_BACKEND_KEY, backend)
 
         if action == "install_web_store":
             try:
@@ -86,13 +80,18 @@ class Extensions(ApiHandler):
             }
             if preset_name and preset_name not in available_presets:
                 return {"ok": False, "error": "Choose an available browser model preset."}
-
-            config = get_browser_config()
-            config[MODEL_PRESET_KEY] = preset_name
-            plugins.save_plugin_config(PLUGIN_NAME, "", "", config)
-            return self._browser_extension_payload(agent=agent)
+            return self._save_scoped_setting(input, agent, MODEL_PRESET_KEY, preset_name)
 
         return {"ok": False, "error": f"Unknown action: {action}"}
+
+    def _save_scoped_setting(self, input: dict, agent, key: str, value: str) -> dict:
+        if input.get("context_id") and agent is None:
+            return {"ok": False, "error": "The selected chat is no longer available."}
+        config = get_browser_config(agent=agent)
+        config[key] = value
+        project_name = projects.get_context_project_name(agent.context) if agent else ""
+        plugins.save_plugin_config(PLUGIN_NAME, project_name or "", "", config)
+        return self._browser_extension_payload(agent=agent)
 
     def _agent_from_input(self, input: dict):
         context_id = str(input.get("context_id", "") or "").strip()
@@ -116,11 +115,11 @@ class Extensions(ApiHandler):
             "extensions": list_browser_extensions(),
             "extension_paths": config["extension_paths"],
             DEFAULT_HOMEPAGE_KEY: config[DEFAULT_HOMEPAGE_KEY],
-            AUTOFOCUS_ACTIVE_PAGE_KEY: config[AUTOFOCUS_ACTIVE_PAGE_KEY],
+            AUTOFOCUS_ACTIVE_PAGE_KEY: scoped_config[AUTOFOCUS_ACTIVE_PAGE_KEY],
             ANNOTATION_SCREENSHOTS_KEY: scoped_config[ANNOTATION_SCREENSHOTS_KEY],
             RUNTIME_BACKEND_KEY: scoped_config[RUNTIME_BACKEND_KEY],
             "settings_project_name": projects.get_context_project_name(agent.context) if agent else "",
-            MODEL_PRESET_KEY: config[MODEL_PRESET_KEY],
+            MODEL_PRESET_KEY: scoped_config[MODEL_PRESET_KEY],
             "main_model_summary": get_browser_main_model_summary(agent=agent),
-            "model_preset_options": get_browser_model_preset_options(agent=agent, settings=config),
+            "model_preset_options": get_browser_model_preset_options(agent=agent, settings=scoped_config),
         }

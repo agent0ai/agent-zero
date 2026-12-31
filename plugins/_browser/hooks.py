@@ -64,7 +64,8 @@ def save_plugin_config(settings=None, project_name="", agent_profile="", **kwarg
     current = normalize_browser_config(
         _load_saved_browser_config(project_name=project_name, agent_profile=agent_profile)
     )
-    if browser_runtime_config(normalized) != browser_runtime_config(current):
+    # The shared Chromium launches from the global settings only.
+    if not project_name and browser_runtime_config(normalized) != browser_runtime_config(current):
         close_all_runtimes_sync()
     return normalized
 
