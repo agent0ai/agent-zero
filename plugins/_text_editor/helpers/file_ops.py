@@ -7,10 +7,11 @@ No agent/tool dependencies — only stdlib + tokens helper.
 import os
 import stat
 import tempfile
-from typing import TypedDict
+from typing import TextIO, TypedDict
 
 from helpers import tokens
 from plugins._text_editor.helpers.context_patch import (
+    ContextPatchError,
     apply_context_patch_with_metadata,
 )
 
@@ -286,17 +287,21 @@ def apply_patch(path: str, edits: list[dict]) -> int:
     Inserts have 'insert': True.
     Returns total line count after patching.
     """
+    newline = _file_newline(path)
+
     # Ensure content always ends with newline to prevent line merging
     for e in edits:
-        if e["content"] and not e["content"].endswith("\n"):
-            e["content"] += "\n"
+        if e["content"]:
+            if not e["content"].endswith("\n"):
+                e["content"] += "\n"
+            e["content"] = _match_newlines(e["content"], newline)
 
     dir_name = os.path.dirname(path) or "."
     fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix=".tmp")
     try:
         with (
-            open(path, "r", encoding="utf-8", errors="replace") as src,
-            os.fdopen(fd, "w", encoding="utf-8") as dst,
+            open(path, "r", encoding="utf-8", errors="surrogateescape") as src,
+            _open_for_patch(fd, newline) as dst,
         ):
             edit_idx = 0
             line_no = 1  # 1-based
@@ -382,14 +387,18 @@ def apply_context_patch_file(path: str, patch_text: str) -> ContextPatchFileResu
     if not os.path.isfile(path):
         raise FileNotFoundError("file not found")
 
-    with open(path, "r", encoding="utf-8", errors="replace") as src:
+    newline = _file_newline(path)
+    with open(path, "r", encoding="utf-8", errors="surrogateescape") as src:
         content = src.read()
 
-    result = apply_context_patch_with_metadata(content, patch_text)
+    try:
+        result = apply_context_patch_with_metadata(content, patch_text)
+    except ContextPatchError as exc:
+        raise ContextPatchError(f"{exc}{_undecoded_hint(patch_text)}") from exc
     dir_name = os.path.dirname(path) or "."
     fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as dst:
+        with _open_for_patch(fd, newline) as dst:
             dst.write(result.content)
         _replace_file(tmp_path, path)
     except Exception:
@@ -415,12 +424,14 @@ def apply_exact_replace_file(
     if not old_text:
         raise ValueError("old_text is required for exact replace")
 
-    with open(path, "r", encoding="utf-8", errors="replace") as src:
+    newline = _file_newline(path)
+    new_text = _match_newlines(new_text, newline)
+    with open(path, "r", encoding="utf-8", errors="surrogateescape") as src:
         content = src.read()
 
     match_count = content.count(old_text)
     if match_count == 0:
-        raise ValueError("old_text not found")
+        raise ValueError(f"old_text not found{_undecoded_hint(old_text)}")
     if match_count > 1:
         raise ValueError(
             f"old_text matched {match_count} times; provide a longer exact span"
@@ -436,7 +447,7 @@ def apply_exact_replace_file(
     dir_name = os.path.dirname(path) or "."
     fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as dst:
+        with _open_for_patch(fd, newline) as dst:
             dst.write(new_content)
         _replace_file(tmp_path, path)
     except Exception:
@@ -455,6 +466,33 @@ def apply_exact_replace_file(
 # ------------------------------------------------------------------
 # Internal
 # ------------------------------------------------------------------
+
+def _file_newline(path: str) -> str:
+    """Return the line ending of a file, or LF when it has none or several."""
+    with open(path, "r", encoding="utf-8", errors="surrogateescape") as src:
+        for _ in src:
+            pass
+        return src.newlines if isinstance(src.newlines, str) else "\n"
+
+
+def _open_for_patch(fd: int, newline: str) -> TextIO:
+    # surrogateescape writes the bytes read with it back unchanged
+    return os.fdopen(
+        fd, "w", encoding="utf-8", errors="surrogateescape", newline=newline
+    )
+
+
+def _match_newlines(text: str, newline: str) -> str:
+    """Drop the CR of added lines when writing adds the file's own line ending."""
+    return text if newline == "\n" else text.replace("\r\n", "\n")
+
+
+def _undecoded_hint(text: str) -> str:
+    """Explain U+FFFD, which read_file shows for bytes that are not UTF-8."""
+    if "\ufffd" not in text:
+        return ""
+    return "\n\ufffd stands for bytes that are not UTF-8, use line edits for those lines"
+
 
 def _replace_file(tmp_path: str, path: str) -> None:
     """Keep the existing file's access when publishing a patched version."""
