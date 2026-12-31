@@ -206,7 +206,8 @@ opens your instance in Chrome's side panel and lets the agent work on the tab
 you are looking at. You choose the tab, and the rest of your browser stays
 private. It needs no A0 CLI and no remote debugging.
 
-1. Install the extension and connect it to your instance. Its
+1. Install [Agent Zero Chrome Bridge](https://chromewebstore.google.com/detail/agent-zero-chrome-bridge/nhliclifilepdkoolioacpjpijomfplj)
+   from the Chrome Web Store and connect it to your instance. Its
    [installation guide](https://github.com/agent0ai/agent-zero-browser-extension/blob/main/docs/INSTALL.md)
    has the steps.
 2. In **Browser settings**, open **More settings**, set **Browser location** to
