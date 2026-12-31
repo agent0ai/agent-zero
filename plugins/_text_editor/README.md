@@ -16,6 +16,7 @@ This plugin exposes a native text editing tool that agents can use to inspect fi
 - **Patch**
   - Validates edit structures before applying them.
   - Rejects edits if the file changed since it was last observed.
+  - Preserves the line ending of the file and bytes that are not valid UTF-8. A file with mixed line endings is written with LF.
   - Preserves file permissions and, when running as root, the existing owner and group.
   - Reads back the affected patch region after applying changes.
 - **Extension hooks**

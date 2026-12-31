@@ -85,6 +85,73 @@ def _patch_sample(target: Path, method: str) -> None:
         apply_exact_replace_file(str(target), "before", "after")
 
 
+@pytest.mark.parametrize("method", ["line", "context", "exact"])
+@pytest.mark.parametrize(
+    "original, expected",
+    [
+        (b"before\r\nkeep\r\n", b"after\r\nkeep\r\n"),
+        (b"before\r\nkeep", b"after\r\nkeep"),
+        (b"before\nkeep\n", b"after\nkeep\n"),
+        (b"before\ncaf\xe9 \x93x\x94\n", b"after\ncaf\xe9 \x93x\x94\n"),
+        ("before\r\nпривет\r\n".encode("cp1251"), "after\r\nпривет\r\n".encode("cp1251")),
+        ("before\nпривет 🎉\n".encode(), "after\nпривет 🎉\n".encode()),
+        (b"before\rkeep\r", b"after\rkeep\r"),
+        # mixed line endings are written as LF
+        (b"before\r\nkeep\n", b"after\nkeep\n"),
+    ],
+    ids=["crlf", "crlf-unterminated", "lf", "cp1252", "cp1251-crlf", "utf-8", "cr", "mixed"],
+)
+def test_patch_keeps_bytes_outside_the_edit(
+    tmp_path: Path, method: str, original: bytes, expected: bytes
+) -> None:
+    target = tmp_path / "sample.txt"
+    target.write_bytes(original)
+
+    _patch_sample(target, method)
+
+    assert target.read_bytes() == expected
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf-input", "crlf-input"])
+@pytest.mark.parametrize("method", ["insert", "replace", "context", "exact"])
+def test_patch_adds_lines_with_the_line_endings_of_the_file(
+    tmp_path: Path, method: str, newline: str
+) -> None:
+    target = tmp_path / "sample.txt"
+    target.write_bytes(b"one\r\ntwo\r\n")
+    added = f"1{newline}2"
+
+    if method == "context":
+        patch_text = newline.join(["@@", "-one", "+1", "+2"])
+        apply_context_patch_file(str(target), patch_text)
+    elif method == "exact":
+        apply_exact_replace_file(str(target), "one", added)
+    else:
+        edit = {"from": 1, "content": added}
+        if method == "replace":
+            edit["to"] = 1
+        edits, err = file_ops.validate_edits([edit])
+        assert err == ""
+        file_ops.apply_patch(str(target), edits)
+
+    kept = b"one\r\n" if method == "insert" else b""
+    assert target.read_bytes() == b"1\r\n2\r\n" + kept + b"two\r\n"
+
+
+def test_patch_explains_text_copied_from_undecodable_lines(tmp_path: Path) -> None:
+    target = tmp_path / "sample.txt"
+    original = b"caf\xe9 = 1\n"
+    target.write_bytes(original)
+    shown = file_ops.read_file(str(target))["content"].removeprefix("1 ")
+    assert shown == "caf\ufffd = 1"
+
+    with pytest.raises(ValueError, match="old_text not found\n.*use line edits"):
+        apply_exact_replace_file(str(target), shown, "x")
+    with pytest.raises(ContextPatchError, match="(?s)context not found.*use line edits"):
+        apply_context_patch_file(str(target), f"@@\n-{shown}\n+x")
+    assert target.read_bytes() == original
+
+
 @pytest.mark.parametrize(
     "original",
     ["alpha\nbeta", "alpha\nbeta\n"],
