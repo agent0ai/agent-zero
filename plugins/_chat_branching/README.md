@@ -21,6 +21,7 @@ Adds a **Branch** button to every chat message. Clicking it clones the current c
 3. **Persist & refresh**
    - Saves the branched chat immediately.
    - Marks UI state dirty so all connected tabs see the new branch.
+   - Dispatches `chat-branched` so sidebar plugins can position the new chat.
 
 ## Entry Points
 

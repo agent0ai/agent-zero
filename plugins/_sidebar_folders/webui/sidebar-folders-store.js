@@ -423,9 +423,24 @@ export const store = createStore("sidebarFolders", {
   },
 
   placeNewChat(id) {
+    return this.placeChat(id, () => ({ action: "prepend_chat", chat_id: id }));
+  },
+
+  placeBranch(id, sourceId) {
+    return this.placeChat(id, () => {
+      const source = chats.contexts.find((item) => item.id === sourceId);
+      // A root branch does not inherit the pin, so it starts the unpinned chats instead.
+      if (!source || (!source.parent_context_id && this.isPinnedRow("chat", source))) {
+        return { action: "prepend_chat", chat_id: id };
+      }
+      return { action: "insert_chat_after", chat_id: id, after_id: sourceId, ids: pins.sortItems("chat", chats.contexts).map((item) => item.id) };
+    });
+  },
+
+  placeChat(id, request) {
     if (!id || this.config.sort_by !== "manual" || this.config.new_chat_position !== "top") return;
     return queueLayout(async () => {
-      const result = await callJsonApi(`/plugins/${PLUGIN}/layout`, { action: "prepend_chat", chat_id: id });
+      const result = await callJsonApi(`/plugins/${PLUGIN}/layout`, request());
       if (!result.ok) throw new Error(result.error || "Could not position new chat");
       this.order.chat = result.order.chat;
     }).catch((error) => this.report(error));

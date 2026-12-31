@@ -19,6 +19,7 @@
 - Default sorting is creation time, newest first, in both views; message activity must not reorder chats unless recent-activity sorting is explicitly selected.
 - Reordering folders saves the project order and preserves the selected thread sort. Reordering chats or tasks by drag and drop selects and saves manual sorting.
 - Only Manual order shows **New chat position**. Bottom (default or invalid) preserves existing ordering. Top handles `chat-created` on the mounted chats host in both views. Serialize layout reads, placements and drag saves; `prepend_chat` accepts `chat_id` and inserts unranked IDs once under the layout lock.
+- Top also handles `chat-branched`: `insert_chat_after` accepts `chat_id`, `after_id` and the visible `ids`, and inserts the branch after its source under the layout lock, saving the visible order first when the source is unranked. Nested branches stay beside their source; root branches of pinned families use `prepend_chat`.
 - Neighboring folder/thread/task drops select the insertion edge that swaps their order; longer moves use the hovered row's midpoint for before/after placement.
 - Drag hover reuses the rendered sections and rows; do not regroup chat families on each pointer event or republish an unchanged drop target.
 - A grouping pass shares one root list and parent/child index across pins and folders. Filter passes share a child index across families; direct family lookups build a fresh index, preserving current nesting without a persistent cache.

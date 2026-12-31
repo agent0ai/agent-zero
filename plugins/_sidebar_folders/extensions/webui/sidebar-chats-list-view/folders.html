@@ -3,6 +3,7 @@
 <body>
   <div x-data="{ kind: 'chat' }" class="sidebar-folder-host"
     @chat-created.document="$store.sidebarFolders.placeNewChat($event.detail?.ctxid)"
+    @chat-branched.document="$store.sidebarFolders.placeBranch($event.detail?.ctxid, $event.detail?.source_ctxid)"
     x-create="$store.sidebarFolders.mountList('chat')" x-destroy="$store.sidebarFolders.unmountList('chat')">
     <template x-teleport="#sidebar-chats-search-slot">
       <x-component path="/plugins/_sidebar_folders/webui/search.html"></x-component>

@@ -595,4 +595,42 @@ store.refresh = refresh;
   assert.match(options, /Sort by[\s\S]*sort_by === .manual.[\s\S]*New chat position[\s\S]*new_chat_position[\s\S]*>Project</);
 }
 
+{
+  const extension = await readFile(new URL("../extensions/webui/sidebar-chats-list-view/folders.html", import.meta.url), "utf8");
+  const calls = [];
+  const errors = [];
+  store.report = (error) => errors.push(error.message);
+  globalThis.__folderApi = async (_, data) => {
+    calls.push(data);
+    if (data.chat_id === "fail") throw new Error("save failed");
+    return { ok: true, order: { ...store.order, chat: [data.chat_id] } };
+  };
+  pins.chat.clear();
+  store.config = { ...store.config, sort_by: "manual", new_chat_position: "bottom" };
+  await store.placeBranch("branch", "b");
+  store.config = { ...store.config, sort_by: "created", new_chat_position: "top" };
+  await store.placeBranch("branch", "b");
+  assert.deepEqual(calls, [], "Bottom and automatic sorting leave branches alone");
+  store.config = { ...store.config, sort_by: "manual" };
+  await store.placeBranch("branch", "b");
+  assert.deepEqual(calls.pop(), { action: "insert_chat_after", chat_id: "branch", after_id: "b", ids: contexts.map((row) => row.id) });
+  assert.deepEqual(store.order.chat, ["branch"]);
+  pins.chat.add("child");
+  await store.placeBranch("branch", "a");
+  assert.equal(calls.pop().action, "prepend_chat", "a branch of a pinned family starts the unpinned chats");
+  pins.chat.clear();
+  pins.chat.add("a");
+  await store.placeBranch("branch", "child");
+  assert.equal(calls.pop().action, "insert_chat_after", "a nested branch stays beside its source in a pinned family");
+  pins.chat.clear();
+  pins.chat.add("c");
+  pins.chat.add("a");
+  await store.placeBranch("branch", "b");
+  assert.deepEqual(calls.pop().ids.filter((id) => pins.chat.has(id)), ["c", "a"], "saving the visible order keeps unranked pins in pin order");
+  pins.chat.clear();
+  await store.placeBranch("fail", "b");
+  assert.deepEqual(errors, ["save failed"]);
+  assert.ok(extension.includes('@chat-branched.document="$store.sidebarFolders.placeBranch($event.detail?.ctxid, $event.detail?.source_ctxid)"'));
+}
+
 console.log("Folder view grouping, sorting, pins, movement, selection, drop, menu-scope, and preference checks passed.");

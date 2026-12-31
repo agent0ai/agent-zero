@@ -25,6 +25,9 @@ export default async function injectBranchButtons(context) {
             log_no: logNo,
           });
           if (!res?.ok) throw new Error(res?.message || "Branch failed");
+          document.dispatchEvent(new CustomEvent("chat-branched", {
+            detail: { ctxid: res.ctxid, source_ctxid: ctxid },
+          }));
           chatsStore.selectChat(res.ctxid);
         }),
       );
