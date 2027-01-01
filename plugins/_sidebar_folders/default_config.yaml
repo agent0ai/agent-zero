@@ -1,4 +1,5 @@
 folder_view: true
+subchat_toggle_side: left
 sort_by: created
 project_filter: '*'
 status_filter: all

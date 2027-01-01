@@ -10,6 +10,7 @@ import { store as pins } from "/plugins/_pin_to_top/webui/pin-to-top-store.js";
 const PLUGIN = "_sidebar_folders";
 const SORTS = ["recent", "created", "name", "manual"];
 const SEARCH_MODES = ["standard", "compact", "none"];
+const SUBCHAT_TOGGLE_SIDES = ["left", "right"];
 let menuExitTimer = null;
 
 function timestamp(value) {
@@ -17,7 +18,7 @@ function timestamp(value) {
 }
 
 export const store = createStore("sidebarFolders", {
-  config: { folder_view: true, sort_by: "created", project_filter: "*", status_filter: "all", activity_filter: "all", search_mode: "standard" },
+  config: { folder_view: true, subchat_toggle_side: "left", sort_by: "created", project_filter: "*", status_filter: "all", activity_filter: "all", search_mode: "standard" },
   searchQuery: "",
   searchResults: {},
   searchedQuery: "",
@@ -70,6 +71,7 @@ export const store = createStore("sidebarFolders", {
       if (!result.ok) throw new Error(result.error || "Could not load folder settings");
       const config = {
         folder_view: result.data?.folder_view !== false,
+        subchat_toggle_side: SUBCHAT_TOGGLE_SIDES.includes(result.data?.subchat_toggle_side) ? result.data.subchat_toggle_side : "left",
         sort_by: SORTS.includes(result.data?.sort_by) ? result.data.sort_by : "created",
         project_filter: typeof result.data?.project_filter === "string" ? result.data.project_filter : "*",
         status_filter: ["all", "running", "idle"].includes(result.data?.status_filter) ? result.data.status_filter : "all",

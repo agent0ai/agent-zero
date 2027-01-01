@@ -1,6 +1,6 @@
 # Sidebar Folders
 
-Organize chats and tasks into project folders. Folder view is on by default; use **View** in the menu beside **New Chat** to choose **Folders** or **Flat mode**. View and sorting preferences are managed directly in that menu.
+Organize chats and tasks into project folders. Folder view is on by default; use **View** in the menu beside **New Chat** to choose **Folders** or **Flat mode**. Use **Sub-chat toggle** in the same menu to place the nested sub-chat expand chevron on the **Left** (default) or **Right** (aligning parent rows flush-left with sibling chats and tasks). View and sorting preferences are managed directly in that menu.
 
 - Click a folder name to expand or collapse it. The selected chat's folder opens automatically.
 - Use the **New chat** icon to create a chat in that project, regardless of the currently selected chat or project-inheritance setting.
@@ -16,4 +16,4 @@ Organize chats and tasks into project folders. Folder view is on by default; use
 - Search chat/task names and loaded message text together. Existing filters still apply. Matching excerpts open the relevant conversation, including matching child chats. Matching folders open temporarily; clearing restores their saved state. Use the close button or Escape to clear. Sidebar and Welcome Chats searches are independent.
 - Message previews emphasize matching words beneath the thread title. Title-only matches do not repeat the title; a matching child title remains clickable beneath its parent.
 
-View, sort, Project, Status, Last activity, and Search choices save automatically for the instance and survive reloads, along with project pins and manual order. Search text is temporary and covers loaded conversations, not deleted or archived chats. Folder expansion is saved in the browser. Disabling this plugin restores the standard sidebar.
+View, sub-chat toggle, sort, Project, Status, Last activity, and Search choices save automatically for the instance and survive reloads, along with project pins and manual order. Search text is temporary and covers loaded conversations, not deleted or archived chats. Folder expansion is saved in the browser. Disabling this plugin restores the standard sidebar.
