@@ -9,7 +9,7 @@
     @resize.window="$store.sidebarFolders.menuResize()" x-destroy="$store.sidebarFolders.dismissMenus()"
     x-effect="$store.sidebar.rowMenuOpenId && $store.sidebarFolders.closeMenu()">
     <template x-if="$store.sidebarFolders">
-      <div class="sidebar-folder-controls">
+      <div class="sidebar-folder-controls" :class="{ 'subchat-toggle-right': $store.sidebarFolders.config.subchat_toggle_side === 'right' }">
         <template x-teleport.prepend="#newChat">
         <button type="button" class="btn-icon-action chat-list-action-btn sidebar-search-trigger"
           x-show="$store.sidebarFolders.config.search_mode === 'compact'"
@@ -32,6 +32,12 @@
             <select :value="$store.sidebarFolders.config.folder_view ? 'folders' : 'flat'" :disabled="$store.sidebarFolders.busy"
               @change="$store.sidebarFolders.setConfig({ folder_view: $event.target.value === 'folders' })">
               <option value="folders">Folders</option><option value="flat">Flat mode</option>
+            </select>
+          </label>
+          <label class="sidebar-option-field"><span>Sub-chat toggle</span>
+            <select :value="$store.sidebarFolders.config.subchat_toggle_side" :disabled="$store.sidebarFolders.busy"
+              @change="$store.sidebarFolders.setConfig({ subchat_toggle_side: $event.target.value })">
+              <option value="left">Left</option><option value="right">Right</option>
             </select>
           </label>
           <label class="sidebar-option-field"><span>Sort by</span>
@@ -107,6 +113,13 @@
     .sidebar-option-field select { width: 8rem; min-width: 0; min-height: 2rem; padding: var(--spacing-xs) var(--spacing-sm); border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent); border-radius: var(--border-radius-sm); background: var(--color-panel); color: var(--color-text); font: inherit; outline: none; }
     .sidebar-option-field select:hover:not(:disabled) { border-color: var(--color-primary); }
     .sidebar-options-keyboard select:focus-visible { outline: 1px solid var(--color-primary); outline-offset: 1px; }
+    #left-panel:has(.sidebar-folder-controls.subchat-toggle-right) .chat-container.chat-has-children .chat-list-button,
+    #left-panel:has(.sidebar-folder-controls.subchat-toggle-right) .chat-container.chat-has-children .chat-row-label > x-extension,
+    #left-panel:has(.sidebar-folder-controls.subchat-toggle-right) .task-container.task-has-children .chat-list-button { padding-left: var(--spacing-xs); }
+    #left-panel:has(.sidebar-folder-controls.subchat-toggle-right) .chat-container > .chat-expand-btn { position: static; left: auto; top: auto; transform: none; order: 3; margin-right: var(--spacing-xs); }
+    #left-panel:has(.sidebar-folder-controls.subchat-toggle-right) .sidebar-search-match.sidebar-search-parent { padding-left: calc(var(--spacing-xs) + 1em); }
+    #left-panel:has(.sidebar-folder-controls.subchat-toggle-right) .tasks-config-list .task-container > .chat-expand-btn { left: auto; right: var(--spacing-xs); top: 0; transform: none; }
+    #left-panel:has(.sidebar-folder-controls.subchat-toggle-right) .task-container.task-has-children .task-title-line { padding-right: calc(18px + var(--spacing-xs)); }
   </style>
 </body>
 </html>

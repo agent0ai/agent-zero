@@ -545,4 +545,35 @@ for (const kind of ["chat", "task"]) {
   assert.ok(extension.includes(`x-destroy="$store.sidebarFolders.unmountList('${kind}')"`));
 }
 store.refresh = refresh;
+
+{
+  const options = await readFile(new URL("../extensions/webui/chats-header-controls/options.html", import.meta.url), "utf8");
+  const defaults = await readFile(new URL("../default_config.yaml", import.meta.url), "utf8");
+  let settings = { subchat_toggle_side: "invalid" };
+  globalThis.__folderApi = async (_, data) => {
+    if (data.action === "get_config") return { ok: true, data: settings };
+    if (data.action === "save_config") {
+      settings = { ...data.settings };
+      return { ok: true };
+    }
+    return { ok: true, order: store.order };
+  };
+  assert.match(defaults, /^subchat_toggle_side:\s*left$/m, "default_config.yaml defaults subchat_toggle_side to left");
+  assert.equal(store.config.subchat_toggle_side, "left", "initial store config defaults subchat_toggle_side to left");
+  await store.loadConfig();
+  assert.equal(store.config.subchat_toggle_side, "left", "invalid subchat_toggle_side falls back to left");
+  settings = {};
+  await store.loadConfig();
+  assert.equal(store.config.subchat_toggle_side, "left", "missing subchat_toggle_side falls back to left");
+  await store.setConfig({ subchat_toggle_side: "right" });
+  assert.equal(settings.subchat_toggle_side, "right", "setConfig persists subchat_toggle_side");
+  await store.loadConfig();
+  assert.equal(store.config.subchat_toggle_side, "right", "loadConfig preserves valid right setting");
+  await store.setConfig({ subchat_toggle_side: "left" });
+  assert.equal(store.config.subchat_toggle_side, "left");
+  assert.match(options, /View[\s\S]*Sub-chat toggle[\s\S]*subchat_toggle_side[\s\S]*>Left<[\s\S]*>Right<[\s\S]*Sort by[\s\S]*Search/);
+  assert.ok(options.includes("'subchat-toggle-right': $store.sidebarFolders.config.subchat_toggle_side === 'right'"));
+  assert.ok(options.includes("#left-panel:has(.sidebar-folder-controls.subchat-toggle-right)"));
+}
+
 console.log("Folder view grouping, sorting, pins, movement, selection, drop, menu-scope, and preference checks passed.");
