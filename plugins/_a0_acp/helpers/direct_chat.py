@@ -14,13 +14,15 @@ import sys
 import time
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 from agent import Agent, AgentContextType, LoopData
+from plugins._a0_connector.helpers.host_execution import HostExecution
+from plugins._a0_connector.helpers.ws_runtime import select_remote_exec_target_sid
+
 from helpers import extension, files, plugins, projects, runtime, settings
 from helpers.persist_chat import save_tmp_chat
 from helpers.state_monitor_integration import mark_dirty_all
-from plugins._a0_connector.helpers.host_execution import HostExecution
-from plugins._a0_connector.helpers.ws_runtime import select_remote_exec_target_sid
 
 PLUGIN = "_a0_acp"
 CONTEXT_KEY = "acp_chat"
@@ -537,27 +539,26 @@ async def _run_here(code: str, feed, secrets: dict = {}, typed=None) -> None:
 class _Host(HostExecution):
     running = False
 
-    def _extract_result(self, result, runtime, session):
+    def _extract_result(self, result: dict[str, Any], action: str, session: int) -> str:
         data = result.get("result") if isinstance(result, dict) else None
         self.running = bool(isinstance(data, dict) and data.get("running"))
-        return super()._extract_result(result, runtime, session)
+        return super()._extract_result(result, action, session)
 
 
 async def _run_on_host(agent: Agent, code: str, feed, shell: int) -> None:
     async def show(output: str):
         feed(output)
 
-    args = {"runtime": "python", "session": shell, "code": code, "reset": True}
+    args = {"action": "python", "session": shell, "code": code, "reset": True}
     try:
         while True:
             host = _Host(agent, args, on_output=show)
             feed((await host.execute()).message)
             if not host.running:
                 return
-            args = {"runtime": "output", "session": shell}
+            args = {"action": "output", "session": shell}
     except asyncio.CancelledError:
-        # The user stopped the chat: stop the agent too.
-        asyncio.get_running_loop().create_task(HostExecution(agent, {"runtime": "reset", "session": shell}).execute())
+        asyncio.get_running_loop().create_task(HostExecution(agent, {}).reset_session(shell))
         raise
 
 

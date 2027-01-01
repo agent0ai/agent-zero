@@ -16,7 +16,7 @@
 
 ## Local Contracts
 
-- Delegation has no tool. The agent includes `acp_agent.py` with `§§include` in a `code_execution_tool` `runtime=python` call and calls `run(...)`, either on the connected host (`destination=host`, using A0 CLI's own interpreter) or in the container.
+- Delegation has no tool. The agent includes `acp_agent.py` with `§§include` in a `code_execution_tool` `action=python` call and calls `run(...)`, either on the connected host (`destination=host`, using A0 CLI's own interpreter) or in the container.
 - `acp_agent.py` is self-contained and standard library only, because it runs on any A0 CLI host. It advertises no fs or terminal client capability, so agents use their own tools where they run.
 - Claude Code runs through `claude-agent-acp` with `CLAUDE_CODE_EXECUTABLE=claude`, and Pi through `pi-acp`, so the user's own install and sign-in are used. Each built-in entry lists the programs its adapter launches; a missing one is reported, never installed.
 - Permission policy: `all` (the default for every agent) approves everything, so agents behave as in their own terminal. `edits` approves only read/edit/search/think requests whose locations, from the request or the earlier tool call, are inside `cwd`.
@@ -26,7 +26,7 @@
 - Output is a live transcript so the step shows progress while the agent works: a first `<title> · <cwd>` line before the agent starts, then the agent's messages as they stream and one `· <title>` line per tool call when it completes or fails, using its latest title folded to one line of at most 100 characters. A blank line separates prose from tool lines.
 - A `code_execution_tool` call that includes `acp_agent.py` gets a `title` log value of `<agent title>: <brief>`, parsed from the logged code's first `run(...)` call; unparsable code keeps the default step title.
 - While that call's output arrives, each transcript item after the header becomes one flat process step, logged once and updated while it grows: `acp_action` for a `· <title>` line (title only) and `acp_message` for the agent's prose (full text as content). Parsing stops at the session line, so wrapper output is not logged. The transcript format and this parser change together.
-- Run state lives in the chat context's unsaved `_acp_agent_runs` data, keyed by destination and session. `runtime=output` polls keep following when their output still starts with the header (connected-host polls do; container polls return only new output, so their later steps are not logged). Any other command in that session ends the run.
+- Run state lives in the chat context's unsaved `_acp_agent_runs` data, keyed by destination and session. `action=output` polls keep following when their output still starts with the header (connected-host polls do. Container polls return only new output, so their later steps are not logged). Any other command in that session ends the run.
 - The settings screen opens with two cards that are one saved choice, `direct_chat`. "Agent Zero leads" (delegation) is the default and normal way; choosing "Direct chat" and saving turns direct chat on. There is no other toggle. Each card shows its settings below: the editor-session settings for the first, new chats and the user's own agents for the second. The card says "Save to turn on" or "Save to turn off" until the choice is saved. The URL hash `#direct-chat`, set by every pointer to direct chat and cleared by the page, chooses "Direct chat" on opening.
 - Direct chat is off by default, and while it is off nothing of it shows or acts: no agent picker, no adoption, no changed turn. `helpers/direct_chat.py` reads the choice through `enabled()`, and `state()` answers empty while it is off, so a chat's saved agent rests and comes back with the mode. The picker asks the API for the mode once and again on `plugin-config-saved`.
 - A chat's choice lives in its `acp_chat` context data, and its steps are logged as `acp_chat_action` and `acp_chat_thought`.
@@ -45,6 +45,7 @@
 - Agent Zero's profile and model preset settings must never be visible while "Direct chat" is chosen; that view says instead that they do not apply there. Default agent profile and Default model preset are dropdowns filled from `/agents` and `model_presets`, with an empty "Same as new chats" choice.
 - `agent_profile` is applied by A0 CLI when it creates the session. `model_preset` is applied by `api/session.py` the first time a chat is configured as an ACP session, only while the preset exists, per-chat overrides are allowed and the chat has no override yet.
 - The skill's account rules (no sign-in, credentials, vendor calls or account switching; whole tasks only) bind every delegation.
+- In direct chat (`helpers/direct_chat.py`), cancelling a turn schedules `HostExecution(agent, {}).reset_session(shell)` for the active shell session before re-raising `CancelledError` so user stop also resets the host session. `reset_session` sends wire `runtime="reset"` directly without model-action validation, and error or timeout text on `HostExecution.execute` reports the caller's `action`.
 
 ## Work Guidance
 

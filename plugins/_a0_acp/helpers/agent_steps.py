@@ -15,7 +15,7 @@ def begin(tool) -> None:
     args, log = tool.args or {}, getattr(tool, "log", None)
     runs = tool.agent.context.data.setdefault("_acp_agent_runs", {})
     key = _key(args)
-    if args.get("runtime") == "output":
+    if args.get("action") == "output":
         if key in runs:
             runs[key][0] = tool
         return

@@ -5,14 +5,12 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import models
-from helpers import extract_tools
-from helpers import litellm_transport
+from helpers import extract_tools, litellm_transport
 from helpers.dirty_json import DirtyJson
 
 
@@ -2030,7 +2028,7 @@ def test_responses_stream_parser_preserves_non_ascii_function_call_arguments():
 
 @pytest.mark.asyncio
 async def test_native_argument_progress_keeps_interleaved_calls_and_terminal_metadata(monkeypatch):
-    arguments = '{"runtime":"python","code":"print(\\"日本\\")","nested":{"items":[1,2]}}'
+    arguments = '{"action":"python","code":"print(\\"日本\\")","nested":{"items":[1,2]}}'
     first = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "code_execution_tool", "arguments": arguments}
     second = {"type": "function_call", "id": "fc_2", "call_id": "call_2", "name": "lookup", "arguments": '{"q":"a0"}'}
     split = arguments.index('日本')
@@ -2064,7 +2062,8 @@ async def test_native_argument_progress_keeps_interleaved_calls_and_terminal_met
     result = await wrapper.unified_turn(messages=[], response_callback=callback, a0_api_mode="responses")
 
     assert snapshots[0][0] == 2
-    assert DirtyJson.parse_string(snapshots[0][1])["tool_args"]["runtime"] == "python"
+    parsed = DirtyJson.parse_string(snapshots[0][1])
+    assert parsed["tool_args"]["action"] == "python"
     roots = extract_tools.extract_json_root_strings(snapshots[-1][1])
     assert [json.loads(root)["tool_name"] for root in roots] == ["code_execution_tool", "lookup"]
     assert json.loads(roots[0])["tool_args"] == json.loads(arguments)

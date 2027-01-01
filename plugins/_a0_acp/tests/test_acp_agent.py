@@ -106,7 +106,7 @@ def test_a_running_delegation_logs_its_actions_and_messages_as_steps():
     def steps():
         return [(item.type, item.heading, item.content) for item in log.logs if item.type.startswith("acp_")]
 
-    run = call(runtime="python", destination="host", session=4, code='§§include(/a0/x/acp_agent.py)\nrun("codex", "Fix it")')
+    run = call(action="python", destination="host", session=4, code='§§include(/a0/x/acp_agent.py)\nrun("codex", "Fix it")')
     agent_steps.follow(run, "Codex · /stale")
     assert steps() == []
 
@@ -116,7 +116,7 @@ def test_a_running_delegation_logs_its_actions_and_messages_as_steps():
     agent_steps.follow(run, "Codex · /repo\n\nReading the parser.\n\n· Read parser.py\n· Edit parser.py")
     assert steps() == [("acp_message", "Reading the parser.", "Reading the parser."), ("acp_action", "Read parser.py", ""), ("acp_action", "Edit parser.py", "")]
 
-    poll = call(runtime="output", destination="host", session=4)
+    poll = call(action="output", destination="host", session=4)
     agent_steps.begin(poll)
     done = "Session 4 completed.\n\nCodex · /repo\n\nReading the parser.\n\n· Read parser.py\n· Edit parser.py\n\nDone.\n\n- one\n\n[Codex session s1, stop reason: end_turn]\nVERIFIED"
     agent_steps.follow(run, done)
@@ -124,7 +124,7 @@ def test_a_running_delegation_logs_its_actions_and_messages_as_steps():
     agent_steps.follow(poll, done)
     assert steps()[3:] == [("acp_message", "Done. - one", "Done.\n\n- one")]
 
-    other = call(runtime="terminal", destination="host", session=4, code="echo 'a · b'")
+    other = call(action="terminal", destination="host", session=4, code="echo 'a · b'")
     agent_steps.begin(other)
     agent_steps.follow(other, "a · b\n\n· not an action")
     assert len(steps()) == 4

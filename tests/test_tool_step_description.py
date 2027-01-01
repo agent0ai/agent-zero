@@ -76,11 +76,12 @@ async def test_step_description_ignores_missing_tool_args():
 @pytest.mark.parametrize(
     ("tool_args", "expected"),
     [
-        ({"runtime": "python", "code": "print(1)"}, "Writing Python code... (38)"),
-        ({"runtime": "nodejs", "code": "1"}, "Writing Node.js code... (31)"),
-        ({"runtime": "terminal", "code": "ls"}, "Writing terminal command... (34)"),
-        ({"runtime": "python"}, "Writing Python code... (20)"),
-        ({"runtime": "output", "code": "print(1)"}, "Writing code... (38)"),
+        ({"action": "python", "code": "print(1)"}, "Writing Python code... (37)"),
+        ({"action": "nodejs", "code": "1"}, "Writing Node.js code... (30)"),
+        ({"action": "terminal", "code": "ls"}, "Writing terminal command... (33)"),
+        ({"action": "input", "code": "yes"}, 'Typing input... (31)'),
+        ({"action": "python"}, "Writing Python code... (19)"),
+        ({"action": "output", "code": "print(1)"}, "Writing code... (37)"),
         ({"code": "print(1)"}, "Using code execution tool... (19)"),
         ({"session": 1}, "Using code execution tool... (13)"),
         ({}, "Using code execution tool..."),

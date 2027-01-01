@@ -18,24 +18,24 @@ This plugin provides the code execution tool used by agents for development task
 - **Persistent shells**
   - Maintains per-session shell state in agent data so subsequent calls can reuse the same terminal session.
   - Runs multiline scripts in the current shell, preserving changes to the working directory and environment.
-  - Managed local and sandbox Bash sessions use a private completion marker and report nonzero exit codes. Leave `PROMPT_COMMAND` intact. Send Ctrl+C through the input tool to interrupt a command.
+  - Managed local and sandbox Bash sessions use a private completion marker and report nonzero exit codes. Leave `PROMPT_COMMAND` intact. Send Ctrl+C through `action=input` to interrupt a command.
   - Commands sent while an `ssh` login or another shell is open in the session run there, until it exits. Prompt patterns detect when they finish.
   - PowerShell retains prompt detection. Connected hosts use their connector's shell and report exit codes when supplied by the client.
-- **Multiple runtimes**
-  - Dispatches requests based on `runtime`: `terminal`, `python`, `nodejs`, `output`, or `reset`.
+- **Multiple actions**
+  - Dispatches requests based on `action`: `terminal`, `python`, `nodejs`, `input`, or `output`.
 - **Streaming output**
   - Continuously reads shell output, updates the current log item, and detects progress while commands are running.
   - Keeps the beginning and end of long output with an omission notice. Redirect output to a file when the complete log matters.
   - Detects shell exit even when a command ends the shell before it prints a final prompt.
 - **Long-running work**
-  - Keeps normal command execution responsive while giving the `output` runtime longer polling windows for builds, installs, servers, tests, and training jobs.
+  - Keeps normal command execution responsive while giving the `output` action longer polling windows for builds, installs, servers, tests, and training jobs.
 - **Safety around running sessions**
   - Tracks whether a shell is currently busy and can prevent overlapping commands unless explicitly allowed.
 
 ## Key Files
 
 - **Tool**
-  - `tools/code_execution_tool.py` contains runtime dispatch, session lifecycle, and streaming output logic.
+  - `tools/code_execution_tool.py` contains action dispatch, session lifecycle, and streaming output logic.
 - **Helpers**
   - `helpers/shell_local.py` provides the local interactive shell implementation.
 - **Configuration**

@@ -8,6 +8,7 @@ import threading
 import uuid
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -743,3 +744,31 @@ def test_external_workdir_workspace_option_is_locked(monkeypatch: pytest.MonkeyP
 
     with pytest.raises(WorkspaceRejectedError):
         resolve_workspace("", workspace_id=workdir["id"])
+
+
+def test_code_execution_snapshot_reads_action_and_skips_output_polls(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import importlib
+
+    mod = importlib.import_module(
+        "plugins._time_travel.extensions.python.tool_execute_after._50_code_execution_snapshot"
+    )
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(mod, "snapshot_for_agent", lambda agent, **kw: calls.append(kw))
+
+    agent = SimpleNamespace(
+        context=None,
+        loop_data=SimpleNamespace(
+            current_tool=SimpleNamespace(
+                name="code_execution_tool", args={"action": "output", "session": 1}
+            )
+        ),
+    )
+    ext = mod.TimeTravelCodeExecutionSnapshot(agent=agent)
+    asyncio.run(ext.execute(tool_name="code_execution_tool"))
+    assert calls == []
+
+    agent.loop_data.current_tool.args = {"action": "terminal", "code": "ls"}
+    asyncio.run(ext.execute(tool_name="code_execution_tool"))
+    assert len(calls) == 1
+    assert calls[0] == {"trigger": "code_execution"}

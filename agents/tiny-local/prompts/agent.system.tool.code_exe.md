@@ -1,30 +1,18 @@
 ### code_execution_tool
-Run terminal, Python, or Node.js commands.
+run terminal, Python, or Node.js commands. pass `action` and parameters in `tool_args`
 
-Arguments in `tool_args`:
-- `runtime`: `terminal`, `python`, `nodejs`, or `output`
-- `destination`: target from EXTRAS; default `default`
-- `code`: command or script code
-- `session`: terminal session id; default `0`
-- `reset`: kill a session before running; `true` or `false`
-
-Rules:
-- With an active project, work in `default`: the project's own sandbox, where the project folder is writable.
-- Honor assigned destinations. Otherwise use `default` for routine work, a fresh name for heavy or conflicting dependencies, `local` only for the running framework or its OS.
-- In a sandbox `root` is simulated: `chmod` and `chown` on files it does not own report success and change nothing. To change such a file's mode, first replace it with your own copy: `cp f f.new && mv f.new f`.
-- Save needed results outside the sandbox before deleting it, or let it expire.
-- Use the same destination and session for commands, input, polling, and reset.
-- Put the command or script in `code`.
-- Use `runtime=output` to poll running work.
-- Use `input` for interactive terminal prompts.
-- If a session is stuck, call this tool again with the same `session` and `reset=true`.
-- Do not claim success from timeout output or a still-running command.
-- When counting files, prefer `find` over `ls` so hidden files and type filters are handled.
+- `action` is `terminal`, `python`, or `nodejs` to run string `code`, `input` to type string `code` into interactive program, or `output` to poll running work without `code`
+- `reset` boolean (default `false`). pass `reset=true` to kill busy or stuck session before action runs
+- `session` (default `0`) and `destination` (default `default`) stay same for commands, input, polling, and reset. honor assigned destination, otherwise use `default` for routine work (active project sandbox where project folder is writable), fresh name from EXTRAS for heavy or conflicting dependencies, or `local` only for running framework or its OS
+- in sandbox `root` is simulated so `chmod` and `chown` on unowned files report success and change nothing. to change mode of such file copy it first with `cp f f.new && mv f.new f`
+- save needed results outside sandbox before deleting it or letting it expire
+- do not claim success from timeout output or a still-running command
+- when counting files prefer `find` over `ls` so hidden files and type filters are handled
 
 Examples:
 
-`{"tool_name":"code_execution_tool","tool_args":{"runtime":"terminal","session":0,"reset":false,"code":"ls -1 /tmp | wc -l"}}`
+`{"tool_name":"code_execution_tool","tool_args":{"action":"terminal","session":0,"reset":false,"code":"ls -1 /tmp | wc -l"}}`
 
-`{"tool_name":"code_execution_tool","tool_args":{"runtime":"python","session":0,"reset":false,"code":"import os\nprint(os.getcwd())"}}`
+`{"tool_name":"code_execution_tool","tool_args":{"action":"python","session":0,"reset":false,"code":"import os\nprint(os.getcwd())"}}`
 
-`{"tool_name":"code_execution_tool","tool_args":{"runtime":"output","session":0}}`
+`{"tool_name":"code_execution_tool","tool_args":{"action":"output","session":0}}`

@@ -172,7 +172,7 @@ def test_tool_envelope_with_escaped_emoji_parses_like_json_loads(parse) -> None:
             "headline": "Printing an emoji",
             "tool_name": "code_execution_tool",
             "tool_args": {
-                "runtime": "python",
+                "action": "python",
                 "session": 0,
                 "reset": False,
                 "code": "print('\U0001f378')",

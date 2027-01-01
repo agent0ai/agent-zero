@@ -7,7 +7,7 @@ from helpers.extract_tools import extract_leaked_tool_request, extract_tool_requ
 
 
 DSML_COMMAND = "cd /a0/usr/projects/disko && git log --oneline -15 && echo '=STATUS=' && git status --porcelain | head -5 && echo '=BRANCH=' && git branch --show-current"
-DSML_ARGS = {"runtime": "terminal", "session": 0, "reset": False, "code": DSML_COMMAND}
+DSML_ARGS = {"action": "terminal", "session": 0, "reset": False, "code": DSML_COMMAND}
 DSML_EXAMPLE = (
     '<｜DSML｜ calls> <｜DSML｜ invoke name="code_execution_tool"> '
     '<｜DSML｜ parameter name="tool_args" string="false">'

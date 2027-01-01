@@ -17,9 +17,9 @@ def _shipped_title_expression():
 def test_code_execution_title_uses_the_destination_session_prefix():
     expression = _shipped_title_expression()
     cases = [
-        ({"runtime": "terminal", "destination": "local", "session": 1042}, "echo hi"),
-        ({"runtime": "terminal"}, "pwd"),
-        ({"runtime": "python", "destination": "default", "session": 0}, "print(1)"),
+        ({"action": "terminal", "destination": "local", "session": 1042}, "echo hi"),
+        ({"action": "terminal"}, "pwd"),
+        ({"action": "python", "destination": "default", "session": 0}, "print(1)"),
     ]
     script = (
         f"const render = (kvps, commandText) => {{ const destination = kvps.destination || 'default'; return {expression}; }};"

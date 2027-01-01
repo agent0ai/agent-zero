@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from helpers.strings import bounded_terminal_output
@@ -39,11 +40,11 @@ _TIMEOUT_KEYS = (
 class HostExecution:
     """Send shell-backed frontend execution operations to the connected CLI machine."""
 
-    def __init__(self, agent, args, *, allow_running=False, on_output=None):
+    def __init__(self, agent, args, *, allow_running=False, on_output: Callable[[str], Awaitable[None]] | None = None):
         self.agent = agent
         self.args = args
         self._allow_running = allow_running
-        self._on_output = on_output  # async; receives the output so far while the host still runs
+        self._on_output = on_output
 
     @staticmethod
     def _runtime_requires_write_access(runtime: str) -> bool:
@@ -80,16 +81,17 @@ class HostExecution:
         return max(float(value) for value in timeouts.values()) + EXEC_OP_TRANSPORT_GRACE
 
     async def execute(self, **kwargs: Any) -> Response:
-        runtime = str(self.args.get("runtime", "")).strip().lower()
-        if runtime not in {"terminal", "python", "nodejs", "output", "reset"}:
+        action = str(self.args.get("action", "")).strip().lower()
+        if action not in {"terminal", "python", "nodejs", "input", "output"}:
             return Response(
-                message="runtime is required (terminal, python, nodejs, output, reset)",
+                message="action is required (terminal, python, nodejs, input, output)",
                 break_loop=False,
             )
+        wire_runtime = "terminal" if action == "input" else action
 
         context_id = self.agent.context.id
         candidates = remote_tool_sids_for_context(context_id)
-        require_writes = self._runtime_requires_write_access(runtime)
+        require_writes = self._runtime_requires_write_access(wire_runtime)
         sid = select_remote_exec_target_sid(context_id, require_writes=require_writes)
         if not sid:
             exec_enabled = False
@@ -112,7 +114,7 @@ class HostExecution:
                 message=(
                     "host execution: no connected CLI currently allows "
                     "shell-backed execution that may modify local files. Press F3 to switch "
-                    "the CLI to Read&Write. `runtime=output` and `runtime=reset` remain "
+                    "the CLI to Read&Write. `action=output` remains "
                     "available for existing sessions."
                     if candidates and require_writes and exec_enabled and write_blocked
                     else "host execution: no connected CLI currently has "
@@ -135,36 +137,31 @@ class HostExecution:
         op_id = str(uuid.uuid4())
         payload: dict[str, Any] = {
             "op_id": op_id,
-            "runtime": runtime,
+            "runtime": wire_runtime,
             "session": session,
             "context_id": context_id,
         }
-        if runtime != "reset" and coerce_bool(self.args.get("reset"), False):
+        if coerce_bool(self.args.get("reset"), False):
             payload["reset"] = True
 
-        if runtime in {"terminal", "python", "nodejs"}:
+        if wire_runtime in {"terminal", "python", "nodejs"}:
             code = self.args.get("code")
-            if code is None or (not self._allow_running and not str(code).strip()):
+            if code is None or (not self._allow_running and action != "input" and not str(code).strip()):
                 return Response(
-                    message=f"code is required for runtime={runtime}",
+                    message=f"code is required for action={action}",
                     break_loop=False,
                 )
             payload["code"] = str(code)
-            if self._allow_running:
+            if self._allow_running or action == "input":
                 payload["allow_running"] = True
-
-        elif runtime == "reset":
-            reason = self.args.get("reason")
-            if reason is not None:
-                payload["reason"] = str(reason)
 
         if self._on_output:
             payload["stream"] = True
 
         exec_config = build_exec_config(agent=self.agent)
-        if timeouts := self._timeout_group_for_runtime(runtime, exec_config):
+        if timeouts := self._timeout_group_for_runtime(wire_runtime, exec_config):
             payload["timeouts"] = timeouts
-        wait_timeout = self._wait_timeout_for_runtime(runtime, exec_config)
+        wait_timeout = self._wait_timeout_for_runtime(wire_runtime, exec_config)
 
         streamed = ""
 
@@ -210,7 +207,7 @@ class HostExecution:
             return Response(
                 message=(
                     "host execution: timed out waiting for CLI to respond "
-                    f"to runtime={runtime!r} in session {session} after "
+                    f"to action={action!r} in session {session} after "
                     f"{wait_timeout:g} seconds"
                 ),
                 break_loop=False,
@@ -225,11 +222,44 @@ class HostExecution:
             clear_pending_exec_op(op_id)
 
         return Response(
-            message=self._extract_result(result, runtime, session),
+            message=self._extract_result(result, action, session),
             break_loop=False,
         )
 
-    def _extract_result(self, result: Any, runtime: str, session: int) -> str:
+    async def reset_session(self, session: int) -> None:
+        context_id = self.agent.context.id
+        sid = select_remote_exec_target_sid(context_id, require_writes=False)
+        if not sid:
+            return
+        op_id = str(uuid.uuid4())
+        payload: dict[str, Any] = {
+            "op_id": op_id,
+            "runtime": "reset",
+            "session": session,
+            "context_id": context_id,
+        }
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[dict[str, Any]] = loop.create_future()
+        store_pending_exec_op(
+            op_id, sid=sid, future=future, loop=loop, context_id=context_id
+        )
+        try:
+            await emit_connector_event(
+                sid,
+                EXEC_OP_EVENT,
+                payload,
+                handler_id=f"{self.__class__.__module__}.{self.__class__.__name__}",
+                manager=get_shared_ws_manager(),
+            )
+            await asyncio.wait_for(future, timeout=EXEC_OP_DEFAULT_TIMEOUT)
+        except Exception as exc:
+            self.agent.context.log.log(
+                type="warning", content=f"host session reset failed: {exc}"
+            )
+        finally:
+            clear_pending_exec_op(op_id)
+
+    def _extract_result(self, result: dict[str, Any], action: str, session: int) -> str:
         if not isinstance(result, dict):
             return f"Unexpected response format from CLI: {result!r}"
 
@@ -239,7 +269,7 @@ class HostExecution:
 
         if not ok:
             return (
-                f"Error (runtime={runtime!r}, session={session}): "
+                f"Error (action={action!r}, session={session}): "
                 f"{error or 'Unknown error'}"
             )
 

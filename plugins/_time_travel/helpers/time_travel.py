@@ -19,12 +19,11 @@ from typing import Any, Iterable
 
 from filelock import Timeout
 from pathspec import PathSpec
+from plugins._time_travel.helpers.locking import workspace_lock
 
 from helpers import files
 from helpers.localization import Localization
 from helpers.print_style import PrintStyle
-from plugins._time_travel.helpers.locking import workspace_lock
-
 
 PLUGIN_NAME = "_time_travel"
 USR_DISPLAY_ROOT = "/a0/usr"
@@ -778,9 +777,6 @@ def _agent_metadata(agent: Any, metadata: dict[str, Any] | None = None) -> dict[
     tool = getattr(getattr(agent, "loop_data", None), "current_tool", None)
     if tool is not None:
         result.setdefault("tool_name", str(getattr(tool, "name", "") or ""))
-        args = getattr(tool, "args", None)
-        if isinstance(args, dict):
-            result.setdefault("runtime", str(args.get("runtime") or ""))
         log = getattr(tool, "log", None)
         if log is not None:
             result.setdefault("log_item_id", str(getattr(log, "id", "") or ""))

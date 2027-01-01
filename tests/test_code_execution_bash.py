@@ -107,7 +107,7 @@ async def test_managed_bash(kind, tmp_path):
         assert "bg-late" in await tool.get_terminal_output(cfg, session=0)
         assert "not_running" in await tool.get_terminal_output(cfg, session=1)
         await run("export X=old")
-        await tool.reset_terminal()
+        await tool.prepare_state(session=0, reset=True)
         polled = asyncio.get_running_loop().time()
         assert await tool.get_terminal_output(cfg, session=0) == ""
         assert asyncio.get_running_loop().time() - polled < 5

@@ -295,7 +295,7 @@ def test_local_execution_with_old_ssh_settings(monkeypatch, stored, env, develop
 
     tool = object.__new__(code.CodeExecution)
     tool.agent = SimpleNamespace(handle_intervention=AsyncMock())
-    tool.args = {"destination": "local", "runtime": "terminal", "code": "pwd"}
+    tool.args = {"destination": "local", "action": "terminal", "code": "pwd"}
     local = code.ExecutionDestination("local", "local", "Local", "Local")
     monkeypatch.setattr(code, "resolve_code_execution_destination", AsyncMock(return_value=local))
     config = {"ssh_enabled": stored} if stored is not None else {}

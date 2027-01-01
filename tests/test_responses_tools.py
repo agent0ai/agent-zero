@@ -41,7 +41,7 @@ def test_responses_function_tools_use_prompt_declared_names(monkeypatch, tmp_pat
         ### code_execution_tool
         run terminal commands
         ```json
-        {"tool_name": "code_execution_tool", "tool_args": {"runtime": "terminal"}}
+        {"tool_name":"code_execution_tool","tool_args":{"action":"terminal"}}
         ```
         """,
     )
@@ -192,13 +192,24 @@ def test_complex_prompt_args_are_not_guessed_as_string_schemas():
     }
 
 
-def test_shared_execution_and_input_schemas_expose_destination():
+def test_code_execution_schema_exposes_input_action_and_destination() -> None:
     params = responses_tools.BUNDLED_TOOL_PARAMETERS
+    response_required = getattr(responses_tools, "BUNDLED_TOOL_REQUIRED", {}).get(
+        "plugins/_code_execution/tools/code_execution_tool.py", ()
+    )
     execution = params["plugins/_code_execution/tools/code_execution_tool.py"]
-    keyboard = params["plugins/_code_execution/tools/input.py"]
-    assert execution["destination"] == keyboard["destination"] == {"type": "string"}
-    assert "input" not in execution["runtime"]["enum"]
+    assert execution["destination"] == {"type": "string"}
+    assert "input" in execution["action"]["enum"]
+    assert "plugins/_code_execution/tools/input.py" not in params
     assert "allow_running" not in execution
+    assert execution["reset"] == {"type": "boolean"}
+    assert response_required == ("action",)
+    code_prompt = (PROJECT_ROOT / "plugins/_code_execution/prompts/agent.system.tool.code_exe.md").read_text(encoding="utf-8")
+    tiny_local_code_prompt = (PROJECT_ROOT / "agents/tiny-local/prompts/agent.system.tool.code_exe.md").read_text(encoding="utf-8")
+    for prompt_text in (code_prompt, tiny_local_code_prompt):
+        reset_lines = [line for line in prompt_text.splitlines() if "`reset`" in line]
+        assert reset_lines and "default `false`" in reset_lines[0]
+        assert "required" not in reset_lines[0]
     assert not set(params).intersection({
         "plugins/_a0_connector/tools/code_execution_remote.py",
         "plugins/_a0_connector/tools/input_remote.py",
@@ -215,10 +226,11 @@ def test_bundled_schema_follows_implementation_and_explicit_overrides(monkeypatc
     schema = responses_tools._schema_for_tool(None, "code_execution_tool", "")
     assert schema["properties"]["session"] == {"type": "integer"}
     assert schema["properties"]["reset"] == {"type": "boolean"}
-    assert "output" in schema["properties"]["runtime"]["enum"]
-    assert "code" not in schema.get("required", [])  # Output polling needs no code.
-    schema["properties"]["runtime"]["enum"].clear()
-    assert responses_tools._schema_for_tool(None, "code_execution_tool", "")["properties"]["runtime"]["enum"]
+    assert "output" in schema["properties"]["action"]["enum"]
+    assert "code" not in schema.get("required", [])
+    assert schema["required"] == ["action"]
+    schema["properties"]["action"]["enum"].clear()
+    assert responses_tools._schema_for_tool(None, "code_execution_tool", "")["properties"]["action"]["enum"]
 
     custom_path.write_text("class CustomTool: pass\n")
     assert responses_tools._schema_for_tool(None, "code_execution_tool", "") == responses_tools._permissive_schema()

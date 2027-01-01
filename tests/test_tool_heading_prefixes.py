@@ -96,7 +96,7 @@ def test_generic_fallback_sources_avoid_the_agent_prefix():
     root = Path(__file__).resolve().parents[1]
 
     for rel in (
-        "plugins/_code_execution/tools/input.py",
+        "plugins/_code_execution/tools/code_execution_tool.py",
         "plugins/_text_editor/helpers/log.py",
     ):
         text = (root / rel).read_text(encoding="utf-8")
