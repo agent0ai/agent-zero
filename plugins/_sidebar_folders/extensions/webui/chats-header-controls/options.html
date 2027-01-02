@@ -64,6 +64,12 @@
               <option value="7">7 days</option><option value="30">30 days</option>
             </select>
           </label>
+          <label class="sidebar-option-field"><span>Archived in search</span>
+            <select :value="$store.sidebarFolders.config.search_include_archived ? 'include' : 'exclude'" :disabled="$store.sidebarFolders.busy"
+              @change="$store.sidebarFolders.setConfig({ search_include_archived: $event.target.value === 'include' })">
+              <option value="exclude">Exclude</option><option value="include">Include</option>
+            </select>
+          </label>
           <label class="sidebar-option-field"><span>Search</span>
             <select :value="$store.sidebarFolders.config.search_mode" :disabled="$store.sidebarFolders.busy"
               @change="$store.sidebarFolders.setConfig({ search_mode: $event.target.value })">
@@ -82,6 +88,10 @@
           <button type="button" class="dropdown-item" x-show="$store.sidebarFolders.menuProject === ''" @click="$store.sidebarFolders.closeMenu(); $store.projects.openProjectsModal()"><x-icon name="snippet_folder"></x-icon>Projects</button>
           <button type="button" class="dropdown-item" x-show="$store.sidebarFolders.menuProject" @click="$store.sidebarFolders.editProject()"><x-icon name="edit"></x-icon>Edit project</button>
           <button type="button" class="dropdown-item" x-show="$store.sidebarFolders.menuProject" @click="$store.sidebarFolders.openProjectFiles()"><x-icon name="folder_open"></x-icon>Project files</button>
+          <div class="dropdown-separator"></div>
+          <button type="button" class="dropdown-item" @click="$store.sidebarFolders.startBulkSelect($store.sidebarFolders.menuProject)"><x-icon name="checklist"></x-icon>Select chats to archive</button>
+          <button type="button" class="dropdown-item" @click="$confirmClick($event, () => $store.sidebarFolders.archiveIdle($store.sidebarFolders.menuProject, 10))"><x-icon name="inventory_2"></x-icon>Archive idle (&gt; 10d)</button>
+          <button type="button" class="dropdown-item" @click="$confirmClick($event, () => $store.sidebarFolders.archiveIdle($store.sidebarFolders.menuProject, 30))"><x-icon name="inventory_2"></x-icon>Archive idle (&gt; 30d)</button>
         </div>
       </div>
     </template>

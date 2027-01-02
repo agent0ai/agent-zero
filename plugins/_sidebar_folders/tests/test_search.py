@@ -88,3 +88,29 @@ def test_empty_search_does_not_scan_contexts(monkeypatch):
         pytest.fail("Empty search must not load conversations")
     monkeypatch.setattr(search.AgentContext, "all", unexpected_scan)
     assert asyncio.run(search.Search(None, None).process({"query": "  "}, None)) == {"matches": []}
+
+
+def test_search_api_excludes_archived_chats_by_default_and_honors_include_archived(monkeypatch):
+    contexts = [
+        context("active_chat", "Daily active"),
+        context("archived_chat", "Daily archived"),
+        context("task", "Generated title", "daily output", kind=search.AgentContextType.TASK),
+    ]
+    task = SimpleNamespace(uuid="task", name="Daily report", is_dedicated=lambda: True)
+    monkeypatch.setattr(search.AgentContext, "all", lambda: contexts)
+    monkeypatch.setattr(search.TaskScheduler, "get", lambda: SimpleNamespace(get_tasks=lambda: [task]))
+    monkeypatch.setattr(search, "get_archived", lambda prune=False: {"archived_chat": 1700000000.0, "task": 1700000001.0})
+
+    handler = search.Search(None, None)
+
+    default_res = asyncio.run(handler.process({"query": "daily"}, None))
+    assert [match["id"] for match in default_res["matches"]] == ["active_chat", "task"]
+
+    explicit_false = asyncio.run(handler.process({"query": "daily", "include_archived": False}, None))
+    assert [match["id"] for match in explicit_false["matches"]] == ["active_chat", "task"]
+
+    included = asyncio.run(handler.process({"query": "daily", "include_archived": True}, None))
+    assert [match["id"] for match in included["matches"]] == ["active_chat", "archived_chat", "task"]
+
+    for bad_flag in ("true", 1, None, []):
+        assert asyncio.run(handler.process({"query": "daily", "include_archived": bad_flag}, None)).status_code == 400

@@ -1,0 +1,20 @@
+<html>
+<head>
+  <script type="module">
+    import { store } from "/plugins/_sidebar_folders/webui/sidebar-folders-store.js";
+  </script>
+</head>
+<body>
+  <div x-data>
+    <template x-if="$store.sidebarFolders && $store.sidebar.rowMenuKind === 'chat'">
+      <button type="button" class="dropdown-item" role="menuitem"
+        @click="$store.sidebarFolders.toggleArchiveFromMenu($store.sidebar.rowMenuOpenId); $store.sidebar.rowMenuClose()">
+        <x-icon
+          :name="$store.sidebarFolders.isMenuItemArchived($store.sidebar.rowMenuOpenId) ? 'unarchive' : 'archive'"></x-icon>
+        <span
+          x-text="$store.sidebarFolders.isMenuItemArchived($store.sidebar.rowMenuOpenId) ? 'Restore chat' : 'Archive chat'"></span>
+      </button>
+    </template>
+  </div>
+</body>
+</html>
