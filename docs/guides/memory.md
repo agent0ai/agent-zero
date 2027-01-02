@@ -184,6 +184,43 @@ Files left in a `solutions` folder are no longer imported, and the entries that
 came from them are removed from Memory the next time the store loads. The files
 themselves stay on disk.
 
+## Optional LongMemory Provider
+
+The built-in memory system above stays the default and needs no Node.js runtime.
+An optional JavaScript adapter at
+`plugins/_memory/helpers/longmemory_provider.mjs` can use the official
+`longmemory` npm package for JS/TS integrations. It loads the package only when
+you explicitly opt in.
+
+Requirements:
+
+- Node.js 20 or newer.
+- Install `longmemory` in the environment that runs the adapter, for example
+  `npm install longmemory@^2.1.6`. Agent Zero does not install it automatically.
+- The in-memory form needs no service. The persistent `store: 'sqlite'` form
+  also needs the package's native SQLite dependency to load in that environment.
+
+```js
+import { createLongMemoryProvider } from './plugins/_memory/helpers/longmemory_provider.mjs';
+
+const memory = await createLongMemoryProvider({
+  enabled: true,
+  store: 'sqlite',
+  db_path: './longmemory.db',
+  tenant_id: 'acme',
+  user_id: 'alice',
+});
+await memory.ingest({ user_id: 'alice', text: 'I prefer TypeScript' });
+const result = await memory.recall({ text: 'What language?', mode: 'strict' });
+await memory.close();
+```
+
+Use `provider: 'longmemory'` instead of `enabled: true` if you already select
+providers by name. Without an opt-in the factory returns `null` and never
+imports `longmemory`, so the existing memory path is unchanged. The adapter
+exposes only the verified `ingest`, `recall`, and `close` operations. Do not use
+the Python `longmemory` package unless its identity has been verified separately.
+
 ## Related
 
 - [Usage Guide](usage.md): where Memory fits in the everyday Agent Zero workflow.
