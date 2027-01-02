@@ -298,16 +298,23 @@ class DirtyJson:
                     # Try to collect exactly 4 hex digits
                     for _ in range(4):
                         if self.current_char is None or not self.current_char.isalnum():
-                            # If we can't get 4 hex digits, treat it as a literal '\u' followed by whatever we got
-                            return result + "\\u" + unicode_char
+                            break
                         unicode_char += self.current_char
                         self._advance()
-                    try:
-                        result += self._decode_unicode_escape(int(unicode_char, 16))
-                    except ValueError:
-                        # If invalid hex value, treat as literal
-                        result += "\\u" + unicode_char
+                    if len(unicode_char) == 4:
+                        try:
+                            result += self._decode_unicode_escape(int(unicode_char, 16))
+                            continue
+                        except ValueError:
+                            pass
+                    # Not a full \uXXXX escape: keep it as written and read on, so the
+                    # rest of the string is not parsed as keys.
+                    result += "\\u" + unicode_char
                     continue
+                elif self.current_char is not None:
+                    # Not a JSON escape (\d in a regex, \U in a Windows path): keep the
+                    # backslash, or the code or path a tool receives loses both characters.
+                    result += "\\" + self.current_char
             else:
                 result += self.current_char
             self._advance()

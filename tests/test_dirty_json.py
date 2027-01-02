@@ -265,3 +265,47 @@ def test_stray_closing_bracket_in_object_is_skipped(payload, expected) -> None:
 
     assert not worker.is_alive(), "DirtyJson stopped advancing"
     assert parsed == [expected]
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        pytest.param(r'{"code": "re.findall(r\"\d+\", s)"}', r're.findall(r"\d+", s)', id="regex"),
+        pytest.param(r'{"path": "C:\Users\me\docs"}', r"C:\Users\me\docs", id="windows-path"),
+        pytest.param(r'{"regex": "^\w+\.txt$"}', r"^\w+\.txt$", id="escaped-dot"),
+        pytest.param(r'{"t": "50\% off"}', r"50\% off", id="percent"),
+    ],
+)
+def test_unknown_escape_keeps_backslash_and_character(payload, expected) -> None:
+    # json.loads rejects these, so the text comes only from DirtyJson.
+    parsed = DirtyJson.parse_string(payload)
+
+    assert list(parsed.values()) == [expected]
+
+
+@pytest.mark.parametrize(
+    "parse",
+    [extract_tool_request, json_parse_dirty],
+    ids=["extract_tool_request", "json_parse_dirty"],
+)
+def test_tool_code_with_unescaped_regex_reaches_the_tool_unchanged(parse) -> None:
+    envelope = (
+        '{"headline": "Counting digits", "tool_name": "code_execution_tool", '
+        r'"tool_args": {"runtime": "python", "code": "import re\nprint(re.findall(r\"\d+\", s))"}}'
+    )
+
+    parsed = parse(envelope)
+
+    assert parsed["tool_args"]["code"] == 'import re\nprint(re.findall(r"\\d+", s))'
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        pytest.param(r'{"t": "a\u-b", "n": 1}', {"t": r"a\u-b", "n": 1}, id="no-digits"),
+        pytest.param(r'{"t": "x\u12 y", "n": 2}', {"t": r"x\u12 y", "n": 2}, id="two-digits"),
+        pytest.param(r'{"t": "a\u12"}', {"t": r"a\u12"}, id="before-closing-quote"),
+    ],
+)
+def test_short_unicode_escape_keeps_rest_of_string(payload, expected) -> None:
+    assert DirtyJson.parse_string(payload) == expected
