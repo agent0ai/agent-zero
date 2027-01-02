@@ -2,22 +2,88 @@
 <head></head>
 <body>
   <div x-data="{ sections: [] }" class="sidebar-folder-host">
-    <template x-if="$store.sidebarFolders && ($store.sidebarFolders.config.folder_view || $store.sidebarFolders.searchActive)">
+    <template x-if="$store.sidebarFolders && ($store.sidebarFolders.config.folder_view || $store.sidebarFolders.searchActive || (kind === 'chat' && $store.sidebarFolders.hasArchivedChats()))">
       <div class="sidebar-folder-host" x-effect="$store.sidebarFolders.revealSelection(kind, $store.chats.selected)">
         <ul class="config-list sidebar-folder-list no-scrollbar" :class="kind === 'chat' ? 'chats-config-list' : 'tasks-config-list'"
           x-effect="sections = $store.sidebarFolders.sections(kind, sections, true)"
           :aria-busy="$store.sidebarFolders.searchPending"
           :aria-label="kind === 'chat' ? 'Chat folders' : 'Task folders'" @dragend="$store.sidebarFolders.endDrag()"
           @dragleave="if (!$el.contains($event.relatedTarget)) $store.sidebarFolders.dropTarget = null">
-          <template x-for="group in sections" :key="group.pinned ? 'pinned' : 'project:' + group.id">
+          <template x-for="group in sections" :key="group.pinned ? 'pinned' : (group.flat ? 'flat' : (group.archivedSection ? 'archived' : 'project:' + group.id))">
             <li class="sidebar-folder" :class="[
                 group.pinned ? 'sidebar-pinned-group' : '',
-                $store.sidebarFolders.drag?.kind === 'project' ? $store.sidebarFolders.dropClass(kind, group.id) : '',
+                group.archivedSection ? 'sidebar-archive-flat-section ' + $store.sidebarFolders.archiveDropClass(null) : '',
+                !group.archivedSection && !group.flat && $store.sidebarFolders.drag?.kind === 'project' ? $store.sidebarFolders.dropClass(kind, group.id) : '',
               ].join(' ')"
               :data-folder-id="group.id" :data-pinned-kind="group.pinned ? kind : null"
-              @dragover="$store.sidebarFolders.dragOverFolder($event, kind, group, sections)"
-              @drop="$store.sidebarFolders.drop($event, kind, group.id)">
-              <template x-if="!group.pinned">
+              @dragover="group.archivedSection ? $store.sidebarFolders.dragOverArchive($event, null) : $store.sidebarFolders.dragOverFolder($event, kind, group, sections)"
+              @drop="group.archivedSection ? $store.sidebarFolders.dropArchive($event, null) : $store.sidebarFolders.drop($event, kind, group.id)">
+              <template x-if="group.archivedSection">
+                <div class="sidebar-archive-flat">
+                  <button type="button" class="sidebar-archive-toggle"
+                    :aria-expanded="$store.sidebarFolders.isArchiveVisible(null)"
+                    @click.stop="$store.sidebarFolders.toggleArchive(null)">
+                    <x-icon :name="$store.sidebarFolders.isArchiveVisible(null) ? 'keyboard_arrow_down' : 'keyboard_arrow_right'"></x-icon>
+                    <x-icon name="archive"></x-icon>
+                    <span class="sidebar-archive-title" x-text="`Archived (${group.rows.length})`"></span>
+                  </button>
+                  <template x-if="$store.sidebarFolders.isArchiveVisible(null)">
+                    <ul class="sidebar-archive-threads">
+                      <template x-for="item in group.rows" :key="item.id">
+                        <li class="sidebar-archived-thread chat-tree-item"
+                          x-data="{ get match() { return $store.sidebarFolders.searchMatch(item, 'chat'); } }">
+                          <div class="chat-container sidebar-archived-row"
+                            :class="{ 'chat-has-children': $store.chats.hasChildren(item.id), 'chat-selected': item.id === $store.chats.selected }"
+                            @click="$store.chats.selectChat(item.id)">
+                            <button type="button" class="chat-expand-btn"
+                              x-show="$store.chats.hasChildren(item.id)"
+                              :class="{ 'is-visible': $store.chats.hasChildren(item.id), 'is-expanded': $store.chats.isExpanded(item.id) }"
+                              :aria-expanded="$store.chats.isExpanded(item.id)"
+                              :aria-label="$store.chats.isExpanded(item.id) ? 'Collapse chat children' : 'Expand chat children'"
+                              @click.stop="$store.chats.toggleChildren(item.id)">
+                              <x-icon :name="$store.chats.isExpanded(item.id) ? 'keyboard_arrow_down' : 'keyboard_arrow_right'"></x-icon>
+                            </button>
+                            <div class="chat-row-label">
+                              <div class="chat-list-button">
+                                <span class="project-color-ball"
+                                  :style="item.project?.color ? { backgroundColor: item.project.color } : { border: '1px solid var(--color-border)' }"></span>
+                                <span class="chat-name" x-text="$store.chats.displayName(item)"></span>
+                              </div>
+                            </div>
+                            <button type="button" class="btn-icon-action chat-list-action-btn" title="Restore chat" aria-label="Restore chat"
+                              @click.stop="$store.sidebarFolders.unarchiveChat(item.id)">
+                              <x-icon name="unarchive"></x-icon>
+                            </button>
+                            <button type="button" class="btn-icon-action chat-list-action-btn" title="Delete chat" aria-label="Delete chat"
+                              @click.stop="$confirmClick($event, () => $store.sidebarFolders.deleteArchivedChat(item.id))">
+                              <x-icon name="delete"></x-icon>
+                            </button>
+                          </div>
+                          <template x-if="match && (!match.title || match.id !== item.id)">
+                            <button type="button" class="sidebar-search-match"
+                              :class="{ 'sidebar-search-parent': $store.chats.hasChildren(item.id) }"
+                              @click="$store.sidebarFolders.openSearchMatch(item, 'chat')">
+                              <span class="sidebar-search-match-text"><template x-for="(part, index) in match.parts" :key="index"><span :class="{ 'sidebar-search-hit': part.match }" x-text="part.text"></span></template></span>
+                            </button>
+                          </template>
+                          <template x-if="$store.chats.isExpanded(item.id) && $store.chats.hasChildren(item.id)">
+                            <ul class="chat-child-list">
+                              <template x-for="child in $store.chats.childContexts(item.id)" :key="child.id">
+                                <li>
+                                  <div x-data="{ get context() { return child; } }">
+                                    <x-component path="sidebar/chats/chat-tree.html"></x-component>
+                                  </div>
+                                </li>
+                              </template>
+                            </ul>
+                          </template>
+                        </li>
+                      </template>
+                    </ul>
+                  </template>
+                </div>
+              </template>
+              <template x-if="!group.pinned && !group.flat && !group.archivedSection">
               <div class="sidebar-folder-row" draggable="true" x-data="{ actionsFocused: false }"
                 :class="[$store.sidebarFolders.drag?.kind !== 'project' ? $store.sidebarFolders.dropClass(kind, group.id) : '', actionsFocused ? 'sidebar-folder-actions-focused' : ''].join(' ')"
                 @focusin="actionsFocused = actionsFocused || $event.target.matches(':focus-visible, .sidebar-folder-action')"
@@ -46,8 +112,18 @@
                 </button>
               </div>
               </template>
-              <template x-if="group.pinned || $store.sidebarFolders.searchActive || $store.sidebarFolders.isOpen(kind, group.id)">
+              <template x-if="!group.archivedSection && (group.pinned || group.flat || $store.sidebarFolders.searchActive || $store.sidebarFolders.isOpen(kind, group.id))">
               <ul class="sidebar-folder-threads" :class="{ 'sidebar-pinned-threads': group.pinned }">
+                <template x-if="!group.pinned && !group.flat && kind === 'chat' && $store.sidebarFolders.isBulkProject(group.id)">
+                  <li class="sidebar-bulk-bar">
+                    <button type="button" class="sidebar-bulk-btn" @click.stop="$store.sidebarFolders.selectAllBulk()">Select all</button>
+                    <button type="button" class="sidebar-bulk-btn sidebar-bulk-primary"
+                      :disabled="!$store.sidebarFolders.bulkSelectedCount || $store.sidebarFolders.busy"
+                      @click.stop="$store.sidebarFolders.archiveSelected()"
+                      x-text="`Archive selected (${$store.sidebarFolders.bulkSelectedCount})`"></button>
+                    <button type="button" class="sidebar-bulk-btn" @click.stop="$store.sidebarFolders.cancelBulkSelect()">Cancel</button>
+                  </li>
+                </template>
                 <template x-for="(item, itemIndex) in group.rows" :key="item.id">
                   <li class="sidebar-folder-thread" :class="[
                     $store.sidebarFolders.dropClass(kind, group.id, item),
@@ -56,10 +132,16 @@
                   ].join(' ')" :data-folder-thread="item.id" draggable="true"
                     x-data="{ get match() { return $store.sidebarFolders.searchMatch(item, kind); } }"
                     @dragstart.stop="$store.sidebarFolders.startDrag($event, kind, item.id, item.project?.name || '')"
-                    @dragover="$store.sidebarFolders.dragOver($event, kind, group.id, item, $event.currentTarget, group.rows)"
+                    @dragover="$store.sidebarFolders.dragOver($event, kind, group.id, item, $event.currentTarget, group.rows, group.flat)"
                     @drop="$store.sidebarFolders.drop($event, kind, group.id, item)">
                     <template x-if="kind === 'chat'">
-                      <div class="sidebar-folder-host" x-data="{ get context() { return item; } }">
+                      <div class="sidebar-folder-host" :class="{ 'sidebar-bulk-row': !group.pinned && !group.flat && $store.sidebarFolders.isBulkProject(group.id) }" x-data="{ get context() { return item; } }">
+                        <input type="checkbox" class="sidebar-bulk-checkbox"
+                          x-show="!group.pinned && !group.flat && $store.sidebarFolders.isBulkProject(group.id)"
+                          :checked="$store.sidebarFolders.isBulkSelected(item.id)"
+                          :aria-label="'Select ' + $store.chats.displayName(item) + ' to archive'"
+                          @click.stop
+                          @change="$store.sidebarFolders.toggleBulkItem(item.id)">
                         <x-component path="sidebar/chats/chat-tree.html"></x-component>
                       </div>
                     </template>
@@ -77,9 +159,77 @@
                     </template>
                   </li>
                 </template>
-                <li class="sidebar-folder-empty" x-show="!group.rows.length">
+                <li class="sidebar-folder-empty" x-show="!group.rows.length && !(kind === 'chat' && group.archivedRows?.length)">
                   <span x-text="group.hasPinned ? (kind === 'chat' ? 'All chats pinned' : 'All tasks pinned') : (kind === 'chat' ? 'No chats yet' : 'No tasks yet')"></span>
                 </li>
+                <template x-if="!group.pinned && kind === 'chat' && group.archivedRows?.length">
+                  <li class="sidebar-archive-subrow"
+                    :class="$store.sidebarFolders.archiveDropClass(group.id)"
+                    @dragover="$store.sidebarFolders.dragOverArchive($event, group.id)"
+                    @drop="$store.sidebarFolders.dropArchive($event, group.id)">
+                    <button type="button" class="sidebar-archive-toggle"
+                      :aria-expanded="$store.sidebarFolders.isArchiveVisible(group.id)"
+                      @click.stop="$store.sidebarFolders.toggleArchive(group.id)">
+                      <x-icon :name="$store.sidebarFolders.isArchiveVisible(group.id) ? 'keyboard_arrow_down' : 'keyboard_arrow_right'"></x-icon>
+                      <x-icon name="archive"></x-icon>
+                      <span class="sidebar-archive-title" x-text="`Archived (${group.archivedRows.length})`"></span>
+                    </button>
+                    <template x-if="$store.sidebarFolders.isArchiveVisible(group.id)">
+                      <ul class="sidebar-archive-threads">
+                        <template x-for="item in group.archivedRows" :key="item.id">
+                          <li class="sidebar-archived-thread chat-tree-item"
+                            x-data="{ get match() { return $store.sidebarFolders.searchMatch(item, 'chat'); } }">
+                            <div class="chat-container sidebar-archived-row"
+                              :class="{ 'chat-has-children': $store.chats.hasChildren(item.id), 'chat-selected': item.id === $store.chats.selected }"
+                              @click="$store.chats.selectChat(item.id)">
+                              <button type="button" class="chat-expand-btn"
+                                x-show="$store.chats.hasChildren(item.id)"
+                                :class="{ 'is-visible': $store.chats.hasChildren(item.id), 'is-expanded': $store.chats.isExpanded(item.id) }"
+                                :aria-expanded="$store.chats.isExpanded(item.id)"
+                                :aria-label="$store.chats.isExpanded(item.id) ? 'Collapse chat children' : 'Expand chat children'"
+                                @click.stop="$store.chats.toggleChildren(item.id)">
+                                <x-icon :name="$store.chats.isExpanded(item.id) ? 'keyboard_arrow_down' : 'keyboard_arrow_right'"></x-icon>
+                              </button>
+                              <div class="chat-row-label">
+                                <div class="chat-list-button">
+                                  <span class="project-color-ball"
+                                    :style="item.project?.color ? { backgroundColor: item.project.color } : { border: '1px solid var(--color-border)' }"></span>
+                                  <span class="chat-name" x-text="$store.chats.displayName(item)"></span>
+                                </div>
+                              </div>
+                              <button type="button" class="btn-icon-action chat-list-action-btn" title="Restore chat" aria-label="Restore chat"
+                                @click.stop="$store.sidebarFolders.unarchiveChat(item.id)">
+                                <x-icon name="unarchive"></x-icon>
+                              </button>
+                              <button type="button" class="btn-icon-action chat-list-action-btn" title="Delete chat" aria-label="Delete chat"
+                                @click.stop="$confirmClick($event, () => $store.sidebarFolders.deleteArchivedChat(item.id))">
+                                <x-icon name="delete"></x-icon>
+                              </button>
+                            </div>
+                            <template x-if="match && (!match.title || match.id !== item.id)">
+                              <button type="button" class="sidebar-search-match"
+                                :class="{ 'sidebar-search-parent': $store.chats.hasChildren(item.id) }"
+                                @click="$store.sidebarFolders.openSearchMatch(item, 'chat')">
+                                <span class="sidebar-search-match-text"><template x-for="(part, index) in match.parts" :key="index"><span :class="{ 'sidebar-search-hit': part.match }" x-text="part.text"></span></template></span>
+                              </button>
+                            </template>
+                            <template x-if="$store.chats.isExpanded(item.id) && $store.chats.hasChildren(item.id)">
+                              <ul class="chat-child-list">
+                                <template x-for="child in $store.chats.childContexts(item.id)" :key="child.id">
+                                  <li>
+                                    <div x-data="{ get context() { return child; } }">
+                                      <x-component path="sidebar/chats/chat-tree.html"></x-component>
+                                    </div>
+                                  </li>
+                                </template>
+                              </ul>
+                            </template>
+                          </li>
+                        </template>
+                      </ul>
+                    </template>
+                  </li>
+                </template>
               </ul>
               </template>
             </li>
@@ -131,6 +281,26 @@
     .folder-drop-before::before, .folder-drop-after::after { content: ''; position: absolute; left: 3px; right: 3px; height: 2px; background: var(--color-text-muted); pointer-events: none; z-index: 2; }
     .folder-drop-before::before { top: 0; }
     .folder-drop-after::after { bottom: 0; }
+    .sidebar-archive-flat-section { margin-top: var(--spacing-xs); padding-top: var(--spacing-xs); border-top: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent); border-radius: var(--border-radius-sm); }
+    .sidebar-archive-subrow { display: block; margin-top: var(--spacing-xxs); border-radius: var(--border-radius-sm); }
+    .sidebar-archive-toggle { display: flex; width: 100%; align-items: center; gap: var(--spacing-xs); min-height: calc(var(--spacing-lg) + var(--spacing-xxs)); padding: var(--spacing-xs); margin: 0; border: 0; border-radius: var(--border-radius-sm); background: transparent; color: var(--color-text-muted); text-align: left; cursor: pointer; font: inherit; font-size: var(--font-size-small); }
+    .sidebar-archive-toggle:hover { background: var(--color-background-hover); color: var(--color-text); }
+    .sidebar-archive-toggle:focus-visible { outline: 1px solid var(--color-text); outline-offset: -2px; }
+    .sidebar-archive-toggle > x-icon { flex-shrink: 0; font-size: 16px; color: var(--color-text-muted); }
+    .sidebar-archive-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sidebar-archive-threads { list-style: none; padding: 0; margin: 0 0 0 var(--spacing-sm); }
+    .sidebar-archive-flat .sidebar-archive-threads { margin-left: 0; }
+    .sidebar-archive-threads > li.sidebar-archived-thread { display: block; padding: var(--spacing-xxs) 0; }
+    .sidebar-archived-row { opacity: 0.85; }
+    .sidebar-archived-row:hover, .sidebar-archived-row.chat-selected { opacity: 1; }
+    .sidebar-bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-xs); padding: var(--spacing-xs); margin-bottom: var(--spacing-xxs); border-radius: var(--border-radius-sm); background: var(--color-background-hover); }
+    .sidebar-bulk-btn { padding: 2px var(--spacing-xs); border: 1px solid var(--color-border); border-radius: var(--border-radius-sm); background: var(--color-panel); color: var(--color-text); font: inherit; font-size: var(--font-size-small); cursor: pointer; }
+    .sidebar-bulk-btn:hover:not(:disabled) { border-color: var(--color-primary); }
+    .sidebar-bulk-btn:disabled { opacity: 0.5; cursor: default; }
+    .sidebar-bulk-primary { border-color: var(--color-primary); }
+    .sidebar-folder-host.sidebar-bulk-row { display: flex; align-items: center; gap: var(--spacing-xs); }
+    .sidebar-folder-host.sidebar-bulk-row > x-component { display: block; flex: 1; min-width: 0; }
+    .sidebar-bulk-checkbox { flex-shrink: 0; margin: 0 0 0 var(--spacing-xxs); cursor: pointer; }
   </style>
 </body>
 </html>

@@ -3,4 +3,5 @@ sort_by: created
 project_filter: '*'
 status_filter: all
 activity_filter: all
+search_include_archived: false
 search_mode: standard

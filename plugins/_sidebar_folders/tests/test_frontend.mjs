@@ -545,4 +545,523 @@ for (const kind of ["chat", "task"]) {
   assert.ok(extension.includes(`x-destroy="$store.sidebarFolders.unmountList('${kind}')"`));
 }
 store.refresh = refresh;
+{
+  // Task 3: Frontend archive state, filtering, Folders & Flat sections, mutations, and identity
+  const storage = new Map();
+  localStorage.getItem = (key) => storage.get(key) ?? null;
+  localStorage.setItem = (key, value) => storage.set(key, String(value));
+
+  const archiveErrors = [];
+  const prevReport = store.report;
+  store.report = (error) => archiveErrors.push(error.message);
+
+  // Restore clean contexts and pins state
+  contexts[0].project = contexts[3].project = { name: "alpha", color: "#ff0000" };
+  contexts[1].project = { name: "alpha", color: "#ff0000" };
+  contexts[2].project = null;
+  contexts[3].running = false;
+  contexts[3].paused = false;
+  pins.chat.clear();
+  pins.project.clear();
+  const pinStoreObj = globalThis.__foldersTest.pins;
+  pinStoreObj.pins = { chat: {}, task: {}, project: {} };
+
+  const selectedLog = [];
+  let deselectedCount = 0;
+  chats.selected = "a";
+  chats.selectChat = async (id) => { chats.selected = id; selectedLog.push(id); };
+  chats.deselectChat = () => { chats.selected = ""; deselectedCount++; };
+  const killedIds = [];
+  chats.killChat = async (id) => {
+    killedIds.push(id);
+    const remove = new Set([id, ...chats.contexts.filter((c) => c.parent_context_id === id).map((c) => c.id)]);
+    chats.contexts = chats.contexts.filter((c) => !remove.has(c.id));
+  };
+
+  store.config = {
+    ...store.config,
+    folder_view: true,
+    sort_by: "created",
+    project_filter: "*",
+    status_filter: "all",
+    activity_filter: "all",
+    search_mode: "standard",
+  };
+  store.clearSearch();
+
+  // 1. loadArchived(): loads map, preserves identity when unchanged, quiet on failure
+  let serverArchived = { a: 1700000001, child: 1700000001 };
+  const archiveCalls = [];
+  globalThis.__folderApi = async (url, data) => {
+    archiveCalls.push([url, data]);
+    if (url.endsWith("/archive")) {
+      if (data.action === "get") return { ok: true, archived: { ...serverArchived } };
+      if (data.action === "archive") {
+        if (data.context_id === "fail") throw new Error("cannot archive running chat");
+        serverArchived[data.context_id] = 1700000010;
+        const familyIds = data.context_id === "a" ? ["a", "child"] : [data.context_id];
+        for (const id of familyIds) serverArchived[id] = 1700000010;
+        const unpinned = familyIds.filter((id) => Object.prototype.hasOwnProperty.call(pinStoreObj.pins.chat, id));
+        return { ok: true, archived_ids: familyIds, unpinned_ids: unpinned, archived: { ...serverArchived } };
+      }
+      if (data.action === "unarchive") {
+        if (data.context_id === "fail") throw new Error("cannot restore chat");
+        const familyIds = data.context_id === "a" ? ["a", "child"] : [data.context_id];
+        for (const id of familyIds) delete serverArchived[id];
+        return { ok: true, unarchived_ids: familyIds, archived: { ...serverArchived } };
+      }
+    }
+    return { ok: true, order: store.order };
+  };
+
+  await store.loadArchived();
+  assert.deepEqual(store.archived, { a: 1700000001, child: 1700000001 });
+  assert.equal(store.isArchived("a"), true);
+  assert.equal(store.isArchived("b"), false);
+  assert.equal(store.hasArchivedChats(), true);
+
+  const unchangedArchived = store.archived;
+  await store.loadArchived();
+  assert.equal(store.archived, unchangedArchived, "unchanged loadArchived preserves object identity");
+
+  // Quiet background failure on loadArchived
+  const prevConsoleError = console.error;
+  let consoleErrors = 0;
+  console.error = () => { consoleErrors++; };
+  const prevApi = globalThis.__folderApi;
+  globalThis.__folderApi = async () => { throw new TypeError("Failed to fetch"); };
+  await store.loadArchived();
+  console.error = prevConsoleError;
+  globalThis.__folderApi = prevApi;
+  assert.equal(store.archived, unchangedArchived, "failed loadArchived preserves existing state");
+  assert.equal(consoleErrors, 1, "failed loadArchived logs to console.error");
+  assert.equal(archiveErrors.length, 0, "failed loadArchived does not toast");
+
+  // 2. Filtering: archived root chats excluded from active lists; children still pass sortRows
+  assert.deepEqual(chats.topLevelContexts().map((row) => row.id), ["b", "c"], "archived root chats excluded from topLevelContexts");
+  assert.deepEqual(store.sortRows("chat", [contexts[3]]).map((row) => row.id), ["child"], "nested children of archived chats still pass sortRows");
+  assert.deepEqual(store.archivedRows().map((row) => row.id), ["a"]);
+  assert.deepEqual(store.archivedRows("alpha").map((row) => row.id), ["a"]);
+  assert.deepEqual(store.archivedRows("beta").map((row) => row.id), []);
+  assert.deepEqual(store.archivedRows("").map((row) => row.id), []);
+
+  // Folders view exposes archivedRows per group
+  const alphaGroup = store.groups("chat").find((g) => g.id === "alpha");
+  assert.deepEqual(alphaGroup.rows.map((row) => row.id), ["b"]);
+  assert.deepEqual(alphaGroup.archivedRows.map((row) => row.id), ["a"]);
+  const betaGroup = store.groups("chat").find((g) => g.id === "beta");
+  assert.deepEqual(betaGroup.archivedRows, []);
+
+  // Filters apply to archivedRows
+  store.config.project_filter = "beta";
+  assert.deepEqual(store.archivedRows(), []);
+  assert.equal(store.hasArchivedChats(), false, "hasArchivedChats respects active filters");
+  store.config.project_filter = "*";
+
+  // 3. Flat mode: hasView activates when archived chats exist, falls back when none
+  store.config.folder_view = false;
+  store.mountList("chat");
+  store.mountList("task");
+  assert.equal(sidebar.hasListView("chat"), true, "Flat mode activates custom view when archived chats exist");
+  assert.equal(sidebar.hasListView("task"), false, "Flat mode tasks stay on core list");
+
+  const flatSections = store.sections("chat", null, true);
+  assert.equal(flatSections.length, 2, "Flat mode returns active section + archived section");
+  assert.equal(flatSections[0].flat, true);
+  assert.equal(Boolean(flatSections[0].pinned), false);
+  assert.deepEqual(flatSections[0].rows.map((row) => row.id), ["b", "c"]);
+  assert.equal(flatSections[1].archivedSection, true);
+  assert.deepEqual(flatSections[1].rows.map((row) => row.id), ["a"]);
+
+  // Identity preservation in Flat mode and Folders view
+  assert.equal(store.sections("chat", flatSections, true), flatSections, "Flat mode sections() preserves identity when unchanged");
+  store.config.folder_view = true;
+  const folderSections = store.sections("chat", null, true);
+  assert.equal(store.sections("chat", folderSections, true), folderSections, "Folder sections() preserves identity when archivedRows unchanged");
+
+  // 4. Expansion state defaults to collapsed and persists in localStorage
+  assert.equal(store.isArchiveOpen("alpha"), false);
+  assert.equal(store.isArchiveOpen(null), false);
+  assert.equal(store.isArchiveOpen("flat"), false);
+  store.toggleArchive("alpha");
+  assert.equal(store.isArchiveOpen("alpha"), true);
+  assert.equal(store.isArchiveOpen(null), false);
+  store.toggleArchive(null);
+  assert.equal(store.isArchiveOpen(null), true);
+  assert.equal(store.isArchiveOpen("flat"), false, "flat key does not collide with a project named 'flat'");
+  assert.ok(storage.has("sidebarFoldersArchiveExpanded"));
+  store.toggleArchive("alpha");
+  store.toggleArchive(null);
+
+  // 5. unarchiveChat restores chat to active list and Flat mode falls back when 0 archived
+  await store.unarchiveChat("a");
+  assert.equal(store.isArchived("a"), false);
+  assert.equal(store.hasArchivedChats(), false);
+  assert.deepEqual(store.groups("chat").find((g) => g.id === "alpha").rows.map((row) => row.id), ["b", "a"]);
+  store.config.folder_view = false;
+  assert.equal(sidebar.hasListView("chat"), false, "Flat mode falls back to core list when 0 chats are archived");
+  store.config.folder_view = true;
+
+  // 6. archiveChat syncs unpinned_ids and switches selection away from archived family
+  pinStoreObj.pins.chat = { a: 100, b: 200 };
+  chats.selected = "child";
+  selectedLog.length = 0;
+  await store.archiveChat("a");
+  assert.equal(store.isArchived("a"), true);
+  assert.equal(store.isArchived("child"), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(pinStoreObj.pins.chat, "a"), false, "archived chat removed from pinToTop store");
+  assert.equal(Object.prototype.hasOwnProperty.call(pinStoreObj.pins.chat, "b"), true, "other pinned chats stay pinned");
+  assert.equal(selectedLog.length, 1, "archiving family of selected descendant switches selection");
+  assert.equal(chats.selected, "b", "fallback selects an active non-archived chat");
+
+  // Archiving all remaining active chats deselects
+  chats.selected = "b";
+  await store.archiveChat("b");
+  assert.equal(chats.selected, "c");
+  await store.archiveChat("c");
+  assert.equal(deselectedCount, 1, "deselects when no active chats remain");
+  assert.equal(chats.selected, "");
+
+  // Failed user actions report toast
+  await store.archiveChat("fail");
+  await store.unarchiveChat("fail");
+  assert.deepEqual(archiveErrors, ["cannot archive running chat", "cannot restore chat"]);
+
+  // 7. deleteArchivedChat calls killChat and cleans local archived map
+  const savedContextsRef = chats.contexts;
+  chats.contexts = [...savedContextsRef];
+  await store.deleteArchivedChat("a");
+  assert.deepEqual(killedIds, ["a"]);
+  assert.equal(store.isArchived("a"), false);
+  assert.equal(store.isArchived("child"), false);
+  assert.equal(store.isArchived("b"), true);
+  chats.contexts = savedContextsRef;
+
+  store.unmountList("chat");
+  store.unmountList("task");
+  store.archived = {};
+  store.report = prevReport;
+}
+
+{
+  // Task 4: Per-chat archive menu, Archived (N) UI contract, and drag-to-archive
+  const archiveMenu = await readFile(new URL("../extensions/webui/sidebar-row-actions-menu/archive-chat.html", import.meta.url), "utf8");
+  const folderList = await readFile(new URL("../webui/folder-list.html", import.meta.url), "utf8");
+
+  assert.ok(archiveMenu.includes("rowMenuKind === 'chat'"), "archive menu item is hidden for tasks");
+  assert.ok(archiveMenu.includes("'Restore chat' : 'Archive chat'"), "archive menu toggles between Archive chat and Restore chat");
+  assert.ok(archiveMenu.includes("toggleArchiveFromMenu"), "archive menu delegates to store toggleArchiveFromMenu");
+  assert.ok(archiveMenu.includes("rowMenuClose()"), "archive menu closes row menu after click");
+
+  assert.ok(folderList.includes("hasArchivedChats()"), "folder-list activates in Flat mode when archived chats exist");
+  assert.ok(folderList.includes("Archived (${"), "folder-list renders Archived (N) label");
+  assert.ok(folderList.includes("unarchiveChat(item.id)"), "archived rows provide one-click Restore");
+  assert.ok(folderList.includes("$confirmClick($event, () => $store.sidebarFolders.deleteArchivedChat(item.id))"), "archived rows guard Delete with $confirmClick");
+  assert.ok(folderList.includes("dragOverArchive($event, group.id)"), "Folders view wires drag-to-archive on project sub-row");
+  assert.ok(folderList.includes("dragOverArchive($event, null)"), "Flat mode wires drag-to-archive on flat archive section");
+
+  // Menu helper behavior
+  let serverArchived = {};
+  globalThis.__folderApi = async (url, data) => {
+    if (url.endsWith("/archive")) {
+      if (data.action === "archive") {
+        serverArchived[data.context_id] = 1700000020;
+        return { ok: true, archived_ids: [data.context_id], unpinned_ids: [], archived: { ...serverArchived } };
+      }
+      if (data.action === "unarchive") {
+        delete serverArchived[data.context_id];
+        return { ok: true, unarchived_ids: [data.context_id], archived: { ...serverArchived } };
+      }
+    }
+    return { ok: true, order: store.order };
+  };
+
+  store.archived = {};
+  assert.equal(store.chatIdFromMenu("chat:b"), "b");
+  assert.equal(store.chatIdFromMenu("task:task"), "");
+  assert.equal(store.isMenuItemArchived("chat:b"), false);
+  await store.toggleArchiveFromMenu("chat:b");
+  assert.equal(store.isArchived("b"), true, "toggleArchiveFromMenu archives an active chat");
+  assert.equal(store.isMenuItemArchived("chat:b"), true);
+  await store.toggleArchiveFromMenu("chat:b");
+  assert.equal(store.isArchived("b"), false, "toggleArchiveFromMenu restores an archived chat");
+  await store.toggleArchiveFromMenu("task:task");
+  assert.equal(store.isArchived("task"), false, "toggleArchiveFromMenu ignores tasks");
+
+  // Drag-to-archive behavior
+  contexts[0].project = { name: "alpha" };
+  contexts[1].project = { name: "alpha" };
+  let dropPrevented = false;
+  let dropStopped = false;
+  const makeDragEvent = () => {
+    dropPrevented = false;
+    dropStopped = false;
+    return {
+      preventDefault() { dropPrevented = true; },
+      stopPropagation() { dropStopped = true; },
+      target: { closest: () => null },
+      dataTransfer: { dropEffect: "" },
+    };
+  };
+
+  // Same-project drag onto Folders Archived (N) sub-row succeeds
+  store.drag = { kind: "chat", id: "b", project: "alpha", pinned: false };
+  const sameProjectEvent = makeDragEvent();
+  store.dragOverArchive(sameProjectEvent, "alpha");
+  assert.equal(dropPrevented, true, "same-project dragOverArchive accepts drop");
+  assert.equal(sameProjectEvent.dataTransfer.dropEffect, "move");
+  assert.equal(store.archiveDropClass("alpha"), "folder-drop-inside");
+  assert.equal(store.archiveDropClass("beta"), "");
+  await store.dropArchive(makeDragEvent(), "alpha");
+  assert.equal(store.isArchived("b"), true, "dropArchive archives chat family");
+  assert.equal(store.drag, null, "dropArchive clears drag state");
+  assert.equal(store.dropTarget, null, "dropArchive clears dropTarget");
+
+  // Cross-project drag onto another folder's Archived (N) sub-row is rejected
+  store.drag = { kind: "chat", id: "a", project: "alpha", pinned: false };
+  const crossProjectEvent = makeDragEvent();
+  store.dragOverArchive(crossProjectEvent, "beta");
+  assert.equal(dropPrevented, false, "cross-project dragOverArchive rejects drop");
+  assert.equal(crossProjectEvent.dataTransfer.dropEffect, "none");
+  assert.equal(store.dropTarget, null);
+  await store.dropArchive(makeDragEvent(), "beta");
+  assert.equal(store.isArchived("a"), false, "cross-project dropArchive does not archive");
+
+  // Flat-mode Archived (N) section (project === null) accepts any active chat
+  const flatEvent = makeDragEvent();
+  store.dragOverArchive(flatEvent, null);
+  assert.equal(dropPrevented, true, "Flat-mode dragOverArchive accepts any active chat");
+  assert.equal(store.archiveDropClass(null), "folder-drop-inside");
+  await store.dropArchive(makeDragEvent(), null);
+  assert.equal(store.isArchived("a"), true, "Flat-mode dropArchive archives chat");
+
+  // Already-archived chat, tasks, and projects are rejected
+  for (const drag of [
+    { kind: "chat", id: "a", project: "alpha", pinned: false },
+    { kind: "task", id: "task", project: "alpha", pinned: false },
+    { kind: "project", id: "alpha", project: "", pinned: false },
+  ]) {
+    store.drag = drag;
+    const rejectedEvent = makeDragEvent();
+    store.dragOverArchive(rejectedEvent, null);
+    assert.equal(dropPrevented, false, `dragOverArchive rejects ${drag.kind} (${drag.id})`);
+    assert.equal(store.dropTarget, null);
+  }
+  store.endDrag();
+  store.archived = {};
+}
+
+{
+  // Task 5: Manual bulk selection & automatic idle bulk archiving
+  const options = await readFile(new URL("../extensions/webui/chats-header-controls/options.html", import.meta.url), "utf8");
+  const folderList = await readFile(new URL("../webui/folder-list.html", import.meta.url), "utf8");
+
+  assert.ok(options.includes("Select chats to archive"), "folder menu includes Select chats to archive");
+  assert.ok(options.includes("startBulkSelect($store.sidebarFolders.menuProject)"), "folder menu wires startBulkSelect");
+  assert.ok(options.includes("Archive idle (&gt; 10d)") || options.includes("Archive idle (> 10d)"), "folder menu includes Archive idle (> 10d)");
+  assert.ok(options.includes("Archive idle (&gt; 30d)") || options.includes("Archive idle (> 30d)"), "folder menu includes Archive idle (> 30d)");
+  assert.ok(options.includes("$confirmClick($event, () => $store.sidebarFolders.archiveIdle($store.sidebarFolders.menuProject, 10))"), "10d idle archive is guarded by $confirmClick");
+  assert.ok(options.includes("$confirmClick($event, () => $store.sidebarFolders.archiveIdle($store.sidebarFolders.menuProject, 30))"), "30d idle archive is guarded by $confirmClick");
+
+  assert.ok(folderList.includes("isBulkProject(group.id)"), "folder-list checks isBulkProject for bulk UI");
+  assert.ok(folderList.includes("selectAllBulk()"), "folder-list renders Select all action");
+  assert.ok(folderList.includes("archiveSelected()"), "folder-list renders Archive selected action");
+  assert.ok(folderList.includes("cancelBulkSelect()"), "folder-list renders Cancel action");
+  assert.ok(folderList.includes("toggleBulkItem(item.id)"), "folder-list renders per-row checkboxes");
+
+  const notices = [];
+  const prevNotify = store.notify;
+  const prevReport = store.report;
+  store.notify = (type, message) => notices.push([type, message]);
+  store.report = (error) => notices.push(["error", error?.message || String(error)]);
+
+  const pinStoreObj = globalThis.__foldersTest.pins;
+  pinStoreObj.pins = { chat: { a: 100, b: 200 } };
+  let deselected = 0;
+  chats.selected = "b";
+  chats.selectChat = async (id) => { chats.selected = id; };
+  chats.deselectChat = () => { deselected++; chats.selected = ""; };
+
+  let serverArchived = {};
+  const bulkCalls = [];
+  globalThis.__folderApi = async (url, data) => {
+    bulkCalls.push([url, data]);
+    if (url.endsWith("/archive")) {
+      if (data.action === "archive_bulk") {
+        const archivedIds = [];
+        const skippedIds = [];
+        for (const id of data.context_ids) {
+          if (id === "a") {
+            skippedIds.push("a");
+            continue;
+          }
+          serverArchived[id] = 1700000100;
+          archivedIds.push(id);
+        }
+        const unpinned = archivedIds.filter((id) => Object.prototype.hasOwnProperty.call(pinStoreObj.pins.chat, id));
+        return { ok: true, archived_ids: archivedIds, archived_root_count: archivedIds.length, skipped_ids: skippedIds, unpinned_ids: unpinned, archived: { ...serverArchived } };
+      }
+      if (data.action === "archive_idle") {
+        if (data.project_name === "beta") {
+          return { ok: true, archived_ids: [], archived_root_count: 0, skipped_ids: [], unpinned_ids: [], archived: { ...serverArchived } };
+        }
+        if (data.project_name === "") {
+          serverArchived.c = 1700000200;
+          return { ok: true, archived_ids: ["c"], archived_root_count: 1, skipped_ids: [], unpinned_ids: [], archived: { ...serverArchived } };
+        }
+        serverArchived.a = 1700000200;
+        serverArchived.child = 1700000200;
+        serverArchived.worker_hidden = 1700000200;
+        return { ok: true, archived_ids: ["a", "child", "worker_hidden"], archived_root_count: 1, skipped_ids: [], unpinned_ids: ["a"], archived: { ...serverArchived } };
+      }
+    }
+    return { ok: true, order: store.order };
+  };
+
+  store.archived = {};
+  store.config = { ...store.config, folder_view: true, project_filter: "*", status_filter: "all", activity_filter: "all" };
+  store.collapsed = { "chat:alpha": true };
+  assert.equal(store.isOpen("chat", "alpha"), false);
+
+  // Step 1: startBulkSelect expands collapsed folder and enters selection mode
+  store.startBulkSelect("alpha");
+  assert.equal(store.isOpen("chat", "alpha"), true, "startBulkSelect expands collapsed folder");
+  assert.equal(store.isBulkProject("alpha"), true);
+  assert.equal(store.isBulkProject(""), false);
+  assert.equal(store.bulkSelectedCount, 0);
+
+  // Toggle individual items and Select all
+  store.toggleBulkItem("b");
+  assert.equal(store.isBulkSelected("b"), true);
+  assert.equal(store.bulkSelectedCount, 1);
+  store.toggleBulkItem("b");
+  assert.equal(store.isBulkSelected("b"), false);
+  assert.equal(store.bulkSelectedCount, 0);
+
+  store.selectAllBulk();
+  assert.equal(store.isBulkSelected("a"), true);
+  assert.equal(store.isBulkSelected("b"), true);
+  assert.equal(store.isBulkSelected("c"), false, "selectAllBulk only selects active roots in the target folder");
+  assert.equal(store.bulkSelectedCount, 2);
+
+  // Step 2: archiveSelected archives eligible, reports skipped, unpins, switches selection, exits mode
+  await store.archiveSelected();
+  assert.equal(store.isBulkProject("alpha"), false, "archiveSelected exits bulk selection mode");
+  assert.equal(store.bulkSelectedCount, 0);
+  assert.equal(store.isArchived("b"), true);
+  assert.equal(store.isArchived("a"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(pinStoreObj.pins.chat, "b"), false, "bulk archive unpins archived chat");
+  assert.equal(chats.selected, "c", "bulk archive switches selection away from archived chat");
+  assert.equal(bulkCalls.at(-1)[1].action, "archive_bulk");
+  assert.ok(notices.at(-1)[1].includes("Archived 1 chat") && notices.at(-1)[1].includes("1"), "bulk archive toast summarizes archived and skipped counts");
+
+  // No project ("") supports bulk selection and cancelBulkSelect
+  store.startBulkSelect("");
+  assert.equal(store.isBulkProject(""), true, "No project supports bulk selection mode");
+  store.selectAllBulk();
+  assert.equal(store.isBulkSelected("c"), true);
+  store.cancelBulkSelect();
+  assert.equal(store.isBulkProject(""), false);
+  assert.equal(store.bulkSelectedCount, 0);
+
+  // Idle archive: 0 archived shows "No idle chats to archive"
+  notices.length = 0;
+  await store.archiveIdle("beta", 10);
+  assert.deepEqual(bulkCalls.at(-1)[1], { action: "archive_idle", project_name: "beta", days: 10 });
+  assert.equal(notices.at(-1)[1], "No idle chats to archive");
+
+  // Idle archive on named project archives family, unpins, switches selection, counts root chats
+  notices.length = 0;
+  chats.selected = "a";
+  await store.archiveIdle("alpha", 30);
+  assert.deepEqual(bulkCalls.at(-1)[1], { action: "archive_idle", project_name: "alpha", days: 30 });
+  assert.equal(store.isArchived("a"), true);
+  assert.equal(store.isArchived("child"), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(pinStoreObj.pins.chat, "a"), false, "idle archive unpins archived chat");
+  assert.equal(chats.selected, "c", "idle archive switches selection away from archived family");
+  assert.equal(notices.at(-1)[1], "Archived 1 idle chat");
+
+  // Idle archive on No project ("") deselects when last active chat is archived
+  notices.length = 0;
+  await store.archiveIdle("", 10);
+  assert.deepEqual(bulkCalls.at(-1)[1], { action: "archive_idle", project_name: "", days: 10 });
+  assert.equal(store.isArchived("c"), true);
+  assert.equal(deselected, 1);
+  assert.equal(notices.at(-1)[1], "Archived 1 idle chat");
+
+  // Regression: stale loadArchived() response cannot undo a newer archiveChat()
+  let resolveStaleGet;
+  globalThis.__folderApi = (url, data) => {
+    if (url.endsWith("/archive") && data.action === "get") {
+      return new Promise((resolve) => { resolveStaleGet = resolve; });
+    }
+    if (url.endsWith("/archive") && data.action === "archive") {
+      return Promise.resolve({ ok: true, archived_ids: ["a"], unpinned_ids: [], archived: { a: 1700000999 } });
+    }
+    return Promise.resolve({ ok: true });
+  };
+  store.archived = {};
+  const staleLoad = store.loadArchived();
+  await store.archiveChat("a");
+  assert.equal(store.isArchived("a"), true);
+  resolveStaleGet({ ok: true, archived: {} });
+  await staleLoad;
+  assert.equal(store.isArchived("a"), true, "stale loadArchived response must not overwrite newer archive mutation");
+
+  // Regression: selectAllBulk respects active search and archiveSelected sends project_name
+  store.archived = {};
+  store.config = { ...store.config, folder_view: true, project_filter: "*", status_filter: "all", activity_filter: "all" };
+  store.searchQuery = "beta";
+  store.searchedQuery = "beta";
+  store.searchResults = { b: { id: "b", title: true, parts: [{ text: "b", match: true }] } };
+  store.startBulkSelect("alpha");
+  store.selectAllBulk();
+  assert.deepEqual(Object.keys(store.bulkSelected), ["b"], "selectAllBulk only selects rows visible under active search");
+  store.bulkSelected = { a: true, b: true };
+  let capturedBulk = null;
+  globalThis.__folderApi = async (url, data) => {
+    if (url.endsWith("/archive") && data.action === "archive_bulk") {
+      capturedBulk = data;
+      return { ok: true, archived_ids: data.context_ids, archived_root_count: data.context_ids.length, skipped_ids: [], unpinned_ids: [], archived: { b: 1700001000 } };
+    }
+    return { ok: true };
+  };
+  await store.archiveSelected();
+  assert.deepEqual(capturedBulk, { action: "archive_bulk", context_ids: ["b"], project_name: "alpha" }, "archiveSelected filters hidden IDs and sends project_name");
+  store.clearSearch();
+
+  // Regression: archived orphan chat is excluded from active list and included in archivedRows
+  const orphan = { id: "orphan_1", name: "Orphan", parent_context_id: "missing_parent", project: { name: "alpha" } };
+  chats.contexts.push(orphan);
+  store.archived = { orphan_1: 1700001001 };
+  assert.equal(store.sortRows("chat", chats.contexts).some((row) => row.id === "orphan_1"), false, "archived orphan is excluded from active list");
+  assert.equal(store.archivedRows("alpha").some((row) => row.id === "orphan_1"), true, "archived orphan appears in archivedRows");
+  chats.contexts.pop();
+
+  // Regression: Flat mode with archived chats blocks cross-pin drag-drop
+  store.archived = { a: 1700001002 };
+  store.config.folder_view = false;
+  pinStoreObj.pins = { chat: { b: 100 } };
+  const flatSec = store.sections("chat", null, true)[0];
+  assert.equal(flatSec.flat, true);
+  store.drag = { kind: "chat", id: "b", project: "alpha", pinned: true };
+  const fakeEl = { getBoundingClientRect: () => ({ top: 0, height: 40 }) };
+  const crossPinTarget = store.findDropTarget({ clientY: 10 }, "chat", null, chats.contexts.find((r) => r.id === "c"), fakeEl, flatSec.rows, true);
+  assert.equal(crossPinTarget, null, "flat mode blocks dropping pinned chat onto unpinned chat");
+  store.endDrag();
+  store.config.folder_view = true;
+  pinStoreObj.pins = { chat: {} };
+
+  // Regression: dragOverArchive ignores project drags without clearing dropTarget
+  store.drag = { kind: "project", id: "alpha", project: "alpha", pinned: false };
+  store.dropTarget = { kind: "chat", project: "beta", side: "before" };
+  store.dragOverArchive({ dataTransfer: {}, preventDefault() {}, stopPropagation() {} }, "beta");
+  assert.deepEqual(store.dropTarget, { kind: "chat", project: "beta", side: "before" }, "dragOverArchive leaves dropTarget intact for project drags");
+  store.endDrag();
+
+  store.archived = {};
+  store.notify = prevNotify;
+  store.report = prevReport;
+}
+
 console.log("Folder view grouping, sorting, pins, movement, selection, drop, menu-scope, and preference checks passed.");

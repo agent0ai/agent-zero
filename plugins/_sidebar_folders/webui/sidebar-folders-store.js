@@ -17,13 +17,18 @@ function timestamp(value) {
 }
 
 export const store = createStore("sidebarFolders", {
-  config: { folder_view: true, sort_by: "created", project_filter: "*", status_filter: "all", activity_filter: "all", search_mode: "standard" },
+  config: { folder_view: true, sort_by: "created", project_filter: "*", status_filter: "all", activity_filter: "all", search_include_archived: false, search_mode: "standard" },
   searchQuery: "",
   searchResults: {},
   searchedQuery: "",
   searching: false,
   searchRequest: 0,
   order: { project: [], chat: [], task: [] },
+  archived: {},
+  archiveGeneration: 0,
+  archiveExpanded: {},
+  bulkProject: null,
+  bulkSelected: {},
   collapsed: {},
   lastSelection: {},
   menu: "",
@@ -44,24 +49,358 @@ export const store = createStore("sidebarFolders", {
     } catch (error) {
       console.error("Could not restore sidebar folders", error);
     }
+    try {
+      const savedArchive = JSON.parse(localStorage.getItem("sidebarFoldersArchiveExpanded") || "{}");
+      if (savedArchive && typeof savedArchive === "object" && !Array.isArray(savedArchive)) this.archiveExpanded = savedArchive;
+    } catch (error) {
+      console.error("Could not restore sidebar archive state", error);
+    }
     window.addEventListener("focus", () => this.refresh());
     await this.refresh();
   },
 
   mountList(kind) {
     sidebar.registerRowListExtension(kind, PLUGIN, {
-      hasView: () => this.config.folder_view || this.searchActive,
+      hasView: () => this.config.folder_view || this.searchActive || (kind === "chat" && this.hasArchivedChats()),
       sort: (rows) => this.sortRows(kind, rows),
     });
   },
 
   unmountList(kind) {
     sidebar.unregisterRowListExtension(kind, PLUGIN);
-    if (kind === "chat") this.clearSearch();
+    if (kind === "chat") {
+      this.clearSearch();
+      this.cancelBulkSelect();
+    }
   },
 
   async refresh() {
-    await Promise.all([this.loadConfig(), this.loadOrder(), projects.loadProjectsList()]);
+    await Promise.all([this.loadConfig(), this.loadOrder(), this.loadArchived(), projects.loadProjectsList()]);
+  },
+
+  async loadArchived() {
+    const generation = this.archiveGeneration;
+    try {
+      const result = await callJsonApi(`/plugins/${PLUGIN}/archive`, { action: "get" });
+      if (generation !== this.archiveGeneration) return;
+      if (!result?.ok) throw new Error(result?.error || "Could not load archived chats");
+      const archived = result.archived && typeof result.archived === "object" && !Array.isArray(result.archived)
+        ? result.archived : {};
+      if (JSON.stringify(archived) !== JSON.stringify(this.archived)) this.archived = archived;
+    } catch (error) {
+      console.error("Could not refresh archived chats", error);
+    }
+  },
+
+  isArchived(id) {
+    return Boolean(id) && Object.prototype.hasOwnProperty.call(this.archived, id);
+  },
+
+  _isTopLevelChat(row, parentIds = null, taskIds = null) {
+    if (!row?.parent_context_id) return true;
+    if (typeof chats.isOrphan === "function") return chats.isOrphan(row, parentIds, taskIds);
+    const knownParents = parentIds ?? new Set(chats.contexts.map((item) => item.id));
+    return !knownParents.has(row.parent_context_id);
+  },
+
+  archivedRows(projectId = undefined, children = null) {
+    const needChildren = this.config.status_filter !== "all" || this.config.activity_filter !== "all";
+    const childMap = children ?? (needChildren ? this.childIndex() : null);
+    const parentIds = new Set(chats.contexts.map((item) => item.id));
+    const taskIds = chats.renderedTaskIds?.() ?? null;
+    const rank = new Map(this.order.chat.map((id, index) => [id, index]));
+    return chats.contexts.filter((row) => {
+      if (!this._isTopLevelChat(row, parentIds, taskIds) || !this.isArchived(row.id)) return false;
+      if (projectId !== undefined && (row.project?.name || "") !== projectId) return false;
+      return this.matches(row, "chat", childMap);
+    }).sort((a, b) => {
+      if (this.config.sort_by === "manual") {
+        return (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || 0;
+      }
+      if (this.config.sort_by === "name") {
+        return chats.displayName(a).localeCompare(chats.displayName(b));
+      }
+      const field = this.config.sort_by === "created" ? "created_at" : "last_message";
+      return timestamp(b[field] || b.created_at) - timestamp(a[field] || a.created_at);
+    });
+  },
+
+  hasArchivedChats(children = null) {
+    const needChildren = this.config.status_filter !== "all" || this.config.activity_filter !== "all";
+    const childMap = children ?? (needChildren ? this.childIndex() : null);
+    const parentIds = new Set(chats.contexts.map((item) => item.id));
+    const taskIds = chats.renderedTaskIds?.() ?? null;
+    return chats.contexts.some((row) =>
+      this._isTopLevelChat(row, parentIds, taskIds) && this.isArchived(row.id) && this.matches(row, "chat", childMap)
+    );
+  },
+
+  archiveKey(projectId) {
+    return projectId === null || projectId === undefined ? "flat" : `project:${projectId}`;
+  },
+
+  isArchiveOpen(projectId) {
+    return Boolean(this.archiveExpanded[this.archiveKey(projectId)]);
+  },
+
+  isArchiveVisible(projectId) {
+    return this.isArchiveOpen(projectId) || (this.searchActive && Boolean(this.config.search_include_archived));
+  },
+
+  toggleArchive(projectId) {
+    const key = this.archiveKey(projectId);
+    this.archiveExpanded = { ...this.archiveExpanded, [key]: !this.archiveExpanded[key] };
+    try {
+      localStorage.setItem("sidebarFoldersArchiveExpanded", JSON.stringify(this.archiveExpanded));
+    } catch (error) {
+      console.error("Could not save sidebar archive state", error);
+    }
+  },
+
+  _syncUnpinned(ids) {
+    if (!ids?.length || !pins?.pins?.chat) return;
+    const next = { ...pins.pins.chat };
+    let changed = false;
+    for (const id of ids) {
+      if (Object.prototype.hasOwnProperty.call(next, id)) {
+        delete next[id];
+        changed = true;
+      }
+    }
+    if (changed) pins.pins = { ...pins.pins, chat: next };
+  },
+
+  async _switchFromArchived(archivedIds) {
+    const archivedSet = new Set(archivedIds || []);
+    if (!chats.selected || !archivedSet.has(chats.selected)) return;
+    const activeRows = chats.topLevelContexts?.() || chats.contexts.filter((row) => !row.parent_context_id);
+    const alternate = activeRows.find((row) => !archivedSet.has(row.id) && !this.isArchived(row.id));
+    if (alternate) await chats.selectChat(alternate.id);
+    else chats.deselectChat?.();
+  },
+
+  async archiveChat(contextId) {
+    if (!contextId || this.busy) return;
+    this.busy = true;
+    this.archiveGeneration++;
+    try {
+      const result = await callJsonApi(`/plugins/${PLUGIN}/archive`, { action: "archive", context_id: contextId });
+      if (!result?.ok) throw new Error(result?.error || "Could not archive chat");
+      this.archiveGeneration++;
+      this.archived = result.archived || {};
+      this._syncUnpinned(result.unpinned_ids);
+      await this._switchFromArchived(result.archived_ids || [contextId]);
+    } catch (error) {
+      this.report(error);
+    } finally {
+      this.busy = false;
+    }
+  },
+
+  async unarchiveChat(contextId) {
+    if (!contextId || this.busy) return;
+    this.busy = true;
+    this.archiveGeneration++;
+    try {
+      const result = await callJsonApi(`/plugins/${PLUGIN}/archive`, { action: "unarchive", context_id: contextId });
+      if (!result?.ok) throw new Error(result?.error || "Could not restore chat");
+      this.archiveGeneration++;
+      this.archived = result.archived || {};
+    } catch (error) {
+      this.report(error);
+    } finally {
+      this.busy = false;
+    }
+  },
+
+  async deleteArchivedChat(contextId) {
+    if (!contextId) return;
+    const row = chats.contexts.find((item) => item.id === contextId);
+    const familyIds = row ? this.family(row, "chat").map((item) => item.id) : [contextId];
+    this.archiveGeneration++;
+    await chats.killChat(contextId);
+    if (!chats.contexts.some((item) => item.id === contextId)) {
+      this.archiveGeneration++;
+      const next = { ...this.archived };
+      for (const id of familyIds) delete next[id];
+      this.archived = next;
+    }
+  },
+
+  chatIdFromMenu(menuId) {
+    return typeof menuId === "string" && menuId.startsWith("chat:") ? menuId.slice(5) : "";
+  },
+
+  isMenuItemArchived(menuId) {
+    return this.isArchived(this.chatIdFromMenu(menuId));
+  },
+
+  async toggleArchiveFromMenu(menuId) {
+    const id = this.chatIdFromMenu(menuId);
+    if (!id) return;
+    return this.isArchived(id) ? this.unarchiveChat(id) : this.archiveChat(id);
+  },
+
+  startBulkSelect(project) {
+    this.closeMenu();
+    this.bulkProject = project;
+    this.bulkSelected = {};
+    if (!this.isOpen("chat", project)) this.toggleFolder("chat", project);
+  },
+
+  isBulkProject(projectId) {
+    return this.bulkProject !== null && this.bulkProject === projectId;
+  },
+
+  isBulkSelected(id) {
+    return Boolean(this.bulkSelected[id]);
+  },
+
+  get bulkSelectedCount() {
+    return Object.keys(this.bulkSelected).length;
+  },
+
+  toggleBulkItem(id) {
+    if (!id) return;
+    const next = { ...this.bulkSelected };
+    if (next[id]) delete next[id];
+    else next[id] = true;
+    this.bulkSelected = next;
+  },
+
+  _bulkCandidateRows() {
+    if (this.bulkProject === null) return [];
+    const section = this.sections("chat", null, true).find(
+      (item) => !item.pinned && !item.flat && !item.archivedSection && item.id === this.bulkProject
+    );
+    return section?.rows || [];
+  },
+
+  selectAllBulk() {
+    if (this.bulkProject === null) return;
+    this.bulkSelected = Object.fromEntries(this._bulkCandidateRows().map((row) => [row.id, true]));
+  },
+
+  cancelBulkSelect() {
+    this.bulkProject = null;
+    this.bulkSelected = {};
+  },
+
+  async archiveSelected() {
+    if (this.bulkProject === null || this.busy) return;
+    const visibleIds = new Set(this._bulkCandidateRows().map((row) => row.id));
+    const ids = Object.keys(this.bulkSelected).filter((id) => visibleIds.has(id));
+    if (!ids.length) {
+      this.bulkSelected = {};
+      return;
+    }
+    this.busy = true;
+    this.archiveGeneration++;
+    try {
+      const result = await callJsonApi(`/plugins/${PLUGIN}/archive`, {
+        action: "archive_bulk",
+        context_ids: ids,
+        project_name: this.bulkProject,
+      });
+      if (!result?.ok) throw new Error(result?.error || "Could not archive selected chats");
+      this.archiveGeneration++;
+      this.archived = result.archived || {};
+      this._syncUnpinned(result.unpinned_ids);
+      await this._switchFromArchived(result.archived_ids || []);
+      this.cancelBulkSelect();
+      const archivedCount = typeof result.archived_root_count === "number"
+        ? result.archived_root_count
+        : (result.archived_ids?.length || 0);
+      const skippedCount = result.skipped_ids?.length || 0;
+      if (archivedCount > 0) {
+        let message = `Archived ${archivedCount} ${archivedCount === 1 ? "chat" : "chats"}`;
+        if (skippedCount > 0) message += ` (${skippedCount} running or ineligible skipped)`;
+        this.notify("info", message);
+      } else if (skippedCount > 0) {
+        this.notify("warning", `Skipped ${skippedCount} running or ineligible ${skippedCount === 1 ? "chat" : "chats"}`);
+      } else {
+        this.notify("info", "No chats archived");
+      }
+    } catch (error) {
+      this.report(error);
+    } finally {
+      this.busy = false;
+    }
+  },
+
+  async archiveIdle(project, days) {
+    if (this.busy) return;
+    this.closeMenu();
+    this.busy = true;
+    this.archiveGeneration++;
+    try {
+      const result = await callJsonApi(`/plugins/${PLUGIN}/archive`, {
+        action: "archive_idle",
+        project_name: project || "",
+        days,
+      });
+      if (!result?.ok) throw new Error(result?.error || "Could not archive idle chats");
+      this.archiveGeneration++;
+      this.archived = result.archived || {};
+      this._syncUnpinned(result.unpinned_ids);
+      await this._switchFromArchived(result.archived_ids || []);
+      const archivedCount = typeof result.archived_root_count === "number"
+        ? result.archived_root_count
+        : (result.archived_ids?.length || 0);
+      const skippedCount = result.skipped_ids?.length || 0;
+      if (archivedCount === 0) {
+        const message = skippedCount > 0
+          ? `No idle chats to archive (${skippedCount} running skipped)`
+          : "No idle chats to archive";
+        this.notify("info", message);
+      } else {
+        let message = `Archived ${archivedCount} idle ${archivedCount === 1 ? "chat" : "chats"}`;
+        if (skippedCount > 0) message += ` (${skippedCount} running skipped)`;
+        this.notify("info", message);
+      }
+    } catch (error) {
+      this.report(error);
+    } finally {
+      this.busy = false;
+    }
+  },
+
+  canDropArchive(projectId) {
+    const drag = this.drag;
+    if (!drag || this.busy || drag.kind !== "chat") return false;
+    if (this.isArchived(drag.id)) return false;
+    if (projectId !== null && drag.project !== projectId) return false;
+    return true;
+  },
+
+  archiveDropClass(projectId) {
+    const target = this.dropTarget;
+    return target?.kind === "archive" && target.project === projectId ? "folder-drop-inside" : "";
+  },
+
+  dragOverArchive(event, projectId) {
+    if (this.drag?.kind !== "chat") return;
+    const valid = this.canDropArchive(projectId);
+    const target = valid ? { kind: "archive", project: projectId, side: "inside" } : null;
+    const previous = this.dropTarget;
+    if (target?.kind !== previous?.kind || target?.project !== previous?.project
+      || target?.id !== previous?.id || target?.side !== previous?.side) this.dropTarget = target;
+    event.dataTransfer.dropEffect = valid ? "move" : "none";
+    if (valid) {
+      event.preventDefault();
+      event.stopPropagation();
+    } else {
+      event.stopPropagation();
+    }
+  },
+
+  async dropArchive(event, projectId) {
+    const drag = this.drag;
+    if (!this.canDropArchive(projectId)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.endDrag();
+    await this.archiveChat(drag.id);
   },
 
   async loadConfig() {
@@ -74,6 +413,7 @@ export const store = createStore("sidebarFolders", {
         project_filter: typeof result.data?.project_filter === "string" ? result.data.project_filter : "*",
         status_filter: ["all", "running", "idle"].includes(result.data?.status_filter) ? result.data.status_filter : "all",
         activity_filter: ["all", "1", "3", "7", "30"].includes(result.data?.activity_filter) ? result.data.activity_filter : "all",
+        search_include_archived: result.data?.search_include_archived === true,
         search_mode: SEARCH_MODES.includes(result.data?.search_mode) ? result.data.search_mode : "standard",
       };
       if (JSON.stringify(config) !== JSON.stringify(this.config)) this.config = config;
@@ -95,6 +435,7 @@ export const store = createStore("sidebarFolders", {
   async setConfig(change) {
     if (this.busy) return;
     this.busy = true;
+    let rerunSearch = false;
     try {
       const config = { ...this.config, ...change };
       const result = await callJsonApi("plugins", {
@@ -103,12 +444,14 @@ export const store = createStore("sidebarFolders", {
       if (!result.ok) throw new Error(result.error || "Could not save folder settings");
       this.config = config;
       if (config.search_mode === "none") this.clearSearch();
+      else if ("search_include_archived" in change && this.searchActive) rerunSearch = true;
       if ("folder_view" in change || "sort_by" in change || "search_mode" in change) this.closeMenu();
     } catch (error) {
       this.report(error);
     } finally {
       this.busy = false;
     }
+    if (rerunSearch) await this.search();
   },
 
   get searchActive() { return this.config.search_mode !== "none" && Boolean(this.searchQuery.trim()); },
@@ -135,7 +478,10 @@ export const store = createStore("sidebarFolders", {
     this.searchResults = {};
     this.searching = true;
     try {
-      const result = await callJsonApi(`/plugins/${PLUGIN}/search`, { query });
+      const result = await callJsonApi(`/plugins/${PLUGIN}/search`, {
+        query,
+        include_archived: Boolean(this.config.search_include_archived),
+      });
       if (request === this.searchRequest && query === this.searchQuery.trim()) {
         this.searchResults = Object.fromEntries(result.matches.map(match => [match.id, match]));
       }
@@ -226,8 +572,14 @@ export const store = createStore("sidebarFolders", {
   sortRows(kind, rows) {
     const children = kind === "chat" && (this.config.status_filter !== "all" || this.config.activity_filter !== "all")
       ? this.childIndex() : null;
+    const parentIds = kind === "chat" ? new Set(chats.contexts.map((item) => item.id)) : null;
+    const taskIds = kind === "chat" ? (chats.renderedTaskIds?.() ?? null) : null;
     const rank = new Map(this.order[kind].map((id, index) => [id, index]));
-    return rows.filter((row) => row.parent_context_id || this.matches(row, kind, children)).sort((a, b) => {
+    return rows.filter((row) => {
+      const isTopLevel = kind !== "chat" ? !row.parent_context_id : this._isTopLevelChat(row, parentIds, taskIds);
+      if (!isTopLevel) return true;
+      return (kind !== "chat" || !this.isArchived(row.id)) && this.matches(row, kind, children);
+    }).sort((a, b) => {
       const pinned = Number(pins.isPinned(kind, b.id)) - Number(pins.isPinned(kind, a.id));
       if (pinned) return pinned;
       if (this.config.sort_by === "manual") {
@@ -255,38 +607,71 @@ export const store = createStore("sidebarFolders", {
   sections(kind, previous, search = false) {
     const rows = this.roots(kind);
     const children = kind === "chat" ? this.childIndex() : null;
-    const pinned = this.pinnedRows(kind, rows, children);
-    const folders = this.groups(kind, rows, children);
-    let sections = pinned.length ? [{ id: null, pinned: true, rows: pinned }, ...folders] : folders;
-    if (search && this.searchActive) {
-      if (!this.config.folder_view) sections = [{ id: null, pinned: true, rows }];
-      sections = sections.map(group => ({ ...group, rows: group.rows.filter(row => this.searchMatch(row, kind, children)) }))
-        .filter(group => group.rows.length);
+    let sections;
+    if (search && !this.config.folder_view && !this.searchActive && kind === "chat") {
+      const archived = this.archivedRows(undefined, children);
+      sections = [];
+      if (rows.length) sections.push({ id: null, flat: true, rows });
+      if (archived.length) sections.push({ id: null, archivedSection: true, rows: archived });
+    } else {
+      const pinned = this.pinnedRows(kind, rows, children);
+      const folders = this.groups(kind, rows, children);
+      sections = pinned.length ? [{ id: null, pinned: true, rows: pinned }, ...folders] : folders;
+      if (search && this.searchActive) {
+        if (!this.config.folder_view) {
+          const activeRows = rows.filter((row) => this.searchMatch(row, kind, children));
+          const archived = kind === "chat" && this.config.search_include_archived
+            ? this.archivedRows(undefined, children).filter((row) => this.searchMatch(row, kind, children))
+            : [];
+          sections = [];
+          if (activeRows.length) sections.push({ id: null, pinned: true, rows: activeRows });
+          if (archived.length) sections.push({ id: null, archivedSection: true, rows: archived });
+        } else {
+          sections = sections.map((group) => ({
+            ...group,
+            rows: group.rows.filter((row) => this.searchMatch(row, kind, children)),
+            archivedRows: kind === "chat" && this.config.search_include_archived && !group.pinned
+              ? (group.archivedRows || []).filter((row) => this.searchMatch(row, kind, children))
+              : [],
+          })).filter((group) => group.rows.length || group.archivedRows.length);
+        }
+      }
     }
     if (previous?.length === sections.length && sections.every((group, index) => {
       const current = previous[index];
-      return ["id", "pinned", "title", "color", "hasPinned"].every((key) => group[key] === current[key])
+      const prevArchived = current.archivedRows || [];
+      const nextArchived = group.archivedRows || [];
+      return ["id", "pinned", "flat", "archivedSection", "title", "color", "hasPinned"].every((key) => group[key] === current[key])
         && group.rows.length === current.rows.length
-        && group.rows.every((row, rowIndex) => row === current.rows[rowIndex]);
+        && group.rows.every((row, rowIndex) => row === current.rows[rowIndex])
+        && nextArchived.length === prevArchived.length
+        && nextArchived.every((row, rowIndex) => row === prevArchived[rowIndex]);
     })) return previous;
     return sections;
   },
 
   groups(kind, rows = this.roots(kind), children = kind === "chat" ? this.childIndex() : null) {
     const groups = new Map(projects.projectList.map((project) => [project.name, {
-      id: project.name, title: project.title || project.name, color: project.color, rows: [],
+      id: project.name, title: project.title || project.name, color: project.color, rows: [], archivedRows: [],
     }]));
-    groups.set("", { id: "", title: "No project", color: "", rows: [] });
+    groups.set("", { id: "", title: "No project", color: "", rows: [], archivedRows: [] });
     for (const row of rows) {
       const id = row.project?.name || "";
-      if (!groups.has(id)) groups.set(id, { id, title: row.project.title || id, color: row.project.color, rows: [] });
+      if (!groups.has(id)) groups.set(id, { id, title: row.project.title || id, color: row.project.color, rows: [], archivedRows: [] });
       if (this.isPinnedRow(kind, row, children)) groups.get(id).hasPinned = true;
       else groups.get(id).rows.push(row);
+    }
+    if (kind === "chat") {
+      for (const row of this.archivedRows(undefined, children)) {
+        const id = row.project?.name || "";
+        if (!groups.has(id)) groups.set(id, { id, title: row.project.title || id, color: row.project.color, rows: [], archivedRows: [] });
+        groups.get(id).archivedRows.push(row);
+      }
     }
     const rank = new Map(this.order.project.map((id, index) => [id, index]));
     return [...groups.values()].filter((group) => {
       if (this.config.project_filter !== "*" && group.id !== this.config.project_filter) return false;
-      return group.rows.length || (kind === "chat" && this.config.status_filter === "all" && this.config.activity_filter === "all");
+      return group.rows.length || group.archivedRows.length || (kind === "chat" && this.config.status_filter === "all" && this.config.activity_filter === "all");
     }).sort((a, b) => {
       const aPinned = pins.isProjectPinned(a.id);
       const bPinned = pins.isProjectPinned(b.id);
@@ -468,18 +853,18 @@ export const store = createStore("sidebarFolders", {
       const row = rows.find((row) => event.clientY < row.getBoundingClientRect().bottom) || rows.at(-1);
       if (row) {
         const item = group.rows.find((item) => item.id === row.dataset.folderThread);
-        return this.dragOver(event, kind, group.id, item, row, group.rows);
+        return this.dragOver(event, kind, group.id, item, row, group.rows, group.flat);
       }
     }
-    if (group.pinned) {
+    if (group.pinned || group.flat) {
       this.dropTarget = null;
       return;
     }
-    this.dragOver(event, kind, group.id, null, event.currentTarget, sections?.filter((section) => !section.pinned));
+    this.dragOver(event, kind, group.id, null, event.currentTarget, sections?.filter((section) => !section.pinned && !section.flat));
   },
 
-  dragOver(event, kind, project, item = null, element = event.currentTarget, rows = null) {
-    const target = this.findDropTarget(event, kind, project, item, element, rows);
+  dragOver(event, kind, project, item = null, element = event.currentTarget, rows = null, flat = false) {
+    const target = this.findDropTarget(event, kind, project, item, element, rows, flat);
     const previous = this.dropTarget;
     if (target?.kind !== previous?.kind || target?.project !== previous?.project
       || target?.id !== previous?.id || target?.side !== previous?.side) this.dropTarget = target;
@@ -490,19 +875,30 @@ export const store = createStore("sidebarFolders", {
     }
   },
 
-  findDropTarget(event, kind, project, item, element, rows) {
+  findDropTarget(event, kind, project, item, element, rows, flat = false) {
     const drag = this.drag;
     if (!drag || this.busy) return null;
     if (drag.kind !== "project" && drag.kind !== kind) return null;
     if (drag.kind === "task" && project !== null && drag.project !== project) return null;
     if (drag.kind === "project" && item) return null;
-    if (item && !!drag.pinned !== (project === null)) return null;
+    if (item) {
+      if (flat) {
+        const itemPinned = this.isPinnedRow(kind, item);
+        if (!!drag.pinned !== itemPinned) return null;
+      } else if (!!drag.pinned !== (project === null)) {
+        return null;
+      }
+    }
     if (!item && drag.kind !== "project") {
       return { kind, project, side: "inside" };
     }
     rows ??= item
       ? project === null ? this.pinnedRows(kind) : this.groups(kind).find((group) => group.id === project)?.rows || []
       : this.groups(kind);
+    if (item && flat) {
+      const itemPinned = !!drag.pinned;
+      rows = rows.filter((row) => this.isPinnedRow(kind, row) === itemPinned);
+    }
     const id = item ? item.id : project;
     if (id === drag.id) return null;
     const to = rows.findIndex((row) => row.id === id);
@@ -581,6 +977,10 @@ export const store = createStore("sidebarFolders", {
     for (const context of chats.contexts) {
       if (result.context_ids.includes(context.id)) context.project = result.project;
     }
+  },
+
+  notify(type, message) {
+    void toastFrontendNotice(type, message, "Sidebar Folders");
   },
 
   report(error) {
